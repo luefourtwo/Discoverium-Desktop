@@ -13,4 +13,4 @@ path = "src/main.rs"
 discoverium-core = { path = "../discoverium-core" }
 discoverium-platform = { path = "../discoverium-platform" }
 discoverium-tray = { path = "../discoverium-tray" }
-eframe = "0.31"
+eframe = "0.38"

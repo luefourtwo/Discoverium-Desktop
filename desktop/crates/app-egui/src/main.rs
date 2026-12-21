@@ -181,8 +181,8 @@ impl DiscoveriumApp {
         });
     }
 
-    fn detail_panel(&mut self, ctx: &egui::Context, app: &App) {
-        egui::SidePanel::right("detail").min_width(320.0).show(ctx, |ui| {
+    fn detail_panel(&mut self, root: &mut egui::Ui, app: &App) {
+        egui::Panel::right("detail").min_size(320.0).show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(&app.name);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -236,7 +236,8 @@ impl DiscoveriumApp {
 }
 
 impl eframe::App for DiscoveriumApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
         if let Some(tray) = &self.tray {
             for action in tray.poll() {
                 match action {
@@ -247,7 +248,7 @@ impl eframe::App for DiscoveriumApp {
             }
         }
         let snap = self.backend.snapshot();
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
+        egui::Panel::top("tabs").show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Discoverium");
                 ui.separator();
@@ -255,7 +256,7 @@ impl eframe::App for DiscoveriumApp {
                 ui.selectable_value(&mut self.tab, Tab::Search, "Search");
             });
         });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::Panel::bottom("status").show(root, |ui| {
             ui.horizontal(|ui| {
                 if snap.busy > 0 {
                     ui.spinner();
@@ -268,9 +269,9 @@ impl eframe::App for DiscoveriumApp {
             .as_ref()
             .and_then(|(u, o)| snap.apps.iter().find(|a| &a.url == u && a.platform == *o).cloned());
         if let Some(app) = selected {
-            self.detail_panel(ctx, &app);
+            self.detail_panel(root, &app);
         }
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+        egui::CentralPanel::default().show(root, |ui| match self.tab {
             Tab::Apps => self.apps_tab(ui, &snap),
             Tab::Search => self.search_tab(ui),
         });
