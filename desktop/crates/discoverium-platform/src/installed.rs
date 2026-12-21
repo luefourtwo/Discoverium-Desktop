@@ -1,35 +1,29 @@
-//! Detecting apps that are already installed (upstream: Android
-//! PackageManager). On Windows this reads the registry's Uninstall keys.
+//! Listing installed programs (upstream: Android PackageManager). On Windows
+//! this reads the registry's Uninstall keys. Matching and repo suggestions
+//! live in `discoverium_core::installed`.
 
-use serde::{Deserialize, Serialize};
+pub use discoverium_core::installed::InstalledProgram;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstalledApp {
-    pub name: String,
-    pub version: Option<String>,
-    pub publisher: Option<String>,
-    pub install_location: Option<String>,
-    pub uninstall_command: Option<String>,
-    pub quiet_uninstall_command: Option<String>,
-    /// Registry key name (Windows) or package id.
-    pub key: String,
+/// Lists installed programs on this machine.
+pub fn list() -> anyhow::Result<Vec<InstalledProgram>> {
+    imp::list()
 }
 
-/// Lists installed apps on this machine.
-pub fn list() -> anyhow::Result<Vec<InstalledApp>> {
-    imp::list()
+/// A provider for `Backend::set_installed_provider`.
+pub fn provider() -> std::sync::Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync> {
+    std::sync::Arc::new(|| list().unwrap_or_default())
 }
 
 #[cfg(windows)]
 mod imp {
-    use super::InstalledApp;
+    use super::InstalledProgram;
     use winreg::enums::*;
     use winreg::RegKey;
 
     const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     const UNINSTALL_WOW: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    pub fn list() -> anyhow::Result<Vec<InstalledApp>> {
+    pub fn list() -> anyhow::Result<Vec<InstalledProgram>> {
         let mut out = Vec::new();
         let roots = [
             (HKEY_LOCAL_MACHINE, UNINSTALL),
@@ -40,21 +34,28 @@ mod imp {
             let Ok(key) = RegKey::predef(hive).open_subkey(path) else { continue };
             for name in key.enum_keys().flatten() {
                 let Ok(sub) = key.open_subkey(&name) else { continue };
-                let get = |v: &str| sub.get_value::<String, _>(v).ok().filter(|s| !s.is_empty());
+                let get = |v: &str| sub.get_value::<String, _>(v).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
                 let Some(display) = get("DisplayName") else { continue };
                 // Skip updates/components that hide themselves from Apps & Features.
                 if sub.get_value::<u32, _>("SystemComponent").unwrap_or(0) == 1
                     || get("ParentKeyName").is_some()
+                    || get("ReleaseType").is_some_and(|t| t.contains("Update") || t == "Hotfix")
                 {
                     continue;
                 }
-                out.push(InstalledApp {
+                let links = ["URLInfoAbout", "HelpLink", "URLUpdateInfo"]
+                    .iter()
+                    .filter_map(|v| get(v))
+                    .filter(|l| l.starts_with("http"))
+                    .collect();
+                out.push(InstalledProgram {
                     name: display,
                     version: get("DisplayVersion"),
                     publisher: get("Publisher"),
                     install_location: get("InstallLocation"),
                     uninstall_command: get("UninstallString"),
                     quiet_uninstall_command: get("QuietUninstallString"),
+                    links,
                     key: name,
                 });
             }
@@ -67,66 +68,15 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::InstalledApp;
+    use super::InstalledProgram;
 
     // TODO(macOS): scan /Applications/*.app Info.plist (CFBundleShortVersionString).
     // TODO(Linux): dpkg-query / rpm -qa / flatpak list / ~/Applications AppImages.
-    pub fn list() -> anyhow::Result<Vec<InstalledApp>> {
-        Ok(Vec::new())
-    }
-}
-
-/// Finds the installed program that best matches an app name: exact
-/// (case-insensitive) first, then the shortest display name that starts with
-/// it ("KeePassXC" matches "KeePassXC 2.7.9").
-pub fn find<'a>(installed: &'a [InstalledApp], app_name: &str) -> Option<&'a InstalledApp> {
-    let n = app_name.to_lowercase();
-    installed
-        .iter()
-        .find(|i| i.name.to_lowercase() == n)
-        .or_else(|| {
-            installed
-                .iter()
-                .filter(|i| i.name.to_lowercase().starts_with(&n))
-                .min_by_key(|i| i.name.len())
-        })
-}
-
-/// Fills in installed versions for desktop apps that don't have one yet,
-/// from what's installed on this machine. Returns how many were filled.
-pub fn apply_detected(apps: &mut [discoverium_core::model::App], installed: &[InstalledApp]) -> usize {
-    let current = discoverium_core::target::Os::current();
-    let mut n = 0;
-    for app in apps.iter_mut().filter(|a| a.platform == current && a.installed_version.is_none()) {
-        if let Some(v) = find(installed, &app.name).and_then(|i| i.version.clone()) {
-            app.installed_version = Some(v);
-            n += 1;
+    // Set DISCOVERIUM_FAKE_INSTALLED to a JSON file of programs to test the UI.
+    pub fn list() -> anyhow::Result<Vec<InstalledProgram>> {
+        match std::env::var("DISCOVERIUM_FAKE_INSTALLED") {
+            Ok(p) => Ok(serde_json::from_str(&std::fs::read_to_string(p)?)?),
+            Err(_) => Ok(Vec::new()),
         }
-    }
-    n
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ia(name: &str, v: &str) -> InstalledApp {
-        InstalledApp {
-            name: name.into(),
-            version: Some(v.into()),
-            publisher: None,
-            install_location: None,
-            uninstall_command: None,
-            quiet_uninstall_command: None,
-            key: name.into(),
-        }
-    }
-
-    #[test]
-    fn finds_by_name() {
-        let list = vec![ia("KeePassXC 2.7.9", "2.7.9"), ia("Neovim", "0.10.2"), ia("KeePassXC Browser", "1")];
-        assert_eq!(find(&list, "keepassxc").unwrap().version.as_deref(), Some("2.7.9"));
-        assert_eq!(find(&list, "Neovim").unwrap().name, "Neovim");
-        assert!(find(&list, "OBS Studio").is_none());
     }
 }

@@ -234,11 +234,7 @@ struct State {
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let backend = Backend::new(Store::default_path());
-    if let Ok(list) = discoverium_platform::installed::list() {
-        backend.update_apps(|apps| {
-            discoverium_platform::installed::apply_detected(apps, &list);
-        });
-    }
+    backend.set_installed_provider(discoverium_platform::installed::provider());
     let platform = backend.target().os;
     ui.set_platform_index(PLATFORMS.iter().position(|p| *p == platform).unwrap_or(0) as i32);
     let state = Rc::new(std::cell::RefCell::new(State {

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::catalog::{self, CatalogEntry};
+use crate::installed::{self as inst, InstalledProgram, RepoSuggestion};
 use crate::model::App;
 use crate::sources::{self, CommonSettings};
 use crate::target::{best_asset, default_preference, Os, Target};
@@ -186,7 +187,21 @@ pub struct Snapshot {
     pub busy: usize,
     /// Last status line (errors included).
     pub status: String,
+    /// Programs installed on this machine (last scan).
+    pub installed: Vec<InstalledProgram>,
 }
+
+/// An installed program with its suggested repo and tracking state.
+#[derive(Debug, Clone, Serialize)]
+pub struct InstalledRow {
+    #[serde(flatten)]
+    pub program: InstalledProgram,
+    pub suggestion: Option<RepoSuggestion>,
+    /// URL of the tracked app linked to this program, if any.
+    pub tracked_url: Option<String>,
+}
+
+type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
 
 /// Thread-backed wrapper for immediate-mode and callback UIs.
 #[derive(Clone)]
@@ -198,6 +213,7 @@ pub struct Backend {
     target: Target,
     catalog: Arc<Vec<CatalogEntry>>,
     on_change: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
+    provider: Arc<Mutex<Option<Provider>>>,
 }
 
 impl Backend {
@@ -214,7 +230,77 @@ impl Backend {
             target: Target::current(),
             catalog: Arc::new(builtin_catalog()),
             on_change: Arc::new(Mutex::new(None)),
+            provider: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Sets how installed programs are listed (from `discoverium-platform`)
+    /// and runs a first scan.
+    pub fn set_installed_provider(&self, p: Provider) {
+        *self.provider.lock().unwrap() = Some(p);
+        self.refresh_installed();
+    }
+
+    /// Re-lists installed programs, links tracked apps to them and refreshes
+    /// their installed versions.
+    pub fn refresh_installed(&self) {
+        let Some(p) = self.provider.lock().unwrap().clone() else { return };
+        let list = p();
+        let os = self.target.os;
+        {
+            let mut s = self.state.lock().unwrap();
+            inst::reconcile(&mut s.apps, &list, os);
+            s.installed = list;
+        }
+        self.persist();
+        self.notify();
+    }
+
+    /// Installed programs with repo suggestions, optionally filtered.
+    pub fn installed_rows(&self, query: &str) -> Vec<InstalledRow> {
+        let s = self.snapshot();
+        let os = self.target.os;
+        let q = query.to_lowercase();
+        s.installed
+            .iter()
+            .filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.publisher.as_deref().is_some_and(|x| x.to_lowercase().contains(&q)))
+            .map(|p| InstalledRow {
+                suggestion: inst::suggest_repo(p, &self.catalog, os),
+                tracked_url: s
+                    .apps
+                    .iter()
+                    .find(|a| a.platform == os && a.setting_str(inst::LINK_KEY) == Some(p.key.as_str()))
+                    .map(|a| a.url.clone()),
+                program: p.clone(),
+            })
+            .collect()
+    }
+
+    /// Tracks an installed program using `repo_url` (the suggestion or one
+    /// the user typed). Re-linking replaces an earlier link.
+    pub fn link_installed(&self, key: &str, repo_url: &str) {
+        let os = self.target.os;
+        let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else {
+            return self.set_status("That program is no longer installed".into());
+        };
+        let mut app = match app_from_url(repo_url, os) {
+            Ok(a) => a,
+            Err(e) => return self.set_status(format!("Can't use {repo_url}: {e}")),
+        };
+        let catalog_name = inst::suggest_repo(&program, &self.catalog, os).and_then(|s| s.name);
+        app.name = catalog_name.unwrap_or_else(|| {
+            let n = inst::display_base(&program.name);
+            if n.is_empty() { program.name.clone() } else { n }
+        });
+        if let Some(p) = &program.publisher {
+            app.author = p.clone();
+        }
+        app.installed_version = program.version.clone();
+        app.settings.insert(inst::LINK_KEY.into(), key.into());
+        self.update_apps(|apps| {
+            apps.retain(|a| !(a.platform == os && a.setting_str(inst::LINK_KEY) == Some(key)));
+        });
+        self.add_app(app);
     }
 
     /// Called from the worker thread after every change (e.g. to request a
@@ -309,6 +395,7 @@ impl Backend {
             s.apps.push(app);
         }
         self.persist();
+        self.refresh_installed();
         self.check(Some(id));
     }
 
@@ -350,6 +437,7 @@ impl Backend {
                 me.notify();
             }
             me.persist();
+            me.refresh_installed();
             me.set_status(if errors.is_empty() {
                 "Up to date".into()
             } else {

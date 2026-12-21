@@ -43,11 +43,7 @@ impl DiscoveriumApp {
         let backend = Backend::new(Store::default_path());
         let ctx = cc.egui_ctx.clone();
         backend.set_on_change(move || ctx.request_repaint());
-        if let Ok(list) = discoverium_platform::installed::list() {
-            backend.update_apps(|apps| {
-                discoverium_platform::installed::apply_detected(apps, &list);
-            });
-        }
+        backend.set_installed_provider(discoverium_platform::installed::provider());
         let platform = backend.target().os;
         let results = backend.search(platform, "");
         let tray = discoverium_tray::create("Discoverium");

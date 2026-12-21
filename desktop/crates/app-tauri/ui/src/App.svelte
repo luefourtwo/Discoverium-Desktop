@@ -18,6 +18,20 @@
   let addUrl = $state("");
   let results = $state([]);
   let selected = $state(null); // [url, os]
+  let installedQuery = $state("");
+  let installed = $state([]);
+  let altFor = $state(null); // key of the row whose "other repo" box is open
+  let altUrl = $state("");
+
+  async function loadInstalled() {
+    installed = await invoke("installed", { query: installedQuery });
+  }
+  function link(key, url) {
+    invoke("link_installed", { key, url });
+    altFor = null;
+    altUrl = "";
+  }
+  const originText = (o) => (o === "installer" ? "from the installer's links" : "from the catalog");
 
   let detail = $derived(
     selected ? snap.apps.find((a) => a.url === selected[0] && a.platform === selected[1]) : null,
@@ -32,10 +46,11 @@
 
   onMount(async () => {
     platform = await invoke("current_platform");
-    await Promise.all([refresh(), runSearch()]);
+    await Promise.all([refresh(), runSearch(), loadInstalled()]);
     await listen("changed", () => {
       refresh();
       runSearch();
+      loadInstalled();
     });
   });
 
@@ -51,6 +66,7 @@
     <h1>Discoverium</h1>
     <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
     <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
+    <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
   </header>
 
   <div class="body">
@@ -89,6 +105,49 @@
             </tbody>
           </table>
         {/if}
+      {:else if tab === "installed"}
+        <div class="toolbar">
+          <button onclick={() => invoke("refresh_installed")}>⟳ Rescan</button>
+          <input placeholder="Filter installed programs…" bind:value={installedQuery} oninput={loadInstalled} />
+          <span class="muted">{installed.length} programs</span>
+        </div>
+        {#if installed.length === 0}
+          <p class="muted">No installed programs found{installedQuery ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
+        {/if}
+        <table>
+          <thead><tr><th>Program</th><th>Version</th><th>Repo</th><th></th></tr></thead>
+          <tbody>
+            {#each installed as p (p.key)}
+              <tr class="static">
+                <td><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></td>
+                <td>{p.version ?? "—"}</td>
+                <td class="repo">
+                  {#if p.tracked_url}
+                    <span class="accent">Tracked</span><br /><small class="muted">{p.tracked_url}</small>
+                  {:else if p.suggestion}
+                    <small>{p.suggestion.url}</small><br /><small class="muted">{originText(p.suggestion.origin)}</small>
+                  {:else}
+                    <small class="muted">No repo found</small>
+                  {/if}
+                  {#if altFor === p.key}
+                    <div class="toolbar alt">
+                      <input placeholder="https://github.com/owner/repo" bind:value={altUrl}
+                        onkeydown={(e) => e.key === "Enter" && altUrl.trim() && link(p.key, altUrl)} />
+                      <button class="primary" disabled={!altUrl.trim()} onclick={() => link(p.key, altUrl)}>Link</button>
+                      <button onclick={() => (altFor = null)}>Cancel</button>
+                    </div>
+                  {/if}
+                </td>
+                <td class="actions">
+                  {#if p.suggestion && p.tracked_url !== p.suggestion.url.replace(/\/releases$/, "")}
+                    <button class="primary" onclick={() => link(p.key, p.suggestion.url)}>Track official repo</button>
+                  {/if}
+                  <button onclick={() => { altFor = p.key; altUrl = ""; }}>{p.tracked_url ? "Change repo" : "Use another repo"}</button>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
       {:else}
         <div class="toolbar">
           <label>Platform
@@ -163,7 +222,8 @@
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-weight: 600; color: #9aa0a6; font-size: 13px; padding: 6px 8px; }
   td { padding: 8px; border-top: 1px solid #2a2c31; }
-  tr { cursor: pointer; } tr:hover td, tr.sel td { background: #24262b; }
+  tr { cursor: pointer; } tr.static { cursor: default; }
+  td.repo { max-width: 360px; word-break: break-all; } .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: #24262b; }
   .actions { text-align: right; white-space: nowrap; } .actions button { margin-left: 6px; }
   .muted { color: #8b9096; } .accent { color: #1fa19a; }
   .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }

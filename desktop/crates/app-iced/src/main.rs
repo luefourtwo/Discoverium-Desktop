@@ -73,11 +73,7 @@ const MUTED: Color = Color::from_rgb(0.55, 0.55, 0.55);
 
 fn boot() -> State {
     let backend = Backend::new(Store::default_path());
-    if let Ok(list) = discoverium_platform::installed::list() {
-        backend.update_apps(|apps| {
-            discoverium_platform::installed::apply_detected(apps, &list);
-        });
-    }
+    backend.set_installed_provider(discoverium_platform::installed::provider());
     let platform = Platform(backend.target().os);
     let results = backend.search(platform.0, "");
     State {

@@ -5,7 +5,7 @@
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::model::App;
-use discoverium_core::service::{has_update, Backend, Store};
+use discoverium_core::service::{has_update, Backend, InstalledRow, Store};
 use discoverium_core::target::Os;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -87,13 +87,24 @@ fn remove(b: State<'_, Backend>, url: String, os: Os) {
     b.remove(&url, os);
 }
 
+#[tauri::command]
+fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledRow> {
+    b.installed_rows(&query)
+}
+
+#[tauri::command]
+fn refresh_installed(b: State<'_, Backend>) {
+    b.refresh_installed();
+}
+
+#[tauri::command]
+fn link_installed(b: State<'_, Backend>, key: String, url: String) {
+    b.link_installed(&key, url.trim());
+}
+
 fn main() {
     let backend = Backend::new(Store::default_path());
-    if let Ok(list) = discoverium_platform::installed::list() {
-        backend.update_apps(|apps| {
-            discoverium_platform::installed::apply_detected(apps, &list);
-        });
-    }
+    backend.set_installed_provider(discoverium_platform::installed::provider());
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
@@ -134,7 +145,10 @@ fn main() {
             add_url,
             check,
             download,
-            remove
+            remove,
+            installed,
+            refresh_installed,
+            link_installed
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

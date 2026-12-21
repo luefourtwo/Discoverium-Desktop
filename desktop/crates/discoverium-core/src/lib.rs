@@ -12,6 +12,7 @@
 //! | [`sources`]       | `app_sources/*.dart`, `providers/source_provider.dart` |
 
 pub mod catalog;
+pub mod installed;
 pub mod service;
 pub mod model;
 pub mod sources;
