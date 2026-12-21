@@ -13,7 +13,16 @@ shows what changed upstream.
 |------------------------|-----------------------------------------------------------|
 | `discoverium-core`     | Versions, asset matching, catalog, sources. No OS calls.  |
 | `discoverium-platform` | Installed-app detection, installers, scheduler hooks.     |
-| `discoverium-app`      | UI, tray, update-check modes (toolkit not chosen yet).     |
+| `discoverium-tray`     | Tray icon shared by the native prototypes.                |
+| `app-egui`             | Front-end prototype: egui 0.38.                           |
+| `app-slint`            | Front-end prototype: Slint 1.19.                          |
+| `app-iced`             | Front-end prototype: iced 0.14.                           |
+| `app-tauri`            | Front-end prototype: Tauri 2 + Svelte 5 (`ui/`).          |
+
+The four prototypes share the same core and show the same three screens
+(apps list with update badges, Search with the platform selector, app
+detail) plus a tray icon (Windows/macOS). After one is picked, the others are
+deleted. If Tauri wins, round two tries React and plain TypeScript for its UI.
 
 ## Decisions so far
 
@@ -35,8 +44,17 @@ shows what changed upstream.
 3. Port the change into the matching Rust module (see the table in
    `discoverium-core/src/lib.rs`), with its upstream tests.
 
-## Build
+## Build and run
 
 ```sh
 cargo test
+cargo run -p app-egui     # or app-slint, app-iced
+# Tauri: build the web UI first (needs Node.js)
+npm --prefix crates/app-tauri/ui install
+npm --prefix crates/app-tauri/ui run build
+cargo run --release -p app-tauri
 ```
+
+Tracked apps are saved to `%APPDATA%\Discoverium\apps.json` on Windows (all
+prototypes share it). Linux builds need `libwebkit2gtk-4.1-dev`,
+`libgtk-3-dev`, `libayatana-appindicator3-dev` and `libxdo-dev`.
