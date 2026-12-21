@@ -3,14 +3,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::installed::SuggestionOrigin;
 use discoverium_core::model::App;
-use discoverium_core::service::{has_update, Backend, InstalledRow, Snapshot, Store};
+use discoverium_core::service::{entry_tags, has_update, Backend, InstalledRow, ManualProgram, Snapshot, Store, TagTarget};
+use discoverium_core::tags::{normalize, Group, TagFilter, TagSet};
 use discoverium_core::target::Os;
+use discoverium_platform::files;
 use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 slint::slint! {
@@ -21,9 +23,29 @@ slint::slint! {
     export enum AppAction { check, update, download, remove }
     export enum ProgramSelection { all, none, with-repo, untracked }
     export enum ProgramAction { find, track }
+    export enum TagAction { add, remove, guess }
+    export enum FilterAction { toggle-tag, toggle-mode, clear }
+
+    struct TagChip {
+        name: string,
+        guessed: bool,
+    }
+
+    export struct FilterChip {
+        tag: string,
+        label: string,
+        selected: bool,
+    }
+
+    export struct GroupChip {
+        name: string,
+        active: bool,
+    }
 
     export struct AppRow {
         key: int,
+        identity: string,
+        tags: [TagChip],
         selected: bool,
         name: string,
         author: string,
@@ -83,6 +105,8 @@ slint::slint! {
 
     export struct ProgramRow {
         key: string,
+        tags: [TagChip],
+        manual: bool,
         selected: bool,
         name: string,
         publisher: string,
@@ -130,6 +154,183 @@ slint::slint! {
         }
     }
 
+    component ChipStrip inherits ScrollView {
+        min-width: 0px;
+        height: chips.preferred-height + (chips.preferred-width > self.visible-width ? 16px : 0px);
+        vertical-stretch: 0;
+        vertical-scrollbar-policy: always-off;
+        content-height: self.visible-height;
+        content-width: max(self.visible-width, chips.preferred-width);
+        chips := HorizontalLayout {
+            width: root.content-width;
+            height: self.preferred-height;
+            alignment: start;
+            spacing: 4px;
+            @children
+        }
+    }
+
+    component TagFilterBar inherits HorizontalLayout {
+        in property <[FilterChip]> chips;
+        in property <bool> match-all;
+        in property <bool> has-tags;
+        callback action(FilterAction, string);
+        spacing: 6px;
+        ChipStrip {
+            for chip in root.chips: Button {
+                text: chip.label;
+                primary: chip.selected;
+                clicked => { root.action(FilterAction.toggle-tag, chip.tag); }
+            }
+        }
+        Button {
+            text: root.match-all ? "All of these" : "Any of these";
+            clicked => { root.action(FilterAction.toggle-mode, ""); }
+        }
+        Button { text: "Clear"; enabled: root.has-tags || root.match-all; clicked => { root.action(FilterAction.clear, ""); } }
+    }
+
+    component GroupsBar inherits VerticalLayout {
+        in property <[GroupChip]> groups;
+        in property <bool> has-tags;
+        callback activate(string);
+        callback save(string) -> bool;
+        callback rename(string, string) -> bool;
+        callback remove(string);
+        private property <bool> saving;
+        private property <string> new-name;
+        private property <string> renaming;
+        private property <string> new-title;
+        spacing: 4px;
+
+        function save-new() {
+            if root.has-tags && root.save(root.new-name) {
+                root.saving = false;
+            }
+        }
+
+        function save-rename() {
+            if root.rename(root.renaming, root.new-title) { root.renaming = ""; }
+        }
+
+        if root.groups.length > 0 || root.has-tags: HorizontalLayout {
+            spacing: 6px;
+            ChipStrip {
+                for group in root.groups: HorizontalLayout {
+                    spacing: 2px;
+                    if root.renaming == group.name: HorizontalLayout {
+                        spacing: 4px;
+                        LineEdit {
+                            width: 140px;
+                            accessible-label: "Rename " + group.name;
+                            text <=> root.new-title;
+                            accepted => { root.save-rename(); }
+                        }
+                        Button { text: "Save"; clicked => { root.save-rename(); } }
+                        Button { text: "Cancel"; clicked => { root.renaming = ""; } }
+                    }
+                    if root.renaming != group.name: HorizontalLayout {
+                        spacing: 2px;
+                        Button { text: group.name; primary: group.active; clicked => { root.activate(group.name); } }
+                        Button {
+                            text: "✎";
+                            accessible-label: "Rename " + group.name;
+                            clicked => { root.new-title = group.name; root.renaming = group.name; }
+                        }
+                        Button {
+                            text: "×";
+                            accessible-label: "Delete " + group.name;
+                            clicked => { root.remove(group.name); }
+                        }
+                    }
+                }
+            }
+            if root.has-tags && !root.saving: Button {
+                text: "+ Save filter as group";
+                clicked => { root.new-name = ""; root.saving = true; }
+            }
+        }
+        if root.has-tags && root.saving: HorizontalLayout {
+            spacing: 6px;
+            LineEdit { placeholder-text: "Group name"; text <=> root.new-name; accepted => { root.save-new(); } }
+            Button { text: "Save"; enabled: root.new-name != ""; clicked => { root.save-new(); } }
+            Button { text: "Cancel"; clicked => { root.saving = false; } }
+        }
+        changed has-tags => { if !root.has-tags { root.saving = false; } }
+    }
+
+    component RowTags inherits HorizontalLayout {
+        in property <[TagChip]> tags;
+        in property <string> identity;
+        callback action(TagAction, string);
+        private property <bool> editing;
+        private property <string> new-tag;
+        changed identity => { root.editing = false; }
+        spacing: 6px;
+
+        ChipStrip {
+            for tag in root.tags: Rectangle {
+                background: #8882;
+                border-radius: 6px;
+                Tooltip { text: tag.guessed ? @markdown("guessed") : @markdown(""); }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    spacing: 3px;
+                    Text { text: tag.name; opacity: tag.guessed ? 0.65 : 1; font-size: 12px; vertical-alignment: center; }
+                    Button {
+                        text: "×";
+                        accessible-label: "Remove tag " + tag.name;
+                        clicked => { root.action(TagAction.remove, tag.name); }
+                    }
+                }
+            }
+        }
+        if !root.editing: Button {
+            text: "+";
+            accessible-label: "Add tag";
+            clicked => { root.new-tag = ""; root.editing = true; }
+        }
+        if root.editing: HorizontalLayout {
+            spacing: 4px;
+            LineEdit {
+                width: 120px;
+                placeholder-text: "New tag";
+                text <=> root.new-tag;
+                init => { self.focus(); }
+                accepted => {
+                    if root.new-tag != "" {
+                        root.action(TagAction.add, root.new-tag);
+                        root.editing = false;
+                    }
+                }
+            }
+            Button { text: "Cancel"; clicked => { root.editing = false; } }
+        }
+        Button { text: "Guess tags"; clicked => { root.action(TagAction.guess, ""); } }
+    }
+
+    component BulkTags inherits HorizontalBox {
+        in property <bool> selected;
+        callback action(TagAction, string);
+        private property <string> tag;
+        LineEdit { placeholder-text: "Tag"; text <=> root.tag; enabled: root.selected; }
+        Button {
+            text: "Add tag to selected";
+            enabled: root.selected && root.tag != "";
+            clicked => { root.action(TagAction.add, root.tag); }
+        }
+        Button {
+            text: "Remove tag from selected";
+            enabled: root.selected && root.tag != "";
+            clicked => { root.action(TagAction.remove, root.tag); }
+        }
+        Button {
+            text: "Guess tags for selected";
+            enabled: root.selected;
+            clicked => { root.action(TagAction.guess, ""); }
+        }
+    }
+
     export component MainWindow inherits Window {
         title: "Discoverium (Slint)";
         preferred-width: 1100px;
@@ -152,6 +353,19 @@ slint::slint! {
         in property <int> updates-selected;
         in property <int> results-selected;
         in property <int> programs-selected;
+        in property <[GroupChip]> groups;
+        in property <[FilterChip]> library-tags;
+        in property <[FilterChip]> search-tags;
+        in property <bool> library-match-all;
+        in property <bool> search-match-all;
+        in property <bool> library-has-tags;
+        in property <bool> search-has-tags;
+        in-out property <bool> manual-open;
+        in-out property <string> manual-key;
+        in-out property <string> manual-name;
+        in-out property <string> manual-version;
+        in-out property <string> manual-publisher;
+        in-out property <string> manual-path;
         private property <bool> confirm-remove;
         changed apps-selected => {
             if root.apps-selected == 0 { root.confirm-remove = false; }
@@ -188,6 +402,18 @@ slint::slint! {
         callback find-repo(string);
         callback link-repo(string, string) -> bool;
         callback remove-repo(string);
+        callback filter-tags(bool, FilterAction, string);
+        callback activate-group(string);
+        callback save-group(string) -> bool;
+        callback rename-group(string, string) -> bool;
+        callback delete-group(string);
+        callback tag-app(int, TagAction, string);
+        callback tag-program(string, TagAction, string);
+        callback tag-selected(bool, TagAction, string);
+        callback open-manual(string);
+        callback pick-manual-path(bool);
+        callback save-manual();
+        callback remove-manual(string);
 
         function track-repo(key: string, url: string) {
             if root.link-repo(key, url) {
@@ -203,6 +429,20 @@ slint::slint! {
                         Tab {
                             title: "Apps (" + apps.length + ")";
                             VerticalBox {
+                                GroupsBar {
+                                    groups: root.groups;
+                                    has-tags: root.library-has-tags;
+                                    activate(name) => { root.activate-group(name); }
+                                    save(name) => { return root.save-group(name); }
+                                    rename(old, name) => { return root.rename-group(old, name); }
+                                    remove(name) => { root.delete-group(name); }
+                                }
+                                TagFilterBar {
+                                    chips: root.library-tags;
+                                    match-all: root.library-match-all;
+                                    has-tags: root.library-has-tags;
+                                    action(action, tag) => { root.filter-tags(false, action, tag); }
+                                }
                                 HorizontalBox {
                                     Button { text: "Check all"; clicked => { root.check-all(); } }
                                     LineEdit { placeholder-text: "https://github.com/owner/repo"; text <=> root.add-url; }
@@ -246,37 +486,50 @@ slint::slint! {
                                             clicked => { root.confirm-remove = true; }
                                         }
                                     }
+                                    BulkTags {
+                                        selected: root.apps-selected > 0;
+                                        action(action, tag) => { root.tag-selected(false, action, tag); }
+                                    }
                                 }
-                                if apps.length == 0: Text { text: "No apps tracked yet. Find some in Search, or add a GitHub URL above."; }
+                                if apps.length == 0: Text {
+                                    text: root.library-has-tags ? "No apps match the tag filter." : "No apps tracked yet. Find some in Search, or add a GitHub URL above.";
+                                }
                                 ListView {
-                                    for app in apps: HorizontalBox {
-                                        RowCheckBox {
-                                            accessible-label: "Select " + app.name;
-                                            selected: app.selected;
-                                            enabled: !root.confirm-remove;
-                                            toggled => { root.set-app-selected(app.key, self.checked); }
-                                        }
-                                        TouchArea {
-                                            min-width: 220px;
-                                            clicked => { root.select(app.key); }
-                                            HorizontalLayout {
-                                                spacing: 8px;
-                                                ProgramIcon { icon: app.icon; has-icon: app.has-icon; initial: app.initial; }
-                                                VerticalLayout {
-                                                    Text { text: app.name; font-weight: 600; overflow: elide; }
-                                                    Text { text: app.author; color: #888; overflow: elide; }
+                                    for app in apps: VerticalLayout {
+                                        HorizontalBox {
+                                            RowCheckBox {
+                                                accessible-label: "Select " + app.name;
+                                                selected: app.selected;
+                                                enabled: !root.confirm-remove;
+                                                toggled => { root.set-app-selected(app.key, self.checked); }
+                                            }
+                                            TouchArea {
+                                                min-width: 220px;
+                                                clicked => { root.select(app.key); }
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    ProgramIcon { icon: app.icon; has-icon: app.has-icon; initial: app.initial; }
+                                                    VerticalLayout {
+                                                        Text { text: app.name; font-weight: 600; overflow: elide; }
+                                                        Text { text: app.author; color: #888; overflow: elide; }
+                                                    }
                                                 }
                                             }
+                                            Text { text: app.platform; min-width: 80px; vertical-alignment: center; }
+                                            Text { text: app.installed == "" ? "—" : app.installed; min-width: 90px; vertical-alignment: center; }
+                                            Text {
+                                                text: app.update ? app.latest + "  ⬆ update" : (app.latest == "" ? "…" : app.latest);
+                                                color: app.update ? #1fa19a : Palette.foreground;
+                                                min-width: 140px; vertical-alignment: center;
+                                            }
+                                            Button { text: "Check"; clicked => { root.check(app.key); } }
+                                            if app.can-download: Button { text: "Download"; clicked => { root.download(app.key); } }
                                         }
-                                        Text { text: app.platform; min-width: 80px; vertical-alignment: center; }
-                                        Text { text: app.installed == "" ? "—" : app.installed; min-width: 90px; vertical-alignment: center; }
-                                        Text {
-                                            text: app.update ? app.latest + "  ⬆ update" : (app.latest == "" ? "…" : app.latest);
-                                            color: app.update ? #1fa19a : Palette.foreground;
-                                            min-width: 140px; vertical-alignment: center;
+                                        RowTags {
+                                            tags: app.tags;
+                                            identity: app.identity;
+                                            action(action, tag) => { root.tag-app(app.key, action, tag); }
                                         }
-                                        Button { text: "Check"; clicked => { root.check(app.key); } }
-                                        if app.can-download: Button { text: "Download"; clicked => { root.download(app.key); } }
                                     }
                                 }
                             }
@@ -297,6 +550,12 @@ slint::slint! {
                                         edited => { root.search-changed(); }
                                     }
                                     Text { text: results.length + " apps"; vertical-alignment: center; }
+                                }
+                                TagFilterBar {
+                                    chips: root.search-tags;
+                                    match-all: root.search-match-all;
+                                    has-tags: root.search-has-tags;
+                                    action(action, tag) => { root.filter-tags(true, action, tag); }
                                 }
                                 HorizontalBox {
                                     Button { text: "All"; clicked => { root.select-results(true); } }
@@ -338,7 +597,22 @@ slint::slint! {
                         Tab {
                             title: "Installed";
                             VerticalBox {
+                                GroupsBar {
+                                    groups: root.groups;
+                                    has-tags: root.library-has-tags;
+                                    activate(name) => { root.activate-group(name); }
+                                    save(name) => { return root.save-group(name); }
+                                    rename(old, name) => { return root.rename-group(old, name); }
+                                    remove(name) => { root.delete-group(name); }
+                                }
+                                TagFilterBar {
+                                    chips: root.library-tags;
+                                    match-all: root.library-match-all;
+                                    has-tags: root.library-has-tags;
+                                    action(action, tag) => { root.filter-tags(false, action, tag); }
+                                }
                                 HorizontalBox {
+                                    Button { text: "Add program"; clicked => { root.open-manual(""); } }
                                     Button { text: "Rescan"; clicked => { root.rescan(); } }
                                     Button { text: root.find-all-label; clicked => { root.find-all(); } }
                                     LineEdit {
@@ -352,6 +626,33 @@ slint::slint! {
                                         toggled => { root.installed-filter-changed(); }
                                     }
                                     Text { text: programs.length + " programs"; vertical-alignment: center; }
+                                }
+                                if root.manual-open: GroupBox {
+                                    title: root.manual-key == "" ? "Add program" : "Edit program";
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            LineEdit { placeholder-text: "Name"; text <=> root.manual-name; }
+                                            LineEdit { placeholder-text: "Version"; text <=> root.manual-version; }
+                                            LineEdit { placeholder-text: "Publisher"; text <=> root.manual-publisher; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            LineEdit { placeholder-text: "Path"; text <=> root.manual-path; }
+                                            Button { text: "Pick .exe…"; clicked => { root.pick-manual-path(true); } }
+                                            Button { text: "Pick folder…"; clicked => { root.pick-manual-path(false); } }
+                                        }
+                                        HorizontalLayout {
+                                            alignment: start;
+                                            spacing: 6px;
+                                            Button {
+                                                text: root.manual-key == "" ? "Add" : "Save";
+                                                clicked => { root.save-manual(); }
+                                            }
+                                            Button { text: "Cancel"; clicked => { root.manual-open = false; } }
+                                        }
+                                    }
                                 }
                                 VerticalLayout {
                                     HorizontalBox {
@@ -372,6 +673,10 @@ slint::slint! {
                                             enabled: root.programs-selected > 0;
                                             clicked => { root.act-on-programs(ProgramAction.track); }
                                         }
+                                    }
+                                    BulkTags {
+                                        selected: root.programs-selected > 0;
+                                        action(action, tag) => { root.tag-selected(true, action, tag); }
                                     }
                                 }
                                 if programs.length == 0: Text { text: "No installed programs found."; color: #888; }
@@ -407,6 +712,16 @@ slint::slint! {
                                                 VerticalLayout {
                                                     alignment: start;
                                                     Text { text: p.name; font-weight: 600; wrap: word-wrap; }
+                                                    if p.manual: HorizontalLayout {
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            background: #202a2b;
+                                                            border-radius: 4px;
+                                                            width: manual-badge.preferred-width + 10px;
+                                                            height: manual-badge.preferred-height + 4px;
+                                                            manual-badge := Text { text: "Manual"; color: #1fa19a; font-size: 11px; }
+                                                        }
+                                                    }
                                                     if p.publisher != "": Text { text: p.publisher; color: #888; font-size: 12px; wrap: word-wrap; }
                                                 }
                                             }
@@ -495,7 +810,14 @@ slint::slint! {
                                                     text: p.tracked.length > 0 ? "Add another repo" : "Use another repo";
                                                     clicked => { root.other-repo-url = ""; root.other-repo-for = p.key; }
                                                 }
+                                                if p.manual: Button { text: "Edit"; clicked => { root.open-manual(p.key); } }
+                                                if p.manual: Button { text: "Remove program"; clicked => { root.remove-manual(p.key); } }
                                             }
+                                        }
+                                        RowTags {
+                                            tags: p.tags;
+                                            identity: p.key;
+                                            action(action, tag) => { root.tag-program(p.key, action, tag); }
                                         }
                                         Rectangle { height: 1px; background: #8884; }
                                     }
@@ -596,9 +918,46 @@ fn initial(name: &str) -> SharedString {
     name.trim_start().chars().next().into_iter().flat_map(char::to_uppercase).collect::<String>().into()
 }
 
-fn app_row(i: usize, a: &App, selected: bool, icon: Option<Image>) -> AppRow {
+fn tag_chips(tags: &TagSet) -> ModelRc<TagChip> {
+    ModelRc::new(VecModel::from(tags.tags.iter().map(|tag| TagChip {
+        name: tag.as_str().into(),
+        guessed: tags.is_auto(tag),
+    }).collect::<Vec<_>>()))
+}
+
+fn filter_chips(mut counts: Vec<(String, usize)>, filter: &TagFilter) -> Vec<FilterChip> {
+    for tag in &filter.tags {
+        if !counts.iter().any(|(name, _)| name == tag) {
+            counts.push((tag.clone(), 0));
+        }
+    }
+    counts.into_iter().map(|(tag, count)| FilterChip {
+        label: format!("{tag} ({count})").into(),
+        selected: filter.tags.contains(&tag),
+        tag: tag.into(),
+    }).collect()
+}
+
+fn apply_tag_action(backend: &Backend, targets: &[TagTarget], action: TagAction, tag: &str) {
+    if targets.is_empty() || (action != TagAction::Guess && normalize(tag).is_none()) {
+        return;
+    }
+    match action {
+        TagAction::Add => { backend.add_tag(targets, tag); }
+        TagAction::Remove => { backend.remove_tag(targets, tag); }
+        TagAction::Guess => backend.guess_tags(targets),
+    }
+}
+
+fn app_target((url, os): AppId) -> TagTarget {
+    TagTarget::App { url, os }
+}
+
+fn app_row(i: usize, a: &App, selected: bool, tags: ModelRc<TagChip>, icon: Option<Image>) -> AppRow {
     AppRow {
         key: i as i32,
+        identity: format!("{}:{}", os_label(a.platform), a.url).into(),
+        tags,
         selected,
         name: a.name.clone().into(),
         author: a.author.clone().into(),
@@ -678,6 +1037,8 @@ fn program_row(row: InstalledRow, selected: bool, icon: Option<Image>) -> Progra
         .collect::<Vec<_>>();
     ProgramRow {
         key: row.program.key.into(),
+        tags: tag_chips(&row.tags),
+        manual: row.manual,
         selected,
         initial: initial(&row.program.name),
         name: row.program.name.into(),
@@ -701,18 +1062,21 @@ struct InstalledList {
     source: Option<Snapshot>,
     query: SharedString,
     only_with_repo: bool,
+    filter: TagFilter,
     missing_icons: Vec<(usize, String)>,
 }
 
 impl InstalledList {
-    fn refresh(&mut self, ui: &MainWindow, backend: &Backend, icons: &IconCache, snap: &Snapshot) {
+    fn refresh(&mut self, ui: &MainWindow, backend: &Backend, icons: &IconCache, snap: &Snapshot, filter: &TagFilter) {
         let query = ui.get_installed_query();
         let only_with_repo = ui.get_only_with_repo();
         // Reuse repo matches across icon, progress, and status notifications.
         if self.query == query
             && self.only_with_repo == only_with_repo
+            && self.filter == *filter
             && self.source.as_ref().is_some_and(|prev| {
                 prev.installed == snap.installed && prev.found == snap.found && prev.apps == snap.apps
+                    && prev.tags == snap.tags && prev.manual == snap.manual
             })
         {
             self.missing_icons.retain(|(i, url)| {
@@ -735,6 +1099,7 @@ impl InstalledList {
             .installed_rows(&query)
             .into_iter()
             .filter(|p| !only_with_repo || !p.suggestions.is_empty() || !p.tracked.is_empty())
+            .filter(|p| filter.matches(&p.tags.tags))
             .enumerate()
             .map(|(i, row)| {
                 let repo = row.tracked_url.as_deref().or_else(|| row.suggestion.as_ref().map(|s| s.url.as_str()));
@@ -751,6 +1116,7 @@ impl InstalledList {
         self.source = Some(snap.clone());
         self.query = query;
         self.only_with_repo = only_with_repo;
+        self.filter = filter.clone();
     }
 
     fn update_selection(&self, ui: &MainWindow) {
@@ -779,6 +1145,9 @@ impl InstalledList {
             if old.candidates.iter().eq(row.candidates.iter()) {
                 row.candidates = old.candidates.clone();
             }
+            if old.tags.iter().eq(row.tags.iter()) {
+                row.tags = old.tags.clone();
+            }
             if old != row {
                 self.model.set_row_data(i, row);
             }
@@ -793,12 +1162,16 @@ struct State {
     selected_apps: HashSet<AppId>,
     results: Vec<CatalogEntry>,
     selected_results: HashSet<String>,
+    library_filter: TagFilter,
+    search_filter: TagFilter,
+    active_group: Option<String>,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
+    backend.set_file_version_reader(files::file_version_reader());
     let platform = backend.target().os;
     ui.set_platform_index(PLATFORMS.iter().position(|p| *p == platform).unwrap_or(0) as i32);
     let state = Rc::new(RefCell::new(State {
@@ -808,15 +1181,24 @@ fn main() -> Result<(), slint::PlatformError> {
         selected_apps: HashSet::new(),
         results: vec![],
         selected_results: HashSet::new(),
+        library_filter: TagFilter::default(),
+        search_filter: TagFilter::default(),
+        active_group: None,
     }));
 
     let apps_model = Rc::new(VecModel::<AppRow>::default());
     let results_model = Rc::new(VecModel::<EntryRow>::default());
+    let library_tags = Rc::new(VecModel::<FilterChip>::default());
+    let search_tags = Rc::new(VecModel::<FilterChip>::default());
+    let groups = Rc::new(VecModel::<GroupChip>::default());
     let installed = Rc::new(RefCell::new(InstalledList::default()));
     let icons = IconCache::default();
     ui.set_apps(ModelRc::from(apps_model.clone()));
     ui.set_results(ModelRc::from(results_model.clone()));
     ui.set_programs(ModelRc::from(installed.borrow().model.clone()));
+    ui.set_library_tags(ModelRc::from(library_tags.clone()));
+    ui.set_search_tags(ModelRc::from(search_tags.clone()));
+    ui.set_groups(ModelRc::from(groups.clone()));
 
     // Rebuild models from the backend snapshot.
     let refresh = {
@@ -835,13 +1217,31 @@ fn main() -> Result<(), slint::PlatformError> {
             let repo_icon = |url: &str| {
                 st.backend.repo_icon_url(url).and_then(|url| load_icon(&st.backend, &icons, &url))
             };
-            let rows = snap.apps.iter().enumerate().map(|(i, a)| {
+            let filter = &st.library_filter;
+            let rows = snap.apps.iter().enumerate().filter_map(|(i, a)| {
+                let tags = snap.app_tags(a);
+                filter.matches(&tags.tags).then_some((i, a, tags))
+            }).enumerate().map(|(visible_index, (i, a, tags))| {
                 let selected = st.selected_apps.contains(&st.app_ids[i]);
-                app_row(i, a, selected, repo_icon(&a.url))
+                let mut tags = tag_chips(&tags);
+                if let Some(old) = apps_model.row_data(visible_index) {
+                    if old.tags.iter().eq(tags.iter()) {
+                        tags = old.tags;
+                    }
+                }
+                app_row(i, a, selected, tags, repo_icon(&a.url))
             }).collect::<Vec<_>>();
             ui.set_apps_selected(st.selected_apps.len() as i32);
-            ui.set_updates_selected(rows.iter().filter(|row| row.selected && row.update).count() as i32);
+            ui.set_updates_selected(snap.apps.iter().zip(&st.app_ids)
+                .filter(|(a, id)| st.selected_apps.contains(*id) && has_update(a)).count() as i32);
             update_rows(&apps_model, rows);
+            update_rows(&library_tags, filter_chips(snap.tag_counts(), filter));
+            ui.set_library_match_all(filter.match_all);
+            ui.set_library_has_tags(!filter.tags.is_empty());
+            update_rows(&groups, snap.groups.iter().map(|g| GroupChip {
+                name: g.name.as_str().into(),
+                active: st.active_group.as_deref() == Some(g.name.as_str()),
+            }).collect());
             let sel = st
                 .selected
                 .as_ref()
@@ -854,7 +1254,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 || "Find repos for all".into(),
                 |(done, total)| format!("Stop finding ({done}/{total})").into(),
             ));
-            installed.borrow_mut().refresh(&ui, &st.backend, &icons, &snap);
+            installed.borrow_mut().refresh(&ui, &st.backend, &icons, &snap, filter);
         }
     };
     let refresh = Rc::new(refresh);
@@ -869,18 +1269,26 @@ fn main() -> Result<(), slint::PlatformError> {
             let os = search_platform(&ui);
             let mut st = state.borrow_mut();
             let mut selected_results = HashSet::new();
+            let mut counts = BTreeMap::new();
             let rows: Vec<EntryRow> = st
                 .results
                 .iter()
                 .enumerate()
-                .map(|(i, e)| {
-                    let icon = st.backend.entry_icon_url(e).and_then(|url| load_icon(&st.backend, &icons, &url));
+                .filter_map(|(i, e)| {
+                    let tags = entry_tags(e);
+                    for tag in &tags {
+                        *counts.entry(tag.clone()).or_default() += 1;
+                    }
                     let tracked = st.backend.is_tracked(e, os);
                     let selected = !tracked && st.selected_results.contains(&e.name);
                     if selected {
                         selected_results.insert(e.name.clone());
                     }
-                    EntryRow {
+                    if !st.search_filter.matches(&tags) {
+                        return None;
+                    }
+                    let icon = st.backend.entry_icon_url(e).and_then(|url| load_icon(&st.backend, &icons, &url));
+                    Some(EntryRow {
                         key: i as i32,
                         selected,
                         name: e.name.clone().into(),
@@ -892,11 +1300,16 @@ fn main() -> Result<(), slint::PlatformError> {
                         has_icon: icon.is_some(),
                         icon: icon.unwrap_or_default(),
                         initial: initial(&e.name),
-                    }
+                    })
                 })
                 .collect();
             st.selected_results = selected_results;
             ui.set_results_selected(st.selected_results.len() as i32);
+            let mut counts: Vec<(String, usize)> = counts.into_iter().collect();
+            counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            update_rows(&search_tags, filter_chips(counts, &st.search_filter));
+            ui.set_search_match_all(st.search_filter.match_all);
+            ui.set_search_has_tags(!st.search_filter.tags.is_empty());
             update_rows(&results_model, rows);
         }
     };
@@ -948,12 +1361,210 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let weak = ui.as_weak();
-        let b = backend.clone();
+        let st = state.clone();
         let installed = installed.clone();
         ui.on_installed_filter_changed(move || {
             if let Some(ui) = weak.upgrade() {
-                installed.borrow_mut().refresh(&ui, &b, &icons, &b.snapshot());
+                let st = st.borrow();
+                installed.borrow_mut().refresh(&ui, &st.backend, &icons, &st.backend.snapshot(), &st.library_filter);
             }
+        });
+    }
+    {
+        let st = state.clone();
+        let r = refresh.clone();
+        let s = refresh_results.clone();
+        ui.on_filter_tags(move |search, action, tag| {
+            let mut st = st.borrow_mut();
+            let filter = if search {
+                &mut st.search_filter
+            } else {
+                st.active_group = None;
+                &mut st.library_filter
+            };
+            match action {
+                FilterAction::ToggleTag => {
+                    if !filter.tags.remove(tag.as_str()) {
+                        filter.tags.insert(tag.to_string());
+                    }
+                }
+                FilterAction::ToggleMode => filter.match_all = !filter.match_all,
+                FilterAction::Clear => *filter = TagFilter::default(),
+            }
+            drop(st);
+            if search { s(); } else { r(); }
+        });
+    }
+    {
+        let st = state.clone();
+        let r = refresh.clone();
+        ui.on_activate_group(move |name| {
+            let mut st = st.borrow_mut();
+            if st.active_group.as_deref() == Some(name.as_str()) {
+                st.active_group = None;
+                st.library_filter = TagFilter::default();
+            } else if let Some(g) = st.backend.snapshot().groups.into_iter().find(|g| g.name == name.as_str()) {
+                st.library_filter = TagFilter { tags: g.tags, match_all: g.match_all };
+                st.active_group = Some(g.name);
+            }
+            drop(st);
+            r();
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_save_group(move |name| {
+            let name = name.trim();
+            let mut st = st.borrow_mut();
+            if name.is_empty() || st.library_filter.tags.is_empty() {
+                return false;
+            }
+            st.backend.save_group(Group {
+                name: name.to_owned(),
+                tags: st.library_filter.tags.clone(),
+                match_all: st.library_filter.match_all,
+            });
+            st.active_group = Some(name.to_owned());
+            true
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_rename_group(move |old, name| {
+            let name = name.trim();
+            if name.is_empty() {
+                return false;
+            }
+            let mut st = st.borrow_mut();
+            st.backend.rename_group(&old, name);
+            let groups = st.backend.snapshot().groups;
+            let renamed = groups.iter().any(|g| g.name == name)
+                && (name == old.as_str() || !groups.iter().any(|g| g.name == old.as_str()));
+            if renamed && st.active_group.as_deref() == Some(old.as_str()) {
+                st.active_group = Some(name.to_owned());
+            }
+            renamed
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_delete_group(move |name| {
+            let mut st = st.borrow_mut();
+            if st.active_group.as_deref() == Some(name.as_str()) {
+                st.active_group = None;
+            }
+            st.backend.delete_group(&name);
+        });
+    }
+    {
+        let b = backend.clone();
+        let k = key_of.clone();
+        ui.on_tag_app(move |i, action, tag| {
+            if let Some(id) = k(i) {
+                apply_tag_action(&b, &[app_target(id)], action, &tag);
+            }
+        });
+    }
+    {
+        let b = backend.clone();
+        ui.on_tag_program(move |key, action, tag| {
+            apply_tag_action(&b, &[TagTarget::Program { key: key.to_string() }], action, &tag);
+        });
+    }
+    {
+        let b = backend.clone();
+        let st = state.clone();
+        let list = installed.clone();
+        ui.on_tag_selected(move |programs, action, tag| {
+            let targets: Vec<_> = if programs {
+                list.borrow().selected.iter().cloned().map(|key| TagTarget::Program { key }).collect()
+            } else {
+                st.borrow().selected_apps.iter().cloned().map(app_target).collect()
+            };
+            apply_tag_action(&b, &targets, action, &tag);
+        });
+    }
+    {
+        let b = backend.clone();
+        let weak = ui.as_weak();
+        ui.on_open_manual(move |key| {
+            let Some(ui) = weak.upgrade() else { return };
+            let program = if key.is_empty() {
+                None
+            } else {
+                let Some(program) = b.snapshot().manual.into_iter().find(|m| m.key == key.as_str()) else { return };
+                Some(program)
+            };
+            ui.set_manual_key(key);
+            let (name, version, publisher, path) = program.map(|m| {
+                (m.name, m.version.unwrap_or_default(), m.publisher.unwrap_or_default(), m.path.unwrap_or_default())
+            }).unwrap_or_default();
+            ui.set_manual_name(name.into());
+            ui.set_manual_version(version.into());
+            ui.set_manual_publisher(publisher.into());
+            ui.set_manual_path(path.into());
+            ui.set_manual_open(true);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_pick_manual_path(move |exe| {
+            let Some(ui) = weak.upgrade() else { return };
+            let path = if exe { files::pick_exe() } else { files::pick_folder() };
+            let Some(path) = path else { return };
+            ui.set_manual_path(path.to_string_lossy().as_ref().into());
+            if exe {
+                let info = files::exe_info(&path);
+                if ui.get_manual_name().trim().is_empty() {
+                    ui.set_manual_name(info.name.unwrap_or_default().into());
+                }
+                if ui.get_manual_version().trim().is_empty() {
+                    ui.set_manual_version(info.version.unwrap_or_default().into());
+                }
+                if ui.get_manual_publisher().trim().is_empty() {
+                    ui.set_manual_publisher(info.publisher.unwrap_or_default().into());
+                }
+            }
+        });
+    }
+    {
+        let b = backend.clone();
+        let weak = ui.as_weak();
+        ui.on_save_manual(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let key = ui.get_manual_key();
+            let name = ui.get_manual_name().trim().to_owned();
+            let optional = |value: SharedString| {
+                let value = value.trim();
+                (!value.is_empty()).then(|| value.to_owned())
+            };
+            let version = optional(ui.get_manual_version());
+            let publisher = optional(ui.get_manual_publisher());
+            let path = optional(ui.get_manual_path());
+            if key.is_empty() {
+                if b.add_manual(&name, version, publisher, path).is_none() {
+                    return;
+                }
+            } else {
+                if name.is_empty() {
+                    ui.set_status("Give the program a name".into());
+                    return;
+                }
+                b.update_manual(ManualProgram { key: key.to_string(), name, version, publisher, path });
+            }
+            ui.set_manual_open(false);
+        });
+    }
+    {
+        let b = backend.clone();
+        let weak = ui.as_weak();
+        ui.on_remove_manual(move |key| {
+            if let Some(ui) = weak.upgrade() {
+                if ui.get_manual_key() == key {
+                    ui.set_manual_open(false);
+                }
+            }
+            b.remove_manual(&key);
         });
     }
     {
@@ -970,12 +1581,15 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let r = refresh.clone();
+        let model = apps_model.clone();
         ui.on_select_apps(move |preset| {
             let mut st = st.borrow_mut();
             st.selected_apps = match preset {
-                AppSelection::All => st.app_ids.iter().cloned().collect(),
                 AppSelection::None => HashSet::new(),
-                AppSelection::WithUpdates => st.backend.snapshot().apps.iter().filter(|a| has_update(a)).map(app_id).collect(),
+                AppSelection::All | AppSelection::WithUpdates => model.iter()
+                    .filter(|row| preset == AppSelection::All || row.update)
+                    .filter_map(|row| st.app_ids.get(row.key as usize).cloned())
+                    .collect(),
             };
             drop(st);
             r();

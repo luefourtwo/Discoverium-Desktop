@@ -13,6 +13,7 @@
 
 pub mod catalog;
 pub mod icons;
+pub mod tags;
 pub mod installed;
 pub mod service;
 pub mod model;

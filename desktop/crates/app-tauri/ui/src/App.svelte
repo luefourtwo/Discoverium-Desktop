@@ -44,9 +44,67 @@
   const originText = (o) => ORIGINS[o] ?? o;
   const sameRepo = (a, b) => a.toLowerCase().replace(/\/$/, "") === b.toLowerCase().replace(/\/$/, "");
   const isTracked = (p, url) => p.tracked.some((t) => sameRepo(t.url, url));
-  let shownInstalled = $derived(
-    onlyWithRepo ? installed.filter((p) => p.suggestions.length || p.tracked.length) : installed,
+  // Tags. One filter for Apps and Installed (groups apply it), one for Search.
+  let filter = $state({ tags: [], match_all: false });
+  let searchFilter = $state({ tags: [], match_all: false });
+  const matches = (tags, f) =>
+    !f.tags.length || (f.match_all ? f.tags.every((t) => tags.includes(t)) : f.tags.some((t) => tags.includes(t)));
+  const toggleTag = (f, t) => ({ ...f, tags: f.tags.includes(t) ? f.tags.filter((x) => x !== t) : [...f.tags, t] });
+  const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+  let activeGroup = $derived(
+    (snap.groups ?? []).find((g) => filter.tags.length && sameSet(g.tags, filter.tags) && g.match_all === filter.match_all)?.name ?? null,
   );
+  let groupEdit = $state(null); // { old: name | null, name }
+  let tagInputFor = $state(null); // row key with an open "+ tag" box
+  let tagText = $state("");
+  let bulkTag = $state("");
+  const appTarget = (a) => ({ kind: "app", url: a.url, os: a.platform });
+  const progTarget = (p) => ({ kind: "program", key: p.key });
+  function addTag(targets, tag) {
+    if (tag.trim()) invoke("add_tag", { targets, tag: tag.trim() });
+  }
+  function saveGroup() {
+    if (!groupEdit?.name.trim()) return;
+    if (groupEdit.old) invoke("rename_group", { old: groupEdit.old, new: groupEdit.name });
+    else invoke("save_group", { group: { name: groupEdit.name, tags: filter.tags, match_all: filter.match_all } });
+    groupEdit = null;
+  }
+
+  // "Add program" / "Edit" form for programs the scan missed.
+  let manualForm = $state(null); // { key?, name, version, publisher, path }
+  async function pickProgram(folder) {
+    const p = await invoke("pick_program", { folder });
+    if (!p || !manualForm) return;
+    manualForm.path = p.path;
+    if (!manualForm.name && p.name) manualForm.name = p.name;
+    if (!manualForm.version && p.version) manualForm.version = p.version;
+    if (!manualForm.publisher && p.publisher) manualForm.publisher = p.publisher;
+    if (!manualForm.name) manualForm.name = p.path.split(/[\\/]/).pop().replace(/\.exe$/i, "");
+  }
+  function saveManual() {
+    const f = manualForm;
+    const opt = (v) => (v && v.trim() ? v.trim() : null);
+    if (f.key) invoke("update_manual", { program: { key: f.key, name: f.name.trim(), version: opt(f.version), publisher: opt(f.publisher), path: opt(f.path) } });
+    else invoke("add_manual", { name: f.name, version: opt(f.version), publisher: opt(f.publisher), path: opt(f.path) });
+    manualForm = null;
+  }
+  function editManual(key) {
+    const m = (snap.manual ?? []).find((x) => x.key === key);
+    if (m) manualForm = { key: m.key, name: m.name, version: m.version ?? "", publisher: m.publisher ?? "", path: m.path ?? "" };
+  }
+
+  let shownApps = $derived(snap.apps.filter((a) => matches(a.tags?.tags ?? [], filter)));
+  let shownInstalled = $derived(
+    installed
+      .filter((p) => !onlyWithRepo || p.suggestions.length || p.tracked.length)
+      .filter((p) => matches(p.tags?.tags ?? [], filter)),
+  );
+  let shownResults = $derived(results.filter((e) => matches(e.tags ?? [], searchFilter)));
+  let searchCounts = $derived.by(() => {
+    const c = {};
+    for (const e of results) for (const t of e.tags ?? []) c[t] = (c[t] ?? 0) + 1;
+    return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  });
 
   // Selections, kept by key across filters and refreshes. Keys that vanish
   // from the lists are dropped.
@@ -112,6 +170,69 @@
   {/if}
 {/snippet}
 
+{#snippet groupsBar()}
+  <div class="groups">
+    <span class="muted">Groups</span>
+    {#each snap.groups ?? [] as g (g.name)}
+      {#if groupEdit && groupEdit.old === g.name}
+        <input class="small" bind:value={groupEdit.name} onkeydown={(e) => e.key === "Enter" && saveGroup()} />
+        <button class="mini primary" onclick={saveGroup}>Save</button>
+        <button class="mini" onclick={() => (groupEdit = null)}>Cancel</button>
+      {:else}
+        <span class="group" class:on={activeGroup === g.name}>
+          <button class="chipbtn" title={`${g.match_all ? "All" : "Any"} of: ${g.tags.join(", ")}`}
+            onclick={() => (filter = activeGroup === g.name ? { tags: [], match_all: false } : { tags: [...g.tags], match_all: g.match_all })}>
+            ★ {g.name}
+          </button>
+          <button class="x" title="Rename" onclick={() => (groupEdit = { old: g.name, name: g.name })}>✎</button>
+          <button class="x" title="Delete group" onclick={() => invoke("delete_group", { name: g.name })}>✕</button>
+        </span>
+      {/if}
+    {:else}
+      <small class="muted">none yet: pick tags below, then save them as a group</small>
+    {/each}
+    {#if groupEdit && !groupEdit.old}
+      <input class="small" placeholder="Group name" bind:value={groupEdit.name} onkeydown={(e) => e.key === "Enter" && saveGroup()} />
+      <button class="mini primary" onclick={saveGroup}>Save</button>
+      <button class="mini" onclick={() => (groupEdit = null)}>Cancel</button>
+    {:else if filter.tags.length && !activeGroup}
+      <button class="mini" onclick={() => (groupEdit = { old: null, name: "" })}>+ Save filter as group</button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet tagFilterBar(counts, f, set)}
+  <div class="tagbar">
+    <span class="muted">Tags</span>
+    {#each counts as [t, n] (t)}
+      <button class="tag" class:on={f.tags.includes(t)} onclick={() => set(toggleTag(f, t))}>{t} <small>{n}</small></button>
+    {:else}
+      <small class="muted">no tags yet</small>
+    {/each}
+    {#if f.tags.length}
+      <button class="mini" title="Switch between items with all of the picked tags and items with any of them"
+        onclick={() => set({ ...f, match_all: !f.match_all })}>{f.match_all ? "All of these" : "Any of these"}</button>
+      <button class="mini" onclick={() => set({ tags: [], match_all: f.match_all })}>Clear</button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet tagChips(ts, target, rowKey)}
+  <div class="chips">
+    {#each ts?.tags ?? [] as t (t)}
+      <span class="tag" class:auto={ts.auto.includes(t)} title={ts.auto.includes(t) ? "guessed" : "added by you"}>
+        {t}<button class="x" title="Remove tag" onclick={(e) => { e.stopPropagation(); invoke("remove_tag", { targets: [target], tag: t }); }}>×</button>
+      </span>
+    {/each}
+    {#if tagInputFor === rowKey}
+      <input class="small" placeholder="tag" bind:value={tagText} onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => { if (e.key === "Enter") { addTag([target], tagText); tagText = ""; tagInputFor = null; } else if (e.key === "Escape") tagInputFor = null; }} />
+    {:else}
+      <button class="x" title="Add a tag" onclick={(e) => { e.stopPropagation(); tagInputFor = rowKey; tagText = ""; }}>+</button>
+    {/if}
+  </div>
+{/snippet}
+
 <main>
   <header>
     <h1>Discoverium</h1>
@@ -129,6 +250,8 @@
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
         </div>
+        {@render groupsBar()}
+        {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
         {#if snap.apps.length === 0}
           <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub URL above.</p>
         {:else}
@@ -139,27 +262,34 @@
               <button onclick={() => (confirmRemove = false)}>Cancel</button>
             {:else}
               <span class="muted">Select</span>
-              <button class="mini" onclick={() => (selApps = pick(snap.apps, appKey))}>All</button>
+              <button class="mini" onclick={() => (selApps = pick(shownApps, appKey))}>All</button>
               <button class="mini" onclick={() => (selApps = {})}>None</button>
-              <button class="mini" onclick={() => (selApps = pick(snap.apps, appKey, (a) => a.has_update))}>With updates</button>
+              <button class="mini" onclick={() => (selApps = pick(shownApps, appKey, (a) => a.has_update))}>With updates</button>
               <span class="muted nowrap">{count(selApps)} selected</span>
               <span class="grow"></span>
               <button disabled={!count(selApps)} onclick={() => bulk("check_many", { apps: selectedIds })}>Check selected</button>
               <button disabled={!selectedUpdates} onclick={() => bulk("update_many", { apps: selectedIds })}>Update selected ({selectedUpdates})</button>
               <button disabled={!count(selApps)} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
               <button class="danger" disabled={!count(selApps)} onclick={() => (confirmRemove = true)}>Remove selected</button>
+              <span class="break"></span>
+              <span class="muted">Tags</span>
+              <input class="small" placeholder="tag" bind:value={bulkTag} />
+              <button class="mini" disabled={!count(selApps) || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
+              <button class="mini" disabled={!count(selApps) || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
+              <button class="mini" disabled={!count(selApps)} title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
+                onclick={() => invoke("guess_tags", { targets: selectedApps.map(appTarget) })}>Guess tags for selected</button>
             {/if}
           </div>
           <table>
             <thead><tr><th class="ck"></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
             <tbody>
-              {#each snap.apps as app (app.url + app.platform)}
+              {#each shownApps as app (app.url + app.platform)}
                 <tr class:sel={selected && selected[0] === app.url && selected[1] === app.platform}
                     onclick={() => (selected = [app.url, app.platform])}>
                   <td class="ck" onclick={(e) => e.stopPropagation()}>
                     <input type="checkbox" checked={!!selApps[appKey(app)]} onchange={() => (selApps = toggle(selApps, appKey(app)))} />
                   </td>
-                  <td><div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small></div></div></td>
+                  <td><div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small>{@render tagChips(app.tags, appTarget(app), appKey(app))}</div></div></td>
                   <td>{label(app.platform)}</td>
                   <td>{app.installed_version ?? "—"}</td>
                   <td>
@@ -189,7 +319,30 @@
           <input placeholder="Filter installed programs…" bind:value={installedQuery} oninput={loadInstalled} />
           <label class="muted nowrap"><input type="checkbox" bind:checked={onlyWithRepo} /> With a repo</label>
           <span class="muted nowrap">{shownInstalled.length} programs</span>
+          <button onclick={() => (manualForm = { name: "", version: "", publisher: "", path: "" })}
+            title="Add a program the scan missed (portable apps, programs without an uninstall entry)">+ Add program</button>
         </div>
+        {#if manualForm}
+          <div class="form">
+            <b>{manualForm.key ? "Edit program" : "Add a program the scan missed"}</b>
+            <div class="toolbar">
+              <input placeholder="Path to the .exe or folder" bind:value={manualForm.path} />
+              <button onclick={() => pickProgram(false)}>Pick .exe…</button>
+              <button onclick={() => pickProgram(true)}>Pick folder…</button>
+            </div>
+            <div class="toolbar">
+              <input placeholder="Name" bind:value={manualForm.name} />
+              <input placeholder="Version (read from the .exe when it has one)" bind:value={manualForm.version} />
+              <input placeholder="Publisher" bind:value={manualForm.publisher} />
+            </div>
+            <div class="toolbar">
+              <button class="primary" disabled={!manualForm.name.trim() && !manualForm.path.trim()} onclick={saveManual}>{manualForm.key ? "Save" : "Add"}</button>
+              <button onclick={() => (manualForm = null)}>Cancel</button>
+            </div>
+          </div>
+        {/if}
+        {@render groupsBar()}
+        {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
         {#if shownInstalled.length === 0}
           <p class="muted">No installed programs found{installedQuery || onlyWithRepo ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
         {/if}
@@ -207,6 +360,15 @@
           <button disabled={!count(selProgs)}
             title="Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped"
             onclick={() => bulk("track_official_many", { keys: Object.keys(selProgs) })}>Track official repo for selected</button>
+          <span class="break"></span>
+          <span class="muted">Tags</span>
+          <input class="small" placeholder="tag" bind:value={bulkTag} />
+          <button class="mini" disabled={!count(selProgs) || !bulkTag.trim()}
+            onclick={() => addTag(Object.keys(selProgs).map((key) => ({ kind: "program", key })), bulkTag)}>Add tag to selected</button>
+          <button class="mini" disabled={!count(selProgs) || !bulkTag.trim()}
+            onclick={() => invoke("remove_tag", { targets: Object.keys(selProgs).map((key) => ({ kind: "program", key })), tag: bulkTag.trim() })}>Remove tag from selected</button>
+          <button class="mini" disabled={!count(selProgs)}
+            onclick={() => invoke("guess_tags", { targets: Object.keys(selProgs).map((key) => ({ kind: "program", key })) })}>Guess tags for selected</button>
         </div>
         <table>
           <thead><tr><th class="ck"></th><th>Program</th><th>Version</th><th>Repos</th><th></th></tr></thead>
@@ -214,7 +376,7 @@
             {#each shownInstalled as p (p.key)}
               <tr class="static">
                 <td class="ck"><input type="checkbox" checked={!!selProgs[p.key]} onchange={() => (selProgs = toggle(selProgs, p.key))} /></td>
-                <td><div class="who">{@render icon(p.icon_url, p.name, 32)}<div><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></div></div></td>
+                <td><div class="who">{@render icon(p.icon_url, p.name, 32)}<div><b>{p.name}</b>{#if p.manual}<span class="badge">manual</span>{/if}<br /><small class="muted">{p.publisher ?? ""}</small>{@render tagChips(p.tags, progTarget(p), p.key)}</div></div></td>
                 <td>{p.version ?? "—"}</td>
                 <td class="repo">
                   {#each p.tracked as t (t.url)}
@@ -268,6 +430,11 @@
                     </button>
                   {/if}
                   <button onclick={() => { altFor = p.key; altUrl = ""; }}>{p.tracked.length ? "Add another repo" : "Use another repo"}</button>
+                  <button onclick={() => invoke("guess_tags", { targets: [progTarget(p)] })}>Guess tags</button>
+                  {#if p.manual}
+                    <button onclick={() => editManual(p.key)}>Edit</button>
+                    <button class="danger" onclick={() => invoke("remove_manual", { key: p.key })}>Remove program</button>
+                  {/if}
                 </td>
               </tr>
             {/each}
@@ -283,9 +450,10 @@
           <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
         </div>
+        {@render tagFilterBar(searchCounts, searchFilter, (f) => { searchFilter = f; selEntries = {}; })}
         <div class="selbar">
           <span class="muted">Select</span>
-          <button class="mini" onclick={() => (selEntries = pick(results, (e) => e.name, (e) => !e.tracked))}>All</button>
+          <button class="mini" onclick={() => (selEntries = pick(shownResults, (e) => e.name, (e) => !e.tracked))}>All</button>
           <button class="mini" onclick={() => (selEntries = {})}>None</button>
           <span class="muted nowrap">{count(selEntries)} selected</span>
           <span class="grow"></span>
@@ -293,7 +461,7 @@
             onclick={() => { bulk("add_entries", { os: platform, names: Object.keys(selEntries) }); selEntries = {}; }}>Add selected</button>
         </div>
         <div class="cards">
-          {#each results as e (e.name)}
+          {#each shownResults as e (e.name)}
             <article class="card" class:picked={selEntries[e.name]}>
               <input type="checkbox" disabled={e.tracked} checked={e.tracked || !!selEntries[e.name]}
                 title={e.tracked ? "Already tracked" : "Select"} onchange={() => (selEntries = toggle(selEntries, e.name))} />
@@ -328,6 +496,8 @@
         <div class="toolbar">
           {#if detail.latest_asset}<button class="primary" onclick={() => invoke("download", { url: detail.url, os: detail.platform })}>⬇ Download</button>{/if}
           <button onclick={() => invoke("check", { url: detail.url, os: detail.platform })}>Check</button>
+          <button title="Guess again from the catalog and the repo's GitHub topics; tags you removed stay removed"
+            onclick={() => invoke("guess_tags", { targets: [appTarget(detail)] })}>Guess tags</button>
           <button class="danger" onclick={() => { invoke("remove", { url: detail.url, os: detail.platform }); selected = null; }}>Remove</button>
         </div>
         <h3>Changelog</h3>
@@ -374,6 +544,21 @@
   .selbar button.mini { margin-left: 0; }
   th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: #1fa19a; }
   .card.picked { border-color: #1fa19a; }
+  .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+  .groups { padding: 4px 8px; border-bottom: 1px solid #2a2c31; }
+  .group { display: inline-flex; align-items: center; background: #24262b; border: 1px solid #34373e; border-radius: 6px; }
+  .group.on { border-color: #1fa19a; background: #1fa19a22; }
+  .chipbtn { border: none; background: none; padding: 3px 8px; font-size: 13px; }
+  .tag { display: inline-flex; align-items: center; gap: 2px; background: #2b2d33; border: 1px solid #3a3d45; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+  button.tag { cursor: pointer; } button.tag small { color: #8b9096; margin-left: 3px; }
+  .tag.on { background: #1fa19a; border-color: #1fa19a; color: #fff; } .tag.on small { color: #e6fffd; }
+  .tag.auto { font-style: italic; color: #9aa0a6; border-style: dashed; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
+  .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: #8b9096; }
+  input.small { flex: 0 1 140px; padding: 2px 8px; font-size: 12px; }
+  .selbar .break { flex-basis: 100%; height: 0; }
+  .form { background: #202227; border: 1px solid #2a2c31; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .form .toolbar { margin: 8px 0 0; }
   .ico { object-fit: contain; flex: none; }
   .ph { flex: none; display: grid; place-items: center; }
   .who { display: flex; gap: 10px; align-items: center; }

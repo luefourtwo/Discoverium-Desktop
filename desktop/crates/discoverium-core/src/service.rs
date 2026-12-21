@@ -20,6 +20,7 @@ use crate::catalog::{self, CatalogEntry};
 use crate::icons::{self, Icon, IconCache};
 use crate::installed::{self as inst, InstalledProgram, RepoSuggestion};
 use crate::model::App;
+use crate::tags::{Group, TagSet};
 use crate::sources::{self, CommonSettings};
 use crate::target::{best_asset, default_preference, Os, Target};
 
@@ -36,6 +37,9 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
     ])
 }
 
+mod library;
+pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
+
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent("discoverium-desktop")
@@ -47,6 +51,15 @@ pub fn http_client() -> reqwest::Client {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     pub apps: Vec<App>,
+    /// Tags of apps and installed programs, by [`tag_key_app`] / [`tag_key_program`].
+    #[serde(default)]
+    pub tags: BTreeMap<String, TagSet>,
+    /// Saved tag filters ("groups").
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    /// Programs the user added because the scan missed them.
+    #[serde(default)]
+    pub manual: Vec<ManualProgram>,
 }
 
 impl Store {
@@ -199,6 +212,10 @@ pub struct Snapshot {
     pub finding: Option<(usize, usize)>,
     /// Bumped on every change, so UIs can cache what they derive from it.
     pub generation: u64,
+    /// Tags by [`tag_key_app`] / [`tag_key_program`].
+    pub tags: BTreeMap<String, TagSet>,
+    pub groups: Vec<Group>,
+    pub manual: Vec<ManualProgram>,
 }
 
 /// A tracked app linked to an installed program.
@@ -226,9 +243,13 @@ pub struct InstalledRow {
     pub tracked: Vec<TrackedLink>,
     /// URL of the first tracked app, if any.
     pub tracked_url: Option<String>,
+    /// Added by the user ("Add program"), not found by the scan.
+    pub manual: bool,
+    pub tags: TagSet,
 }
 
 type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
+type FileVersion = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
 /// Unauthenticated GitHub search allows 10 requests a minute.
 const GITHUB_SEARCH_SPACING: Duration = Duration::from_millis(6500);
@@ -252,6 +273,8 @@ pub struct Backend {
     catalog_icons: Arc<BTreeMap<String, String>>,
     /// Whether adding an app checks it right away (off in tests).
     auto_check: Arc<AtomicBool>,
+    /// Reads an exe's version (from `discoverium-platform`).
+    file_version: Arc<Mutex<Option<FileVersion>>>,
 }
 
 impl Backend {
@@ -274,6 +297,9 @@ impl Backend {
             client: http_client(),
             state: Arc::new(Mutex::new(Snapshot {
                 apps: store.apps,
+                tags: store.tags,
+                groups: store.groups,
+                manual: store.manual,
                 ..Default::default()
             })),
             path,
@@ -283,6 +309,7 @@ impl Backend {
             provider: Arc::new(Mutex::new(None)),
             next_search: Arc::new(Mutex::new(Instant::now())),
             stop_finding: Arc::new(AtomicBool::new(false)),
+            file_version: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -297,14 +324,16 @@ impl Backend {
     /// links first, else by name). Runs at startup, when an app is added,
     /// after every update check and on "Rescan".
     pub fn refresh_installed(&self) {
-        let Some(p) = self.provider.lock().unwrap().clone() else { return };
-        let list = p();
+        let provider = self.provider.lock().unwrap().clone();
+        let mut list = provider.map(|p| p()).unwrap_or_default();
+        list.extend(self.manual_programs());
         let os = self.target.os;
         let changed = {
             let mut s = self.state.lock().unwrap();
             let n = inst::reconcile(&mut s.apps, &list, os);
+            let tagged = library::guess_new_programs(&mut s.tags, &list);
             s.installed = list;
-            n
+            n + tagged
         };
         if changed > 0 {
             self.persist();
@@ -347,6 +376,8 @@ impl Backend {
                     searched: found.is_some(),
                     tracked_url: tracked.first().map(|t| t.url.clone()),
                     tracked,
+                    manual: library::is_manual(&p.key),
+                    tags: s.tags.get(&tag_key_program(&p.key)).cloned().unwrap_or_default(),
                     program: p.clone(),
                 }
             })
@@ -586,7 +617,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone() };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone() };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));
@@ -655,6 +686,11 @@ impl Backend {
                 return;
             }
             s.status = format!("Added {}", app.name);
+            let guessed = library::guess_app_local(&app, &self.catalog);
+            let set = s.tags.entry(tag_key_app(&app.url, app.platform)).or_default();
+            set.apply_guess(guessed);
+            let mut app = app;
+            app.categories = set.tags.iter().cloned().collect();
             s.apps.push(app);
         }
         self.persist();
@@ -674,6 +710,9 @@ impl Backend {
             let mut s = self.state.lock().unwrap();
             let before = s.apps.len();
             s.apps.retain(|a| !ids.iter().any(|(u, o)| &a.url == u && a.platform == *o));
+            for (u, o) in ids {
+                s.tags.remove(&tag_key_app(u, *o));
+            }
             before - s.apps.len()
         };
         self.persist();

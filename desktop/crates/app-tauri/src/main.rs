@@ -5,9 +5,11 @@
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::model::App;
-use discoverium_core::service::{has_update, Backend, BulkTrack, InstalledRow, Store};
+use discoverium_core::service::{entry_tags, has_update, Backend, BulkTrack, InstalledRow, ManualProgram, Store, TagTarget};
+use discoverium_core::tags::{Group, TagSet};
 use discoverium_core::target::Os;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State};
@@ -18,6 +20,7 @@ struct AppView {
     app: App,
     has_update: bool,
     icon_url: Option<String>,
+    tags: TagSet,
 }
 
 #[derive(Serialize)]
@@ -34,6 +37,10 @@ struct SnapshotView {
     status: String,
     /// "Find repos for all" progress: [done, total].
     finding: Option<(usize, usize)>,
+    groups: Vec<Group>,
+    /// [tag, count], most used first.
+    tag_counts: Vec<(String, usize)>,
+    manual: Vec<ManualProgram>,
 }
 
 #[derive(Serialize)]
@@ -42,20 +49,27 @@ struct EntryView {
     entry: CatalogEntry,
     tracked: bool,
     icon_url: Option<String>,
+    tags: BTreeSet<String>,
 }
 
 #[tauri::command]
 fn snapshot(b: State<'_, Backend>) -> SnapshotView {
     let s = b.snapshot();
+    let tag_counts = s.tag_counts();
+    let apps = s
+        .apps
+        .iter()
+        .cloned()
+        .map(|app| AppView { has_update: has_update(&app), icon_url: b.repo_icon_url(&app.url), tags: s.app_tags(&app), app })
+        .collect();
     SnapshotView {
-        apps: s
-            .apps
-            .into_iter()
-            .map(|app| AppView { has_update: has_update(&app), icon_url: b.repo_icon_url(&app.url), app })
-            .collect(),
+        apps,
         busy: s.busy,
         status: s.status,
         finding: s.finding,
+        groups: s.groups,
+        tag_counts,
+        manual: s.manual,
     }
 }
 
@@ -68,7 +82,7 @@ fn current_platform(b: State<'_, Backend>) -> Os {
 fn search(b: State<'_, Backend>, os: Os, query: String) -> Vec<EntryView> {
     b.search(os, &query)
         .into_iter()
-        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), icon_url: b.entry_icon_url(&entry), entry })
+        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), icon_url: b.entry_icon_url(&entry), tags: entry_tags(&entry), entry })
         .collect()
 }
 
@@ -182,9 +196,77 @@ fn track_official_many(b: State<'_, Backend>, keys: Vec<String>) -> BulkTrack {
     b.track_official_many(&keys)
 }
 
+#[tauri::command]
+fn add_tag(b: State<'_, Backend>, targets: Vec<TagTarget>, tag: String) -> usize {
+    b.add_tag(&targets, &tag)
+}
+
+#[tauri::command]
+fn remove_tag(b: State<'_, Backend>, targets: Vec<TagTarget>, tag: String) -> usize {
+    b.remove_tag(&targets, &tag)
+}
+
+#[tauri::command]
+fn guess_tags(b: State<'_, Backend>, targets: Vec<TagTarget>) {
+    b.guess_tags(&targets);
+}
+
+#[tauri::command]
+fn save_group(b: State<'_, Backend>, group: Group) {
+    b.save_group(group);
+}
+
+#[tauri::command]
+fn rename_group(b: State<'_, Backend>, old: String, new: String) {
+    b.rename_group(&old, &new);
+}
+
+#[tauri::command]
+fn delete_group(b: State<'_, Backend>, name: String) {
+    b.delete_group(&name);
+}
+
+#[tauri::command]
+fn add_manual(b: State<'_, Backend>, name: String, version: Option<String>, publisher: Option<String>, path: Option<String>) -> Option<String> {
+    b.add_manual(&name, version, publisher, path)
+}
+
+#[tauri::command]
+fn update_manual(b: State<'_, Backend>, program: ManualProgram) {
+    b.update_manual(program);
+}
+
+#[tauri::command]
+fn remove_manual(b: State<'_, Backend>, key: String) {
+    b.remove_manual(&key);
+}
+
+/// What "Pick .exe…" / "Pick folder…" found.
+#[derive(Serialize)]
+struct Picked {
+    path: String,
+    name: Option<String>,
+    version: Option<String>,
+    publisher: Option<String>,
+}
+
+/// Opens a native dialog (on a worker thread, so the window keeps painting).
+#[tauri::command]
+async fn pick_program(folder: bool) -> Option<Picked> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = if folder { discoverium_platform::files::pick_folder() } else { discoverium_platform::files::pick_exe() }?;
+        let info = if folder { Default::default() } else { discoverium_platform::files::exe_info(&path) };
+        Some(Picked { path: path.display().to_string(), name: info.name, version: info.version, publisher: info.publisher })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn main() {
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
+    backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
@@ -238,7 +320,17 @@ fn main() {
             remove_many,
             add_entries,
             find_repos_many,
-            track_official_many
+            track_official_many,
+            add_tag,
+            remove_tag,
+            guess_tags,
+            save_group,
+            rename_group,
+            delete_group,
+            add_manual,
+            update_manual,
+            remove_manual,
+            pick_program
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

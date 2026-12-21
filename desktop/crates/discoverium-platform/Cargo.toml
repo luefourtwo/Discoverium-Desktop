@@ -10,9 +10,13 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 discoverium-core = { path = "../discoverium-core" }
+# Native "pick an .exe or folder" dialogs for "Add program".
+rfd = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# Reading an .exe's name and version (GetFileVersionInfoW).
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tokio.workspace = true

@@ -3,3 +3,5 @@
 //! Replaces upstream's Android `installers/` and `MainActivity.kt`.
 
 pub mod installed;
+
+pub mod files;
