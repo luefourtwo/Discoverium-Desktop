@@ -1,0 +1,14 @@
+[package]
+name = "discoverium-platform"
+description = "OS integration for Discoverium Desktop: installed-app detection and installers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+discoverium-core = { path = "../discoverium-core" }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
