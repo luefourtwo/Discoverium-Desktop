@@ -52,6 +52,28 @@ struct EntryView {
     tags: BTreeSet<String>,
 }
 
+/// Appends an error from the web UI to `<local data>/Discoverium/logs/ui-errors.log`
+/// (on Windows `%LOCALAPPDATA%`), so a UI that silently stops can be diagnosed.
+#[tauri::command]
+fn log_ui_error(message: String) {
+    use std::io::Write;
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("Discoverium").join("logs");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("ui-errors.log");
+    // Keep it small: start over past 1 MB.
+    if std::fs::metadata(&path).map(|m| m.len() > 1 << 20).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let msg: String = message.chars().take(4000).collect();
+        let _ = writeln!(f, "[unix {when}] {msg}");
+    }
+}
+
 #[tauri::command]
 fn snapshot(b: State<'_, Backend>) -> SnapshotView {
     let s = b.snapshot();
@@ -300,6 +322,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            log_ui_error,
             snapshot,
             current_platform,
             search,

@@ -3,6 +3,12 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
 
+  // Send uncaught UI errors to the app's log (logs/ui-errors.log).
+  const logError = (what, err) =>
+    invoke("log_ui_error", { message: `${what}: ${err?.stack ?? err?.message ?? err}` }).catch(() => {});
+  window.addEventListener("error", (e) => logError("error", e.error ?? e.message));
+  window.addEventListener("unhandledrejection", (e) => logError("unhandled rejection", e.reason));
+
   const PLATFORMS = [
     ["windows", "Windows"],
     ["macos", "macOS"],
@@ -370,7 +376,8 @@
           <button class="mini" disabled={!count(selProgs)}
             onclick={() => invoke("guess_tags", { targets: Object.keys(selProgs).map((key) => ({ kind: "program", key })) })}>Guess tags for selected</button>
         </div>
-        <table>
+        <table class="progs">
+          <colgroup><col style="width: 30px" /><col /><col style="width: 120px" /><col style="width: 30%" /><col style="width: 220px" /></colgroup>
           <thead><tr><th class="ck"></th><th>Program</th><th>Version</th><th>Repos</th><th></th></tr></thead>
           <tbody>
             {#each shownInstalled as p (p.key)}
@@ -419,7 +426,7 @@
                     </div>
                   {/if}
                 </td>
-                <td class="actions">
+                <td class="actions wrap">
                   {#if p.suggestion && p.suggestion.likely_official && !isTracked(p, p.suggestion.url)}
                     <button class="primary" onclick={() => link(p.key, p.suggestion.url)}>Track official repo</button>
                   {/if}
@@ -526,6 +533,7 @@
   .main { flex: 1; padding: 12px 16px; overflow: auto; }
   .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
   table { width: 100%; border-collapse: collapse; }
+  table.progs { table-layout: fixed; } table.progs td { overflow-wrap: anywhere; } td.repo { max-width: none; }
   th { text-align: left; font-weight: 600; color: #9aa0a6; font-size: 13px; padding: 6px 8px; }
   td { padding: 8px; border-top: 1px solid #2a2c31; }
   tr { cursor: pointer; } tr.static { cursor: default; }
@@ -536,6 +544,7 @@
   .nowrap { white-space: nowrap; } label input[type="checkbox"] { flex: none; }
   .actions { vertical-align: top; } .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: #24262b; }
   .actions { text-align: right; white-space: nowrap; } .actions button { margin-left: 6px; }
+  .actions.wrap { white-space: normal; } .actions.wrap button { margin: 0 0 4px 4px; }
   .muted { color: #8b9096; } .accent { color: #1fa19a; }
   .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
