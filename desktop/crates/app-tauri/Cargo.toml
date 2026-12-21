@@ -18,3 +18,9 @@ discoverium-platform = { path = "../discoverium-platform" }
 tauri = { version = "2", features = ["tray-icon"] }
 serde.workspace = true
 serde_json.workspace = true
+
+# Serve the built UI (ui/dist) instead of the Vite dev server, so a plain
+# `cargo build`/`cargo run` works without the Tauri CLI.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

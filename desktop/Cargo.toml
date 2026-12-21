@@ -6,7 +6,6 @@ members = ["crates/discoverium-core", "crates/discoverium-platform", "crates/dis
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-rust-version = "1.80"
 
 [workspace.dependencies]
 anyhow = "1"
