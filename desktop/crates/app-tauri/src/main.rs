@@ -5,7 +5,7 @@
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::model::App;
-use discoverium_core::service::{has_update, Backend, InstalledRow, Store};
+use discoverium_core::service::{has_update, Backend, BulkTrack, InstalledRow, Store};
 use discoverium_core::target::Os;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -135,6 +135,53 @@ fn stop_finding(b: State<'_, Backend>) {
     b.stop_finding();
 }
 
+/// One tracked app, as the UI names it in bulk calls.
+#[derive(serde::Deserialize)]
+struct AppId {
+    url: String,
+    os: Os,
+}
+
+fn ids(apps: Vec<AppId>) -> Vec<(String, Os)> {
+    apps.into_iter().map(|a| (a.url, a.os)).collect()
+}
+
+#[tauri::command]
+fn check_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.check_many(Some(ids(apps)));
+}
+
+#[tauri::command]
+fn update_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.update_many(&ids(apps));
+}
+
+#[tauri::command]
+fn download_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.download_many(&ids(apps));
+}
+
+#[tauri::command]
+fn remove_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.remove_many(&ids(apps));
+}
+
+#[tauri::command]
+fn add_entries(b: State<'_, Backend>, os: Os, names: Vec<String>) -> usize {
+    let entries: Vec<CatalogEntry> = b.search(os, "").into_iter().filter(|e| names.contains(&e.name)).collect();
+    b.add_entries(&entries, os)
+}
+
+#[tauri::command]
+fn find_repos_many(b: State<'_, Backend>, keys: Vec<String>) {
+    b.find_repos_many(Some(keys));
+}
+
+#[tauri::command]
+fn track_official_many(b: State<'_, Backend>, keys: Vec<String>) -> BulkTrack {
+    b.track_official_many(&keys)
+}
+
 fn main() {
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
@@ -184,7 +231,14 @@ fn main() {
             link_installed,
             find_repos,
             find_repos_all,
-            stop_finding
+            stop_finding,
+            check_many,
+            update_many,
+            download_many,
+            remove_many,
+            add_entries,
+            find_repos_many,
+            track_official_many
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

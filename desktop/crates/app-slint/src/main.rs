@@ -3,9 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::installed::SuggestionOrigin;
 use discoverium_core::model::App;
 use discoverium_core::service::{has_update, Backend, InstalledRow, Snapshot, Store};
@@ -16,8 +17,14 @@ slint::slint! {
     #[edition = "1.19"]
     import { Button, CheckBox, LineEdit, ComboBox, ListView, TabWidget, HorizontalBox, VerticalBox, GroupBox, ScrollView, Spinner, Palette } from "std-widgets.slint";
 
+    export enum AppSelection { all, none, with-updates }
+    export enum AppAction { check, update, download, remove }
+    export enum ProgramSelection { all, none, with-repo, untracked }
+    export enum ProgramAction { find, track }
+
     export struct AppRow {
         key: int,
+        selected: bool,
         name: string,
         author: string,
         platform: string,
@@ -32,6 +39,7 @@ slint::slint! {
 
     export struct EntryRow {
         key: int,
+        selected: bool,
         name: string,
         author: string,
         description: string,
@@ -75,6 +83,7 @@ slint::slint! {
 
     export struct ProgramRow {
         key: string,
+        selected: bool,
         name: string,
         publisher: string,
         version: string,
@@ -87,6 +96,14 @@ slint::slint! {
         icon: image,
         has-icon: bool,
         initial: string,
+    }
+
+    component RowCheckBox inherits CheckBox {
+        in property <bool> selected;
+        width: 26px;
+        checked: selected;
+        // CheckBox assigns to checked when toggled, so sync it on model changes.
+        changed selected => { self.checked = self.selected; }
     }
 
     component ProgramIcon inherits Rectangle {
@@ -130,6 +147,15 @@ slint::slint! {
         in-out property <string> installed-query;
         in-out property <bool> only-with-repo;
         in property <string> find-all-label: "Find repos for all";
+        in property <bool> finding;
+        in property <int> apps-selected;
+        in property <int> updates-selected;
+        in property <int> results-selected;
+        in property <int> programs-selected;
+        private property <bool> confirm-remove;
+        changed apps-selected => {
+            if root.apps-selected == 0 { root.confirm-remove = false; }
+        }
         private property <string> candidates-for;
         private property <string> other-repo-for;
         private property <string> other-repo-url;
@@ -146,6 +172,16 @@ slint::slint! {
         callback add-entry(int);
         callback add-url-clicked();
         callback search-changed();
+        callback backend-changed();
+        callback set-app-selected(int, bool);
+        callback select-apps(AppSelection);
+        callback act-on-apps(AppAction);
+        callback set-result-selected(int, bool);
+        callback select-results(bool);
+        callback add-selected();
+        callback set-program-selected(string, bool);
+        callback select-programs(ProgramSelection);
+        callback act-on-programs(ProgramAction);
         callback installed-filter-changed();
         callback rescan();
         callback find-all();
@@ -172,9 +208,54 @@ slint::slint! {
                                     LineEdit { placeholder-text: "https://github.com/owner/repo"; text <=> root.add-url; }
                                     Button { text: "Add"; clicked => { root.add-url-clicked(); } }
                                 }
+                                if root.confirm-remove: HorizontalBox {
+                                    Text { text: "Remove " + root.apps-selected + " apps?"; vertical-alignment: center; }
+                                    Button {
+                                        text: "Remove";
+                                        enabled: root.apps-selected > 0;
+                                        clicked => { root.confirm-remove = false; root.act-on-apps(AppAction.remove); }
+                                    }
+                                    Button { text: "Cancel"; clicked => { root.confirm-remove = false; } }
+                                }
+                                if !root.confirm-remove: VerticalLayout {
+                                    HorizontalBox {
+                                        Button { text: "All"; clicked => { root.select-apps(AppSelection.all); } }
+                                        Button { text: "None"; clicked => { root.select-apps(AppSelection.none); } }
+                                        Button { text: "With updates"; clicked => { root.select-apps(AppSelection.with-updates); } }
+                                        Text { text: root.apps-selected + " selected"; vertical-alignment: center; }
+                                    }
+                                    HorizontalBox {
+                                        Button {
+                                            text: "Check selected";
+                                            enabled: root.apps-selected > 0;
+                                            clicked => { root.act-on-apps(AppAction.check); }
+                                        }
+                                        Button {
+                                            text: "Update selected (" + root.updates-selected + ")";
+                                            enabled: root.updates-selected > 0;
+                                            clicked => { root.act-on-apps(AppAction.update); }
+                                        }
+                                        Button {
+                                            text: "Download selected";
+                                            enabled: root.apps-selected > 0;
+                                            clicked => { root.act-on-apps(AppAction.download); }
+                                        }
+                                        Button {
+                                            text: "Remove selected";
+                                            enabled: root.apps-selected > 0;
+                                            clicked => { root.confirm-remove = true; }
+                                        }
+                                    }
+                                }
                                 if apps.length == 0: Text { text: "No apps tracked yet. Find some in Search, or add a GitHub URL above."; }
                                 ListView {
                                     for app in apps: HorizontalBox {
+                                        RowCheckBox {
+                                            accessible-label: "Select " + app.name;
+                                            selected: app.selected;
+                                            enabled: !root.confirm-remove;
+                                            toggled => { root.set-app-selected(app.key, self.checked); }
+                                        }
                                         TouchArea {
                                             min-width: 220px;
                                             clicked => { root.select(app.key); }
@@ -217,10 +298,26 @@ slint::slint! {
                                     }
                                     Text { text: results.length + " apps"; vertical-alignment: center; }
                                 }
+                                HorizontalBox {
+                                    Button { text: "All"; clicked => { root.select-results(true); } }
+                                    Button { text: "None"; clicked => { root.select-results(false); } }
+                                    Text { text: root.results-selected + " selected"; vertical-alignment: center; }
+                                    Button {
+                                        text: "Add selected";
+                                        enabled: root.results-selected > 0;
+                                        clicked => { root.add-selected(); }
+                                    }
+                                }
                                 ListView {
                                     for e in results: GroupBox {
                                         title: e.verified ? e.name + "  ✔" : e.name;
                                         HorizontalBox {
+                                            RowCheckBox {
+                                                accessible-label: "Select " + e.name;
+                                                selected: e.selected;
+                                                enabled: !e.tracked;
+                                                toggled => { root.set-result-selected(e.key, self.checked); }
+                                            }
                                             ProgramIcon { size: 48px; icon: e.icon; has-icon: e.has-icon; initial: e.initial; }
                                             VerticalLayout {
                                                 horizontal-stretch: 1;
@@ -256,10 +353,32 @@ slint::slint! {
                                     }
                                     Text { text: programs.length + " programs"; vertical-alignment: center; }
                                 }
+                                VerticalLayout {
+                                    HorizontalBox {
+                                        Button { text: "All"; clicked => { root.select-programs(ProgramSelection.all); } }
+                                        Button { text: "None"; clicked => { root.select-programs(ProgramSelection.none); } }
+                                        Button { text: "With a repo"; clicked => { root.select-programs(ProgramSelection.with-repo); } }
+                                        Button { text: "Untracked"; clicked => { root.select-programs(ProgramSelection.untracked); } }
+                                        Text { text: root.programs-selected + " selected"; vertical-alignment: center; }
+                                    }
+                                    HorizontalBox {
+                                        Button {
+                                            text: "Find repo for selected";
+                                            enabled: root.programs-selected > 0 && !root.finding;
+                                            clicked => { root.act-on-programs(ProgramAction.find); }
+                                        }
+                                        Button {
+                                            text: "Track official repo for selected";
+                                            enabled: root.programs-selected > 0;
+                                            clicked => { root.act-on-programs(ProgramAction.track); }
+                                        }
+                                    }
+                                }
                                 if programs.length == 0: Text { text: "No installed programs found."; color: #888; }
                                 HorizontalLayout {
                                     padding: 8px;
                                     spacing: 12px;
+                                    Rectangle { width: 26px; }
                                     Text { text: "Program"; width: root.program-width; font-weight: 600; }
                                     Text { text: "Version"; width: root.version-width; font-weight: 600; }
                                     Text { text: "Repos"; horizontal-stretch: 1; font-weight: 600; }
@@ -270,6 +389,12 @@ slint::slint! {
                                         HorizontalLayout {
                                             padding: 8px;
                                             spacing: 12px;
+                                            RowCheckBox {
+                                                accessible-label: "Select " + p.name;
+                                                selected: p.selected;
+                                                cross-axis-self-alignment: start;
+                                                toggled => { root.set-program-selected(p.key, self.checked); }
+                                            }
                                             HorizontalLayout {
                                                 width: root.program-width;
                                                 spacing: 8px;
@@ -424,7 +549,36 @@ fn os_label(os: Os) -> &'static str {
     }
 }
 
+fn search_platform(ui: &MainWindow) -> Os {
+    PLATFORMS[ui.get_platform_index().clamp(0, 3) as usize]
+}
+
+type AppId = (String, Os);
 type IconCache = Rc<RefCell<HashMap<String, Image>>>;
+
+fn app_id(app: &App) -> AppId {
+    (app.url.clone(), app.platform)
+}
+
+fn set_selected<K: Eq + std::hash::Hash>(selection: &mut HashSet<K>, key: K, selected: bool) {
+    if selected {
+        selection.insert(key);
+    } else {
+        selection.remove(&key);
+    }
+}
+
+fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    if model.row_count() != rows.len() {
+        model.set_vec(rows);
+        return;
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
+    }
+}
 
 fn load_icon(backend: &Backend, cache: &IconCache, url: &str) -> Option<Image> {
     if let Some(image) = cache.borrow().get(url) {
@@ -442,9 +596,10 @@ fn initial(name: &str) -> SharedString {
     name.trim_start().chars().next().into_iter().flat_map(char::to_uppercase).collect::<String>().into()
 }
 
-fn app_row(i: usize, a: &App, icon: Option<Image>) -> AppRow {
+fn app_row(i: usize, a: &App, selected: bool, icon: Option<Image>) -> AppRow {
     AppRow {
         key: i as i32,
+        selected,
         name: a.name.clone().into(),
         author: a.author.clone().into(),
         platform: os_label(a.platform).into(),
@@ -491,7 +646,7 @@ fn origin_label(origin: SuggestionOrigin) -> &'static str {
     }
 }
 
-fn program_row(row: InstalledRow, icon: Option<Image>) -> ProgramRow {
+fn program_row(row: InstalledRow, selected: bool, icon: Option<Image>) -> ProgramRow {
     let is_tracked = |url: &str| {
         let url = url.trim_end_matches('/');
         row.tracked.iter().any(|t| t.url.trim_end_matches('/').eq_ignore_ascii_case(url))
@@ -523,6 +678,7 @@ fn program_row(row: InstalledRow, icon: Option<Image>) -> ProgramRow {
         .collect::<Vec<_>>();
     ProgramRow {
         key: row.program.key.into(),
+        selected,
         initial: initial(&row.program.name),
         name: row.program.name.into(),
         publisher: row.program.publisher.unwrap_or_default().into(),
@@ -541,6 +697,7 @@ fn program_row(row: InstalledRow, icon: Option<Image>) -> ProgramRow {
 #[derive(Default)]
 struct InstalledList {
     model: Rc<VecModel<ProgramRow>>,
+    selected: HashSet<String>,
     source: Option<Snapshot>,
     query: SharedString,
     only_with_repo: bool,
@@ -571,6 +728,9 @@ impl InstalledList {
         }
 
         self.missing_icons.clear();
+        let keys: HashSet<&str> = snap.installed.iter().map(|p| p.key.as_str()).collect();
+        self.selected.retain(|key| keys.contains(key.as_str()));
+        ui.set_programs_selected(self.selected.len() as i32);
         let rows = backend
             .installed_rows(&query)
             .into_iter()
@@ -583,13 +743,25 @@ impl InstalledList {
                 if let Some(url) = url.filter(|_| icon.is_none()) {
                     self.missing_icons.push((i, url));
                 }
-                program_row(row, icon)
+                let selected = self.selected.contains(&row.program.key);
+                program_row(row, selected, icon)
             })
             .collect::<Vec<_>>();
         self.update_rows(rows);
         self.source = Some(snap.clone());
         self.query = query;
         self.only_with_repo = only_with_repo;
+    }
+
+    fn update_selection(&self, ui: &MainWindow) {
+        for (i, mut row) in self.model.iter().enumerate() {
+            let selected = self.selected.contains(row.key.as_str());
+            if row.selected != selected {
+                row.selected = selected;
+                self.model.set_row_data(i, row);
+            }
+        }
+        ui.set_programs_selected(self.selected.len() as i32);
     }
 
     fn update_rows(&self, rows: Vec<ProgramRow>) {
@@ -616,8 +788,11 @@ impl InstalledList {
 
 struct State {
     backend: Backend,
-    selected: Option<(String, Os)>,
-    results: Vec<discoverium_core::catalog::CatalogEntry>,
+    selected: Option<AppId>,
+    app_ids: Vec<AppId>,
+    selected_apps: HashSet<AppId>,
+    results: Vec<CatalogEntry>,
+    selected_results: HashSet<String>,
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -629,7 +804,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let state = Rc::new(RefCell::new(State {
         backend: backend.clone(),
         selected: None,
+        app_ids: vec![],
+        selected_apps: HashSet::new(),
         results: vec![],
+        selected_results: HashSet::new(),
     }));
 
     let apps_model = Rc::new(VecModel::<AppRow>::default());
@@ -649,13 +827,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let icons = icons.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
-            let st = state.borrow();
+            let mut st = state.borrow_mut();
             let snap = st.backend.snapshot();
+            st.app_ids = snap.apps.iter().map(app_id).collect();
+            let ids: HashSet<_> = st.app_ids.iter().cloned().collect();
+            st.selected_apps.retain(|id| ids.contains(id));
             let repo_icon = |url: &str| {
                 st.backend.repo_icon_url(url).and_then(|url| load_icon(&st.backend, &icons, &url))
             };
-            let rows = snap.apps.iter().enumerate().map(|(i, a)| app_row(i, a, repo_icon(&a.url))).collect::<Vec<_>>();
-            apps_model.set_vec(rows);
+            let rows = snap.apps.iter().enumerate().map(|(i, a)| {
+                let selected = st.selected_apps.contains(&st.app_ids[i]);
+                app_row(i, a, selected, repo_icon(&a.url))
+            }).collect::<Vec<_>>();
+            ui.set_apps_selected(st.selected_apps.len() as i32);
+            ui.set_updates_selected(rows.iter().filter(|row| row.selected && row.update).count() as i32);
+            update_rows(&apps_model, rows);
             let sel = st
                 .selected
                 .as_ref()
@@ -663,6 +849,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_detail(detail_of(sel, sel.and_then(|a| repo_icon(&a.url))));
             ui.set_status(snap.status.as_str().into());
             ui.set_busy(snap.busy > 0);
+            ui.set_finding(snap.finding.is_some());
             ui.set_find_all_label(snap.finding.map_or_else(
                 || "Find repos for all".into(),
                 |(done, total)| format!("Stop finding ({done}/{total})").into(),
@@ -672,45 +859,67 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     let refresh = Rc::new(refresh);
 
-    let do_search = {
+    let refresh_results = {
         let ui = ui.as_weak();
         let state = state.clone();
         let results_model = results_model.clone();
         let icons = icons.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
-            let os = PLATFORMS[ui.get_platform_index().clamp(0, 3) as usize];
+            let os = search_platform(&ui);
             let mut st = state.borrow_mut();
-            st.results = st.backend.search(os, &ui.get_query());
+            let mut selected_results = HashSet::new();
             let rows: Vec<EntryRow> = st
                 .results
                 .iter()
                 .enumerate()
                 .map(|(i, e)| {
                     let icon = st.backend.entry_icon_url(e).and_then(|url| load_icon(&st.backend, &icons, &url));
+                    let tracked = st.backend.is_tracked(e, os);
+                    let selected = !tracked && st.selected_results.contains(&e.name);
+                    if selected {
+                        selected_results.insert(e.name.clone());
+                    }
                     EntryRow {
                         key: i as i32,
+                        selected,
                         name: e.name.clone().into(),
                         author: e.author.clone().unwrap_or_default().into(),
                         description: e.description.clone().into(),
                         categories: e.categories.join(", ").into(),
                         verified: e.verified,
-                        tracked: st.backend.is_tracked(e, os),
+                        tracked,
                         has_icon: icon.is_some(),
                         icon: icon.unwrap_or_default(),
                         initial: initial(&e.name),
                     }
                 })
                 .collect();
-            results_model.set_vec(rows);
+            st.selected_results = selected_results;
+            ui.set_results_selected(st.selected_results.len() as i32);
+            update_rows(&results_model, rows);
         }
     };
-    let do_search = Rc::new(do_search);
+    let refresh_results = Rc::new(refresh_results);
+    let do_search = {
+        let ui = ui.as_weak();
+        let state = state.clone();
+        let refresh_results = refresh_results.clone();
+        move || {
+            let Some(ui) = ui.upgrade() else { return };
+            {
+                let mut st = state.borrow_mut();
+                st.selected_results.clear();
+                st.results = st.backend.search(search_platform(&ui), &ui.get_query());
+            }
+            refresh_results();
+        }
+    };
     // Backend changes arrive on a worker thread; hop to the UI thread.
     {
         let weak = ui.as_weak();
         backend.set_on_change(move || {
-            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_search_changed_internal());
+            let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_backend_changed());
         });
     }
     do_search();
@@ -718,30 +927,174 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let key_of = {
         let state = state.clone();
-        move |k: i32| -> Option<(String, Os)> {
+        move |k: i32| -> Option<AppId> {
             let st = state.borrow();
             if k < 0 {
                 return st.selected.clone();
             }
-            st.backend.snapshot().apps.get(k as usize).map(|a| (a.url.clone(), a.platform))
+            st.app_ids.get(k as usize).cloned()
         }
     };
     let key_of = Rc::new(key_of);
 
+    ui.on_search_changed(do_search);
     {
         let r = refresh.clone();
-        let s = do_search.clone();
-        ui.on_search_changed(move || {
-            s();
+        let s = refresh_results.clone();
+        ui.on_backend_changed(move || {
             r();
+            s();
         });
     }
     {
         let weak = ui.as_weak();
         let b = backend.clone();
+        let installed = installed.clone();
         ui.on_installed_filter_changed(move || {
             if let Some(ui) = weak.upgrade() {
                 installed.borrow_mut().refresh(&ui, &b, &icons, &b.snapshot());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let k = key_of.clone();
+        let r = refresh.clone();
+        ui.on_set_app_selected(move |i, selected| {
+            if let Some(id) = k(i) {
+                set_selected(&mut st.borrow_mut().selected_apps, id, selected);
+                r();
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let r = refresh.clone();
+        ui.on_select_apps(move |preset| {
+            let mut st = st.borrow_mut();
+            st.selected_apps = match preset {
+                AppSelection::All => st.app_ids.iter().cloned().collect(),
+                AppSelection::None => HashSet::new(),
+                AppSelection::WithUpdates => st.backend.snapshot().apps.iter().filter(|a| has_update(a)).map(app_id).collect(),
+            };
+            drop(st);
+            r();
+        });
+    }
+    {
+        let b = backend.clone();
+        let st = state.clone();
+        let r = refresh.clone();
+        ui.on_act_on_apps(move |action| {
+            let ids: Vec<AppId> = {
+                let st = st.borrow();
+                st.app_ids.iter().filter(|id| st.selected_apps.contains(*id)).cloned().collect()
+            };
+            if ids.is_empty() {
+                return;
+            }
+            match action {
+                AppAction::Check => b.check_many(Some(ids)),
+                AppAction::Update => b.update_many(&ids),
+                AppAction::Download => b.download_many(&ids),
+                AppAction::Remove => {
+                    b.remove_many(&ids);
+                    let mut st = st.borrow_mut();
+                    st.selected_apps.clear();
+                    if st.selected.as_ref().is_some_and(|id| ids.contains(id)) {
+                        st.selected = None;
+                    }
+                    drop(st);
+                    r();
+                }
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let r = refresh_results.clone();
+        ui.on_set_result_selected(move |i, selected| {
+            let mut st = st.borrow_mut();
+            if let Some(name) = st.results.get(i as usize).map(|e| e.name.clone()) {
+                set_selected(&mut st.selected_results, name, selected);
+            }
+            drop(st);
+            r();
+        });
+    }
+    {
+        let st = state.clone();
+        let r = refresh_results.clone();
+        let model = results_model.clone();
+        ui.on_select_results(move |all| {
+            st.borrow_mut().selected_results = if all {
+                model.iter().filter(|row| !row.tracked).map(|row| row.name.to_string()).collect()
+            } else {
+                HashSet::new()
+            };
+            r();
+        });
+    }
+    {
+        let b = backend.clone();
+        let st = state.clone();
+        let r = refresh_results.clone();
+        let weak = ui.as_weak();
+        ui.on_add_selected(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let entries: Vec<CatalogEntry> = {
+                let mut st = st.borrow_mut();
+                let entries = st.results.iter().filter(|e| st.selected_results.contains(&e.name)).cloned().collect();
+                st.selected_results.clear();
+                entries
+            };
+            if !entries.is_empty() {
+                b.add_entries(&entries, search_platform(&ui));
+            }
+            r();
+        });
+    }
+    {
+        let list = installed.clone();
+        let weak = ui.as_weak();
+        ui.on_set_program_selected(move |key, selected| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut list = list.borrow_mut();
+            set_selected(&mut list.selected, key.to_string(), selected);
+            list.update_selection(&ui);
+        });
+    }
+    {
+        let list = installed.clone();
+        let weak = ui.as_weak();
+        ui.on_select_programs(move |preset| {
+            let Some(ui) = weak.upgrade() else { return };
+            let list = &mut *list.borrow_mut();
+            // Apply the preset only to the currently visible rows.
+            for row in list.model.iter() {
+                let selected = match preset {
+                    ProgramSelection::All => true,
+                    ProgramSelection::None => false,
+                    ProgramSelection::WithRepo => row.candidates.row_count() > 0 || row.tracked.row_count() > 0,
+                    ProgramSelection::Untracked => row.tracked.row_count() == 0,
+                };
+                set_selected(&mut list.selected, row.key.to_string(), selected);
+            }
+            list.update_selection(&ui);
+        });
+    }
+    {
+        let b = backend.clone();
+        ui.on_act_on_programs(move |action| {
+            let keys: Vec<String> = installed.borrow().selected.iter().cloned().collect();
+            if keys.is_empty() {
+                return;
+            }
+            match action {
+                ProgramAction::Find => b.find_repos_many(Some(keys)),
+                ProgramAction::Track => {
+                    b.track_official_many(&keys);
+                }
             }
         });
     }
@@ -833,10 +1186,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let weak = ui.as_weak();
-        let s = do_search.clone();
+        let s = refresh_results.clone();
         ui.on_add_entry(move |i| {
             let Some(ui) = weak.upgrade() else { return };
-            let os = PLATFORMS[ui.get_platform_index().clamp(0, 3) as usize];
+            let os = search_platform(&ui);
             let entry = st.borrow().results.get(i as usize).cloned();
             if let Some(e) = entry {
                 st.borrow().backend.add_entry(&e, os);
@@ -851,7 +1204,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let url = ui.get_add_url().trim().to_string();
             if !url.is_empty() {
-                let os = PLATFORMS[ui.get_platform_index().clamp(0, 3) as usize];
+                let os = search_platform(&ui);
                 b.add_url(&url, os);
                 ui.set_add_url(SharedString::default());
             }
@@ -884,13 +1237,3 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-/// Lets the worker-thread hop reuse the search-changed path to refresh.
-trait InvokeRefresh {
-    fn invoke_search_changed_internal(&self);
-}
-
-impl InvokeRefresh for MainWindow {
-    fn invoke_search_changed_internal(&self) {
-        self.invoke_search_changed();
-    }
-}

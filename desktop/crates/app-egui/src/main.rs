@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::installed::SuggestionOrigin;
@@ -38,6 +38,8 @@ struct InstalledView {
     /// Rows cached for (query, backend generation).
     rows: Vec<InstalledRow>,
     rows_for: Option<(String, u64)>,
+    /// Selected program keys.
+    selected: HashSet<String>,
 }
 
 struct DiscoveriumApp {
@@ -52,6 +54,11 @@ struct DiscoveriumApp {
     installed: InstalledView,
     /// Icon textures by URL (uploaded once).
     textures: HashMap<String, egui::TextureHandle>,
+    /// Selected apps and Search results (by catalog entry name).
+    sel_apps: HashSet<(String, Os)>,
+    sel_entries: HashSet<String>,
+    /// "Remove N apps?" is showing.
+    confirm_remove: bool,
 }
 
 fn os_label(os: Os) -> &'static str {
@@ -104,6 +111,9 @@ impl DiscoveriumApp {
             tray,
             installed: InstalledView::default(),
             textures: HashMap::new(),
+            sel_apps: HashSet::new(),
+            sel_entries: HashSet::new(),
+            confirm_remove: false,
         }
     }
 
@@ -159,8 +169,58 @@ impl DiscoveriumApp {
             ui.label("No apps tracked yet. Find some in Search or Installed, or add a GitHub URL above.");
             return;
         }
+        // Drop selected apps that are gone.
+        let ids: HashSet<(String, Os)> = snap.apps.iter().map(|a| (a.url.clone(), a.platform)).collect();
+        self.sel_apps.retain(|k| ids.contains(k));
+        let chosen: Vec<(String, Os)> = snap.apps.iter().map(|a| (a.url.clone(), a.platform)).filter(|k| self.sel_apps.contains(k)).collect();
+        let n = chosen.len();
+        let updates = snap
+            .apps
+            .iter()
+            .filter(|a| self.sel_apps.contains(&(a.url.clone(), a.platform)) && has_update(a) && a.latest_asset.is_some())
+            .count();
+        ui.horizontal(|ui| {
+            if self.confirm_remove {
+                ui.label(format!("Remove {n} apps from the list? Their files and installs stay."));
+                if ui.button(egui::RichText::new("Remove").color(egui::Color32::LIGHT_RED)).clicked() {
+                    self.backend.remove_many(&chosen);
+                    self.sel_apps.clear();
+                    self.confirm_remove = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.confirm_remove = false;
+                }
+                return;
+            }
+            ui.label("Select");
+            if ui.small_button("All").clicked() {
+                self.sel_apps = ids.clone();
+            }
+            if ui.small_button("None").clicked() {
+                self.sel_apps.clear();
+            }
+            if ui.small_button("With updates").clicked() {
+                self.sel_apps = snap.apps.iter().filter(|a| has_update(a)).map(|a| (a.url.clone(), a.platform)).collect();
+            }
+            ui.label(format!("{n} selected"));
+            ui.separator();
+            if ui.add_enabled(n > 0, egui::Button::new("Check selected")).clicked() {
+                self.backend.check_many(Some(chosen.clone()));
+            }
+            if ui.add_enabled(updates > 0, egui::Button::new(format!("Update selected ({updates})"))).clicked() {
+                self.backend.update_many(&chosen);
+            }
+            if ui.add_enabled(n > 0, egui::Button::new("Download selected")).clicked() {
+                self.backend.download_many(&chosen);
+            }
+            if ui.add_enabled(n > 0, egui::Button::new("Remove selected")).clicked() {
+                self.confirm_remove = true;
+            }
+        });
+        ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("apps").striped(true).num_columns(6).show(ui, |ui| {
+            egui::Grid::new("apps").striped(true).num_columns(7).show(ui, |ui| {
+                ui.label("");
                 ui.label("");
                 ui.strong("App");
                 ui.strong("Platform");
@@ -171,6 +231,14 @@ impl DiscoveriumApp {
                 for app in &snap.apps {
                     let key = (app.url.clone(), app.platform);
                     let sel = self.selected.as_ref() == Some(&key);
+                    let mut picked = self.sel_apps.contains(&key);
+                    if ui.checkbox(&mut picked, "").changed() {
+                        if picked {
+                            self.sel_apps.insert(key.clone());
+                        } else {
+                            self.sel_apps.remove(&key);
+                        }
+                    }
                     let url = self.backend.repo_icon_url(&app.url);
                     self.icon(ui, url, &app.name, 32.0);
                     if ui
@@ -214,15 +282,47 @@ impl DiscoveriumApp {
             let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search apps…").desired_width(280.0));
             if r.changed() || before != self.platform {
                 self.refresh_search();
+                self.sel_entries.clear();
             }
             ui.label(format!("{} apps", self.results.len()));
         });
-        ui.separator();
         let platform = self.platform;
+        // Only untracked results can be picked; drop the rest.
+        let untracked: Vec<CatalogEntry> =
+            self.results.iter().filter(|e| !self.backend.is_tracked(e, platform)).cloned().collect();
+        self.sel_entries.retain(|n| untracked.iter().any(|e| &e.name == n));
+        ui.horizontal(|ui| {
+            ui.label("Select");
+            if ui.small_button("All").clicked() {
+                self.sel_entries = untracked.iter().map(|e| e.name.clone()).collect();
+            }
+            if ui.small_button("None").clicked() {
+                self.sel_entries.clear();
+            }
+            let n = self.sel_entries.len();
+            ui.label(format!("{n} selected"));
+            ui.separator();
+            if ui.add_enabled(n > 0, egui::Button::new("Add selected")).clicked() {
+                let chosen: Vec<CatalogEntry> = untracked.iter().filter(|e| self.sel_entries.contains(&e.name)).cloned().collect();
+                self.backend.add_entries(&chosen, platform);
+                self.sel_entries.clear();
+            }
+        });
+        ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for entry in self.results.clone() {
                 ui.group(|ui| {
                     ui.horizontal(|ui| {
+                        let tracked = self.backend.is_tracked(&entry, platform);
+                        let mut picked = tracked || self.sel_entries.contains(&entry.name);
+                        let r = ui.add_enabled(!tracked, egui::Checkbox::without_text(&mut picked));
+                        if r.changed() {
+                            if picked {
+                                self.sel_entries.insert(entry.name.clone());
+                            } else {
+                                self.sel_entries.remove(&entry.name);
+                            }
+                        }
                         let url = self.backend.entry_icon_url(&entry);
                         self.icon(ui, url, &entry.name, 48.0);
                         ui.vertical(|ui| {
@@ -293,6 +393,43 @@ impl DiscoveriumApp {
             ui.checkbox(&mut self.installed.only_with_repo, "With a repo");
             ui.label(format!("{} programs", rows.len()));
         });
+        // Selection, by program key; keys no longer installed are dropped.
+        let sel = &mut self.installed.selected;
+        sel.retain(|k| snap.installed.iter().any(|p| &p.key == k));
+        let shown_sel = rows.iter().filter(|r| sel.contains(&r.program.key)).count();
+        ui.horizontal(|ui| {
+            ui.label("Select");
+            if ui.small_button("All").clicked() {
+                sel.extend(rows.iter().map(|r| r.program.key.clone()));
+            }
+            if ui.small_button("None").clicked() {
+                sel.clear();
+            }
+            if ui.small_button("With a repo").clicked() {
+                *sel = rows.iter().filter(|r| !r.suggestions.is_empty() || !r.tracked.is_empty()).map(|r| r.program.key.clone()).collect();
+            }
+            if ui.small_button("Untracked").clicked() {
+                *sel = rows.iter().filter(|r| r.tracked.is_empty()).map(|r| r.program.key.clone()).collect();
+            }
+            let n = sel.len();
+            ui.label(if shown_sel == n { format!("{n} selected") } else { format!("{n} selected ({shown_sel} shown)") });
+            ui.separator();
+            let keys: Vec<String> = sel.iter().cloned().collect();
+            if ui
+                .add_enabled(n > 0 && snap.finding.is_none(), egui::Button::new("Find repo for selected"))
+                .on_hover_text("Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above.")
+                .clicked()
+            {
+                self.backend.find_repos_many(Some(keys.clone()));
+            }
+            if ui
+                .add_enabled(n > 0, egui::Button::new("Track official repo for selected"))
+                .on_hover_text("Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped")
+                .clicked()
+            {
+                self.backend.track_official_many(&keys);
+            }
+        });
         ui.separator();
         if rows.is_empty() {
             ui.label("No installed programs found. (Detection works on Windows; macOS and Linux are coming.)");
@@ -310,6 +447,14 @@ impl DiscoveriumApp {
         let key = r.program.key.clone();
         let tracked = |url: &str| r.tracked.iter().any(|t| same_repo(&t.url, url));
         ui.horizontal_top(|ui| {
+            let mut picked = self.installed.selected.contains(&key);
+            if ui.checkbox(&mut picked, "").changed() {
+                if picked {
+                    self.installed.selected.insert(key.clone());
+                } else {
+                    self.installed.selected.remove(&key);
+                }
+            }
             let icon_repo = r.tracked.first().map(|t| t.url.clone()).or_else(|| r.suggestion.as_ref().map(|s| s.url.clone()));
             let url = icon_repo.and_then(|u| self.backend.repo_icon_url(&u));
             self.icon(ui, url, &r.program.name, 32.0);

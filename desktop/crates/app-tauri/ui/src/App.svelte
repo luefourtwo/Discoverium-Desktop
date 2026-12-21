@@ -48,6 +48,30 @@
     onlyWithRepo ? installed.filter((p) => p.suggestions.length || p.tracked.length) : installed,
   );
 
+  // Selections, kept by key across filters and refreshes. Keys that vanish
+  // from the lists are dropped.
+  const appKey = (a) => `${a.url}|${a.platform}`;
+  let selApps = $state({}); // appKey -> true
+  let selEntries = $state({}); // entry name -> true
+  let selProgs = $state({}); // program key -> true
+  let confirmRemove = $state(false);
+  const count = (sel) => Object.keys(sel).length;
+  const prune = (sel, keys) => {
+    const keep = new Set(keys);
+    const next = Object.fromEntries(Object.keys(sel).filter((k) => keep.has(k)).map((k) => [k, true]));
+    return Object.keys(next).length === Object.keys(sel).length ? sel : next;
+  };
+  $effect(() => { const n = prune(selApps, snap.apps.map(appKey)); if (n !== selApps) selApps = n; });
+  $effect(() => { const n = prune(selEntries, results.filter((e) => !e.tracked).map((e) => e.name)); if (n !== selEntries) selEntries = n; });
+  $effect(() => { const n = prune(selProgs, installed.map((p) => p.key)); if (n !== selProgs) selProgs = n; });
+  const pick = (list, keyOf, test = () => true) => Object.fromEntries(list.filter(test).map((x) => [keyOf(x), true]));
+  const toggle = (sel, k) => { const n = { ...sel }; if (n[k]) delete n[k]; else n[k] = true; return n; };
+  let selectedApps = $derived(snap.apps.filter((a) => selApps[appKey(a)]));
+  let selectedIds = $derived(selectedApps.map((a) => ({ url: a.url, os: a.platform })));
+  let selectedUpdates = $derived(selectedApps.filter((a) => a.has_update && a.latest_asset).length);
+  let shownProgSel = $derived(shownInstalled.filter((p) => selProgs[p.key]).length);
+  function bulk(cmd, args) { invoke(cmd, args); }
+
   let detail = $derived(
     selected ? snap.apps.find((a) => a.url === selected[0] && a.platform === selected[1]) : null,
   );
@@ -108,12 +132,33 @@
         {#if snap.apps.length === 0}
           <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub URL above.</p>
         {:else}
+          <div class="selbar">
+            {#if confirmRemove}
+              <span>Remove {count(selApps)} apps from the list? Their files and installs stay.</span>
+              <button class="danger" onclick={() => { bulk("remove_many", { apps: selectedIds }); selApps = {}; confirmRemove = false; }}>Remove</button>
+              <button onclick={() => (confirmRemove = false)}>Cancel</button>
+            {:else}
+              <span class="muted">Select</span>
+              <button class="mini" onclick={() => (selApps = pick(snap.apps, appKey))}>All</button>
+              <button class="mini" onclick={() => (selApps = {})}>None</button>
+              <button class="mini" onclick={() => (selApps = pick(snap.apps, appKey, (a) => a.has_update))}>With updates</button>
+              <span class="muted nowrap">{count(selApps)} selected</span>
+              <span class="grow"></span>
+              <button disabled={!count(selApps)} onclick={() => bulk("check_many", { apps: selectedIds })}>Check selected</button>
+              <button disabled={!selectedUpdates} onclick={() => bulk("update_many", { apps: selectedIds })}>Update selected ({selectedUpdates})</button>
+              <button disabled={!count(selApps)} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
+              <button class="danger" disabled={!count(selApps)} onclick={() => (confirmRemove = true)}>Remove selected</button>
+            {/if}
+          </div>
           <table>
-            <thead><tr><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
+            <thead><tr><th class="ck"></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
             <tbody>
               {#each snap.apps as app (app.url + app.platform)}
                 <tr class:sel={selected && selected[0] === app.url && selected[1] === app.platform}
                     onclick={() => (selected = [app.url, app.platform])}>
+                  <td class="ck" onclick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" checked={!!selApps[appKey(app)]} onchange={() => (selApps = toggle(selApps, appKey(app)))} />
+                  </td>
                   <td><div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small></div></div></td>
                   <td>{label(app.platform)}</td>
                   <td>{app.installed_version ?? "—"}</td>
@@ -148,11 +193,27 @@
         {#if shownInstalled.length === 0}
           <p class="muted">No installed programs found{installedQuery || onlyWithRepo ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
         {/if}
+        <div class="selbar">
+          <span class="muted">Select</span>
+          <button class="mini" onclick={() => (selProgs = { ...selProgs, ...pick(shownInstalled, (p) => p.key) })}>All</button>
+          <button class="mini" onclick={() => (selProgs = {})}>None</button>
+          <button class="mini" onclick={() => (selProgs = pick(shownInstalled, (p) => p.key, (p) => p.suggestions.length || p.tracked.length))}>With a repo</button>
+          <button class="mini" onclick={() => (selProgs = pick(shownInstalled, (p) => p.key, (p) => !p.tracked.length))}>Untracked</button>
+          <span class="muted nowrap">{count(selProgs)} selected{shownProgSel !== count(selProgs) ? ` (${shownProgSel} shown)` : ""}</span>
+          <span class="grow"></span>
+          <button disabled={!count(selProgs) || !!snap.finding}
+            title="Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above."
+            onclick={() => bulk("find_repos_many", { keys: Object.keys(selProgs) })}>Find repo for selected</button>
+          <button disabled={!count(selProgs)}
+            title="Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped"
+            onclick={() => bulk("track_official_many", { keys: Object.keys(selProgs) })}>Track official repo for selected</button>
+        </div>
         <table>
-          <thead><tr><th>Program</th><th>Version</th><th>Repos</th><th></th></tr></thead>
+          <thead><tr><th class="ck"></th><th>Program</th><th>Version</th><th>Repos</th><th></th></tr></thead>
           <tbody>
             {#each shownInstalled as p (p.key)}
               <tr class="static">
+                <td class="ck"><input type="checkbox" checked={!!selProgs[p.key]} onchange={() => (selProgs = toggle(selProgs, p.key))} /></td>
                 <td><div class="who">{@render icon(p.icon_url, p.name, 32)}<div><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></div></div></td>
                 <td>{p.version ?? "—"}</td>
                 <td class="repo">
@@ -215,16 +276,27 @@
       {:else}
         <div class="toolbar">
           <label>Platform
-            <select bind:value={platform} onchange={runSearch}>
+            <select bind:value={platform} onchange={() => { selEntries = {}; runSearch(); }}>
               {#each PLATFORMS as [v, l]}<option value={v}>{l}</option>{/each}
             </select>
           </label>
-          <input placeholder="Search apps…" bind:value={query} oninput={runSearch} />
+          <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
+        </div>
+        <div class="selbar">
+          <span class="muted">Select</span>
+          <button class="mini" onclick={() => (selEntries = pick(results, (e) => e.name, (e) => !e.tracked))}>All</button>
+          <button class="mini" onclick={() => (selEntries = {})}>None</button>
+          <span class="muted nowrap">{count(selEntries)} selected</span>
+          <span class="grow"></span>
+          <button class="primary" disabled={!count(selEntries)}
+            onclick={() => { bulk("add_entries", { os: platform, names: Object.keys(selEntries) }); selEntries = {}; }}>Add selected</button>
         </div>
         <div class="cards">
           {#each results as e (e.name)}
-            <article class="card">
+            <article class="card" class:picked={selEntries[e.name]}>
+              <input type="checkbox" disabled={e.tracked} checked={e.tracked || !!selEntries[e.name]}
+                title={e.tracked ? "Already tracked" : "Select"} onchange={() => (selEntries = toggle(selEntries, e.name))} />
               {@render icon(e.icon_url, e.name, 48)}
               <div class="grow">
                 <div><b>{e.name}</b> {#if e.verified}<span class="accent">✔ verified</span>{/if}</div>
@@ -298,6 +370,10 @@
   .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
   .card { display: flex; gap: 12px; align-items: center; background: #24262b; border: 1px solid #2e3036; border-radius: 10px; padding: 12px; }
+  .selbar { display: flex; gap: 6px; align-items: center; margin: -4px 0 10px; padding: 6px 8px; background: #202227; border: 1px solid #2a2c31; border-radius: 8px; flex-wrap: wrap; }
+  .selbar button.mini { margin-left: 0; }
+  th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: #1fa19a; }
+  .card.picked { border-color: #1fa19a; }
   .ico { object-fit: contain; flex: none; }
   .ph { flex: none; display: grid; place-items: center; }
   .who { display: flex; gap: 10px; align-items: center; }

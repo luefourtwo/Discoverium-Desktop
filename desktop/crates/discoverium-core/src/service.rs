@@ -417,6 +417,13 @@ impl Backend {
     /// spaced to stay within the rate limit). Stop with
     /// [`Backend::stop_finding`].
     pub fn find_repos_all(&self) {
+        self.find_repos_many(None);
+    }
+
+    /// Looks online for repos of the given installed programs (by key), one
+    /// at a time like [`Backend::find_repos_all`], searching again even if
+    /// they were searched before. `None` means every program without a repo.
+    pub fn find_repos_many(&self, keys: Option<Vec<String>>) {
         if self.snapshot().finding.is_some() {
             return;
         }
@@ -424,7 +431,10 @@ impl Backend {
         let todo: Vec<InstalledProgram> = self
             .installed_rows("")
             .into_iter()
-            .filter(|r| r.suggestions.is_empty() && r.tracked.is_empty() && !r.searched)
+            .filter(|r| match &keys {
+                Some(k) => k.contains(&r.program.key),
+                None => r.suggestions.is_empty() && r.tracked.is_empty() && !r.searched,
+            })
             .map(|r| r.program)
             .collect();
         let me = self.clone();
@@ -452,6 +462,35 @@ impl Backend {
             me.state.lock().unwrap().finding = None;
             me.set_status(format!("Found {found} possible repos for {with} of {total} programs"));
         });
+    }
+
+    /// Tracks the best suggestion of each given installed program (by key),
+    /// but only a trusted one: from the installer's own links, the catalog,
+    /// or marked likely official. Programs already tracking it are left
+    /// alone; programs with no trusted suggestion are skipped.
+    pub fn track_official_many(&self, keys: &[String]) -> BulkTrack {
+        let mut result = BulkTrack::default();
+        let mut todo = Vec::new();
+        for r in self.installed_rows("").into_iter().filter(|r| keys.contains(&r.program.key)) {
+            match r.suggestion.filter(trusted) {
+                Some(best) if r.tracked.iter().any(|t| same_repo(&t.url, &best.url)) => result.already += 1,
+                Some(best) => todo.push((r.program.key, best.url)),
+                None => result.skipped += 1,
+            }
+        }
+        for (key, url) in &todo {
+            self.link_installed(key, url);
+        }
+        result.linked = todo.len();
+        let mut msg = format!("Tracked the official repo of {} programs", result.linked);
+        if result.already > 0 {
+            msg.push_str(&format!(", {} already tracked", result.already));
+        }
+        if result.skipped > 0 {
+            msg.push_str(&format!(", skipped {} with no trusted repo", result.skipped));
+        }
+        self.set_status(msg);
+        result
     }
 
     /// Stops "Find repos for all" after the current program.
@@ -588,6 +627,18 @@ impl Backend {
         }
     }
 
+    /// Adds every given catalog entry not tracked yet. Returns how many.
+    pub fn add_entries(&self, entries: &[CatalogEntry], os: Os) -> usize {
+        let todo: Vec<&CatalogEntry> = entries.iter().filter(|e| !self.is_tracked(e, os)).collect();
+        for e in &todo {
+            self.add_entry(e, os);
+        }
+        if entries.len() > 1 {
+            self.set_status(format!("Added {} apps ({} already tracked)", todo.len(), entries.len() - todo.len()));
+        }
+        todo.len()
+    }
+
     pub fn add_url(&self, url: &str, os: Os) {
         match app_from_url(url, os) {
             Ok(app) => self.add_app(app),
@@ -614,24 +665,39 @@ impl Backend {
     }
 
     pub fn remove(&self, url: &str, os: Os) {
-        self.state
-            .lock()
-            .unwrap()
-            .apps
-            .retain(|a| !(a.url == url && a.platform == os));
+        self.remove_many(&[(url.to_string(), os)]);
+    }
+
+    /// Stops tracking every given app (`(url, platform)` pairs).
+    pub fn remove_many(&self, ids: &[(String, Os)]) {
+        let removed = {
+            let mut s = self.state.lock().unwrap();
+            let before = s.apps.len();
+            s.apps.retain(|a| !ids.iter().any(|(u, o)| &a.url == u && a.platform == *o));
+            before - s.apps.len()
+        };
         self.persist();
-        self.notify();
+        if ids.len() > 1 {
+            self.set_status(format!("Removed {removed} apps"));
+        } else {
+            self.notify();
+        }
     }
 
     /// Checks one app (`Some((url, os))`) or all of them.
     pub fn check(&self, only: Option<(String, Os)>) {
+        self.check_many(only.map(|id| vec![id]));
+    }
+
+    /// Checks the given apps (`(url, platform)` pairs), or all with `None`.
+    pub fn check_many(&self, only: Option<Vec<(String, Os)>>) {
         let me = self.clone();
         self.job(async move {
             let apps: Vec<App> = me
                 .snapshot()
                 .apps
                 .into_iter()
-                .filter(|a| only.as_ref().is_none_or(|(u, o)| &a.url == u && a.platform == *o))
+                .filter(|a| only.as_ref().is_none_or(|ids| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)))
                 .collect();
             let mut errors = Vec::new();
             for mut app in apps {
@@ -668,27 +734,99 @@ impl Backend {
         let me = self.clone();
         self.job(async move {
             me.set_status(format!("Downloading {}…", app.name));
-            match download(&me.client, &app, &downloads_dir()).await {
-                Ok(path) => {
-                    {
-                        let mut s = me.state.lock().unwrap();
-                        // A program the OS reports keeps the OS's version: a
-                        // download isn't an install. Portable apps (not in the
-                        // OS list) count as installed once downloaded.
-                        let detected = inst::program_for(&app, &s.installed).is_some();
-                        if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
-                            if !detected {
-                                a.installed_version = Some(app.latest_version.clone());
-                            }
-                        }
-                    }
-                    me.persist();
-                    me.set_status(format!("Saved to {}", path.display()));
-                }
+            match me.download_one(&app).await {
+                Ok(path) => me.set_status(format!("Saved to {}", path.display())),
                 Err(e) => me.set_status(format!("{}: {e}", app.name)),
             }
         });
     }
+
+    /// Downloads the newest release of each given app (`(url, platform)`
+    /// pairs) that has an update and a file for this platform, one at a time.
+    pub fn update_many(&self, ids: &[(String, Os)]) {
+        self.download_many_where(ids, true);
+    }
+
+    /// Downloads the newest release file of each given app that has one for
+    /// its platform, whether or not it is an update, one at a time.
+    pub fn download_many(&self, ids: &[(String, Os)]) {
+        self.download_many_where(ids, false);
+    }
+
+    fn download_many_where(&self, ids: &[(String, Os)], only_updates: bool) {
+        let apps: Vec<App> = self
+            .snapshot()
+            .apps
+            .into_iter()
+            .filter(|a| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o))
+            .collect();
+        let (todo, skipped): (Vec<App>, Vec<App>) =
+            apps.into_iter().partition(|a| (!only_updates || has_update(a)) && a.latest_asset.is_some());
+        let (what, why) = if only_updates { ("updates", "no update") } else { ("files", "no file for its platform") };
+        if todo.is_empty() {
+            return self.set_status(format!("Nothing to download: none of the {} selected apps has {what}", ids.len()));
+        }
+        let me = self.clone();
+        self.job(async move {
+            let total = todo.len();
+            let mut errors = Vec::new();
+            for (i, app) in todo.iter().enumerate() {
+                me.set_status(format!("Downloading {}/{total}: {}…", i + 1, app.name));
+                if let Err(e) = me.download_one(app).await {
+                    errors.push(format!("{}: {e}", app.name));
+                }
+            }
+            let mut msg = format!("Downloaded {} of {total} {what} to {}", total - errors.len(), downloads_dir().display());
+            if !skipped.is_empty() {
+                msg.push_str(&format!("; skipped {} with {why}", skipped.len()));
+            }
+            if !errors.is_empty() {
+                msg.push_str(&format!(" ({})", errors.join("; ")));
+            }
+            me.set_status(msg);
+        });
+    }
+
+    /// Downloads `app`'s chosen asset; marks it installed at that version if
+    /// the OS doesn't report it.
+    async fn download_one(&self, app: &App) -> anyhow::Result<PathBuf> {
+        let path = download(&self.client, app, &downloads_dir()).await?;
+        {
+            let mut s = self.state.lock().unwrap();
+            // A program the OS reports keeps the OS's version: a download
+            // isn't an install. Portable apps (not in the OS list) count as
+            // installed once downloaded.
+            let detected = inst::program_for(app, &s.installed).is_some();
+            if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
+                if !detected {
+                    a.installed_version = Some(app.latest_version.clone());
+                }
+            }
+        }
+        self.persist();
+        Ok(path)
+    }
+}
+
+/// What [`Backend::track_official_many`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BulkTrack {
+    /// Newly tracked.
+    pub linked: usize,
+    /// Already tracking their trusted repo.
+    pub already: usize,
+    /// No trusted suggestion (nothing, or only a homepage/search result
+    /// that isn't marked likely official).
+    pub skipped: usize,
+}
+
+/// A suggestion safe to track without the user looking at it.
+pub fn trusted(s: &RepoSuggestion) -> bool {
+    s.likely_official || matches!(s.origin, inst::SuggestionOrigin::Installer | inst::SuggestionOrigin::Catalog)
+}
+
+fn same_repo(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
 fn finding_status(name: &str, n: usize, errors: &[String]) -> String {
@@ -797,6 +935,46 @@ mod tests {
         b.remove("https://github.com/someone/obs-fork", os);
         assert_eq!(row(&b).tracked.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_track_and_remove() {
+        let prog = |name: &str| InstalledProgram { name: name.into(), key: name.into(), version: Some("1.0".into()), ..Default::default() };
+        let (b, dir) = backend_with(vec![prog("OBS Studio"), prog("KeePassXC"), prog("Some Local Tool")]);
+        let keys: Vec<String> = ["OBS Studio", "KeePassXC", "Some Local Tool"].map(String::from).to_vec();
+        // The catalog knows the first two; the third has no trusted repo.
+        assert_eq!(b.track_official_many(&keys), BulkTrack { linked: 2, already: 0, skipped: 1 });
+        assert_eq!(b.snapshot().apps.len(), 2);
+        assert!(b.snapshot().status.contains("skipped 1"));
+        // Already tracked: nothing more to link.
+        assert_eq!(b.track_official_many(&keys), BulkTrack { linked: 0, already: 2, skipped: 1 });
+        let ids: Vec<(String, Os)> = b.snapshot().apps.iter().map(|a| (a.url.clone(), a.platform)).collect();
+        // Never checked, so no update and no file: nothing to download, no job started.
+        b.update_many(&ids);
+        assert!(b.snapshot().status.starts_with("Nothing to download"));
+        b.download_many(&ids);
+        assert!(b.snapshot().status.starts_with("Nothing to download"));
+        assert_eq!(b.snapshot().busy, 0);
+        b.remove_many(&ids);
+        assert!(b.snapshot().apps.is_empty());
+        // Add selected: skips what is tracked already.
+        let os = Os::current();
+        let found = b.search(os, "keepassxc");
+        assert_eq!(b.add_entries(&found, os), found.len());
+        assert_eq!(b.add_entries(&found, os), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_trusted_suggestions_are_bulk_tracked() {
+        use crate::installed::SuggestionOrigin as O;
+        let s = |origin, likely_official| RepoSuggestion { url: "https://github.com/a/b".into(), origin, likely_official, name: None, stars: None, description: None };
+        assert!(trusted(&s(O::Installer, false)));
+        assert!(trusted(&s(O::Catalog, false)));
+        assert!(trusted(&s(O::Homepage, true)));
+        assert!(!trusted(&s(O::Homepage, false)));
+        assert!(!trusted(&s(O::Search, false)));
+        assert!(same_repo("https://github.com/A/b/", "https://github.com/a/B"));
     }
 
     #[test]

@@ -3,8 +3,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::Hash;
 use std::time::Duration;
 
 use discoverium_core::catalog::CatalogEntry;
@@ -47,6 +48,16 @@ enum Tab {
     Installed,
 }
 
+type AppId = (String, Os);
+
+#[derive(Debug, Clone, Copy)]
+enum InstalledSelection {
+    All,
+    None,
+    WithRepo,
+    Untracked,
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
@@ -60,13 +71,30 @@ enum Message {
     Check(String, Os),
     Download(String, Os),
     Remove(String, Os),
-    Select(Option<(String, Os)>),
+    Select(Option<AppId>),
+    AppToggled(AppId, bool),
+    SelectApps { updates_only: bool },
+    ClearApps,
+    CheckSelected,
+    UpdateSelected,
+    DownloadSelected,
+    ConfirmRemoveSelected,
+    CancelRemoveSelected,
+    RemoveSelected,
+    SearchResultToggled(String, bool),
+    SelectSearchResults,
+    ClearSearchResults,
+    AddSelected,
     Rescan,
     FindRepos(String),
     FindReposAll,
     StopFinding,
     InstalledQueryChanged(String),
     WithRepoChanged(bool),
+    ProgramToggled(String, bool),
+    SelectPrograms(InstalledSelection),
+    FindSelected,
+    TrackSelected,
     ToggleCandidates(String),
     EditRepo(String),
     RepoUrlChanged(String),
@@ -77,6 +105,7 @@ enum Message {
 #[derive(Default)]
 struct InstalledView {
     rows: Vec<InstalledRow>,
+    selection: HashSet<String>,
     query: String,
     with_repo: bool,
     candidates_for: Option<String>,
@@ -92,9 +121,12 @@ struct State {
     query: String,
     add_url: String,
     results: Vec<CatalogEntry>,
+    search_selection: HashSet<String>,
     installed: InstalledView,
     icon_handles: RefCell<HashMap<String, image::Handle>>,
-    selected: Option<(String, Os)>,
+    selected: Option<AppId>,
+    app_selection: HashSet<AppId>,
+    confirming_removal: bool,
     tray: Option<Tray>,
 }
 
@@ -114,10 +146,33 @@ fn boot() -> State {
         query: String::new(),
         add_url: String::new(),
         results,
+        search_selection: HashSet::new(),
         installed: InstalledView::default(),
         icon_handles: RefCell::default(),
         selected: None,
+        app_selection: HashSet::new(),
+        confirming_removal: false,
         tray: discoverium_tray::create("Discoverium"),
+    }
+}
+
+fn app_id(app: &App) -> AppId {
+    (app.url.clone(), app.platform)
+}
+
+fn has_repo(p: &InstalledRow) -> bool {
+    !p.suggestions.is_empty() || !p.tracked.is_empty()
+}
+
+fn shown_programs(rows: &[InstalledRow], with_repo: bool) -> impl Iterator<Item = &InstalledRow> + Clone {
+    rows.iter().filter(move |p| !with_repo || has_repo(p))
+}
+
+fn set_selected<K: Eq + Hash>(selection: &mut HashSet<K>, key: K, checked: bool) {
+    if checked {
+        selection.insert(key);
+    } else {
+        selection.remove(&key);
     }
 }
 
@@ -142,10 +197,12 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         Message::PlatformSelected(p) => {
             s.platform = p;
             s.results = s.backend.search(p.0, &s.query);
+            s.search_selection.clear();
         }
         Message::QueryChanged(q) => {
             s.query = q;
             s.results = s.backend.search(s.platform.0, &s.query);
+            s.search_selection.clear();
         }
         Message::AddUrlChanged(u) => s.add_url = u,
         Message::AddUrl => {
@@ -163,13 +220,54 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         Message::CheckAll => s.backend.check(None),
         Message::Check(u, o) => s.backend.check(Some((u, o))),
         Message::Download(u, o) => s.backend.download(&u, o),
-        Message::Remove(u, o) => {
-            s.backend.remove(&u, o);
-            if s.selected.as_ref() == Some(&(u, o)) {
-                s.selected = None;
-            }
-        }
+        Message::Remove(u, o) => s.backend.remove(&u, o),
         Message::Select(k) => s.selected = k,
+        Message::AppToggled(key, checked) => set_selected(&mut s.app_selection, key, checked),
+        Message::SelectApps { updates_only } => {
+            s.app_selection = s.snap.apps.iter()
+                .filter(|app| !updates_only || has_update(app))
+                .map(app_id)
+                .collect();
+        }
+        Message::ClearApps => s.app_selection.clear(),
+        Message::CheckSelected => {
+            s.backend.check_many(Some(s.app_selection.iter().cloned().collect()));
+        }
+        Message::UpdateSelected => {
+            let ids: Vec<AppId> = s.app_selection.iter().cloned().collect();
+            s.backend.update_many(&ids);
+        }
+        Message::DownloadSelected => {
+            let ids: Vec<AppId> = s.app_selection.iter().cloned().collect();
+            s.backend.download_many(&ids);
+        }
+        Message::ConfirmRemoveSelected => s.confirming_removal = true,
+        Message::CancelRemoveSelected => s.confirming_removal = false,
+        Message::RemoveSelected => {
+            if s.confirming_removal && !s.app_selection.is_empty() {
+                let ids: Vec<AppId> = s.app_selection.drain().collect();
+                s.backend.remove_many(&ids);
+            }
+            s.confirming_removal = false;
+        }
+        Message::SearchResultToggled(name, checked) => {
+            set_selected(&mut s.search_selection, name, checked);
+        }
+        Message::SelectSearchResults => {
+            s.search_selection = s.results.iter()
+                .filter(|e| !s.backend.is_tracked(e, s.platform.0))
+                .map(|e| e.name.clone())
+                .collect();
+        }
+        Message::ClearSearchResults => s.search_selection.clear(),
+        Message::AddSelected => {
+            let entries: Vec<CatalogEntry> = s.results.iter()
+                .filter(|e| s.search_selection.contains(&e.name))
+                .cloned()
+                .collect();
+            s.backend.add_entries(&entries, s.platform.0);
+            s.search_selection.clear();
+        }
         Message::Rescan => s.backend.refresh_installed(),
         Message::FindRepos(key) => {
             s.backend.find_repos(&key);
@@ -182,6 +280,27 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
             reload_installed = true;
         }
         Message::WithRepoChanged(checked) => s.installed.with_repo = checked,
+        Message::ProgramToggled(key, checked) => {
+            set_selected(&mut s.installed.selection, key, checked);
+        }
+        Message::SelectPrograms(which) => {
+            for p in shown_programs(&s.installed.rows, s.installed.with_repo) {
+                let checked = match which {
+                    InstalledSelection::All => true,
+                    InstalledSelection::None => false,
+                    InstalledSelection::WithRepo => has_repo(p),
+                    InstalledSelection::Untracked => p.tracked.is_empty(),
+                };
+                set_selected(&mut s.installed.selection, p.program.key.clone(), checked);
+            }
+        }
+        Message::FindSelected => {
+            s.backend.find_repos_many(Some(s.installed.selection.iter().cloned().collect()));
+        }
+        Message::TrackSelected => {
+            let keys: Vec<String> = s.installed.selection.iter().cloned().collect();
+            s.backend.track_official_many(&keys);
+        }
         Message::ToggleCandidates(key) => {
             s.installed.candidates_for =
                 (s.installed.candidates_for.as_ref() != Some(&key)).then_some(key);
@@ -198,6 +317,23 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         }
     }
     let snap = s.backend.snapshot();
+    if snap.apps != s.snap.apps {
+        let ids: HashSet<AppId> = snap.apps.iter().map(app_id).collect();
+        s.app_selection.retain(|key| ids.contains(key));
+        if s.selected.as_ref().is_some_and(|key| !ids.contains(key)) {
+            s.selected = None;
+        }
+        s.search_selection.retain(|name| s.results.iter().any(|e| {
+            &e.name == name && !s.backend.is_tracked(e, s.platform.0)
+        }));
+    }
+    if s.app_selection.is_empty() {
+        s.confirming_removal = false;
+    }
+    if snap.installed != s.snap.installed {
+        let keys: HashSet<&str> = snap.installed.iter().map(|p| p.key.as_str()).collect();
+        s.installed.selection.retain(|key| keys.contains(key.as_str()));
+    }
     // Status, progress, and icon downloads can change without affecting any row.
     if s.tab == Tab::Installed
         && (reload_installed || snap.installed != s.snap.installed
@@ -232,7 +368,11 @@ fn app_icon(s: &State, url: Option<String>, name: &str, size: u32) -> Element<'s
 }
 
 fn app_row<'a>(s: &State, app: &'a App) -> Element<'a, Message> {
-    let key = (app.url.clone(), app.platform);
+    let key = app_id(app);
+    let toggle = (!s.confirming_removal).then(|| {
+        let key = key.clone();
+        move |checked| Message::AppToggled(key.clone(), checked)
+    });
     let latest: Element<Message> = if has_update(app) {
         text(format!("{}  ⬆ update", app.latest_version)).color(ACCENT).into()
     } else {
@@ -243,12 +383,13 @@ fn app_row<'a>(s: &State, app: &'a App) -> Element<'a, Message> {
         actions = actions.push(button("Download").on_press(Message::Download(key.0.clone(), key.1)));
     }
     row![
+        checkbox(s.app_selection.contains(&key)).on_toggle_maybe(toggle),
         button(row![
             app_icon(s, s.backend.repo_icon_url(&app.url), &app.name, 32),
             column![text(&app.name).size(15), text(&app.author).size(12).color(MUTED)],
         ].spacing(8).align_y(iced::Center))
             .style(button::text)
-            .on_press(Message::Select(Some(key.clone())))
+            .on_press(Message::Select(Some(key)))
             .width(220),
         text(Platform(app.platform).to_string()).width(80),
         text(app.installed_version.clone().unwrap_or_else(|| "—".into())).width(90),
@@ -258,6 +399,33 @@ fn app_row<'a>(s: &State, app: &'a App) -> Element<'a, Message> {
     .spacing(10)
     .align_y(iced::Center)
     .into()
+}
+
+fn app_selection_bar(s: &State) -> Element<'_, Message> {
+    let count = s.app_selection.len();
+    if s.confirming_removal {
+        let label = if count == 1 { "Remove 1 app?".into() } else { format!("Remove {count} apps?") };
+        return row![
+            text(label),
+            button("Remove").style(button::danger).on_press(Message::RemoveSelected),
+            button("Cancel").on_press(Message::CancelRemoveSelected),
+        ].spacing(8).align_y(iced::Center).into();
+    }
+    let updates = s.snap.apps.iter()
+        .filter(|app| s.app_selection.contains(&app_id(app)) && has_update(app))
+        .count();
+    row![
+        button("All").on_press(Message::SelectApps { updates_only: false }),
+        button("None").on_press(Message::ClearApps),
+        button("With updates").on_press(Message::SelectApps { updates_only: true }),
+        text(format!("{count} selected")),
+        button("Check selected").on_press_maybe((count > 0).then_some(Message::CheckSelected)),
+        button(text(format!("Update selected ({updates})")))
+            .on_press_maybe((updates > 0).then_some(Message::UpdateSelected)),
+        button("Download selected").on_press_maybe((count > 0).then_some(Message::DownloadSelected)),
+        button("Remove selected").style(button::danger)
+            .on_press_maybe((count > 0).then_some(Message::ConfirmRemoveSelected)),
+    ].spacing(8).align_y(iced::Center).wrap().into()
 }
 
 fn apps_tab(s: &State) -> Element<'_, Message> {
@@ -275,7 +443,7 @@ fn apps_tab(s: &State) -> Element<'_, Message> {
         scrollable(column(s.snap.apps.iter().map(|app| app_row(s, app))).spacing(8))
             .height(Fill).into()
     };
-    column![toolbar, rule::horizontal(1), body].spacing(10).into()
+    column![toolbar, app_selection_bar(s), rule::horizontal(1), body].spacing(10).into()
 }
 
 fn search_tab(s: &State) -> Element<'_, Message> {
@@ -287,6 +455,13 @@ fn search_tab(s: &State) -> Element<'_, Message> {
     ]
     .spacing(8)
     .align_y(iced::Center);
+    let selected = s.search_selection.len();
+    let selection = row![
+        button("All").on_press(Message::SelectSearchResults),
+        button("None").on_press(Message::ClearSearchResults),
+        text(format!("{selected} selected")),
+        button("Add selected").on_press_maybe((selected > 0).then_some(Message::AddSelected)),
+    ].spacing(8).align_y(iced::Center);
     let items = s.results.iter().enumerate().map(|(i, e)| {
         let tracked = s.backend.is_tracked(e, s.platform.0);
         let mut title = row![text(&e.name).size(16)].spacing(6);
@@ -295,6 +470,11 @@ fn search_tab(s: &State) -> Element<'_, Message> {
         }
         container(
             row![
+                checkbox(!tracked && s.search_selection.contains(&e.name))
+                    .on_toggle_maybe((!tracked).then(|| {
+                        let name = e.name.clone();
+                        move |checked| Message::SearchResultToggled(name.clone(), checked)
+                    })),
                 app_icon(s, s.backend.entry_icon_url(e), &e.name, 48),
                 column![
                     title,
@@ -317,13 +497,14 @@ fn search_tab(s: &State) -> Element<'_, Message> {
         .style(container::rounded_box)
         .into()
     });
-    column![bar, scrollable(column(items).spacing(8)).height(Fill)].spacing(10).into()
+    column![bar, selection, scrollable(column(items).spacing(8)).height(Fill)].spacing(10).into()
 }
 
 const PROGRAM_WIDTH: Length = Length::FillPortion(2);
 const REPOS_WIDTH: Length = Length::FillPortion(3);
 const VERSION_WIDTH: u32 = 90;
 const ACTIONS_WIDTH: u32 = 140;
+const PROGRAM_CHECKBOX_WIDTH: u32 = 20;
 
 fn origin_label(origin: SuggestionOrigin) -> &'static str {
     match origin {
@@ -452,6 +633,8 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     column![
         rule::horizontal(1),
         row![
+            checkbox(s.installed.selection.contains(key)).size(PROGRAM_CHECKBOX_WIDTH)
+                .on_toggle(|checked| Message::ProgramToggled(key.clone(), checked)),
             program,
             text(p.program.version.as_deref().unwrap_or("—")).size(13)
                 .wrapping(text::Wrapping::WordOrGlyph).width(VERSION_WIDTH),
@@ -462,9 +645,7 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
 }
 
 fn installed_tab(s: &State) -> Element<'_, Message> {
-    let shown = s.installed.rows.iter().filter(|p| {
-        !s.installed.with_repo || !p.suggestions.is_empty() || !p.tracked.is_empty()
-    });
+    let shown = shown_programs(&s.installed.rows, s.installed.with_repo);
     let count = shown.clone().count();
     let find = match s.snap.finding {
         Some((done, total)) => button(text(format!("Stop finding ({done}/{total})")))
@@ -480,6 +661,18 @@ fn installed_tab(s: &State) -> Element<'_, Message> {
             .on_toggle(Message::WithRepoChanged),
         text(format!("{count} programs")).size(13).color(MUTED),
     ].spacing(8).align_y(iced::Center);
+    let selected = s.installed.selection.len();
+    let selection = row![
+        button("All").on_press(Message::SelectPrograms(InstalledSelection::All)),
+        button("None").on_press(Message::SelectPrograms(InstalledSelection::None)),
+        button("With a repo").on_press(Message::SelectPrograms(InstalledSelection::WithRepo)),
+        button("Untracked").on_press(Message::SelectPrograms(InstalledSelection::Untracked)),
+        text(format!("{selected} selected")),
+        button("Find repo for selected")
+            .on_press_maybe((selected > 0 && s.snap.finding.is_none()).then_some(Message::FindSelected)),
+        button("Track official repo for selected")
+            .on_press_maybe((selected > 0).then_some(Message::TrackSelected)),
+    ].spacing(8).align_y(iced::Center).wrap();
     let body: Element<Message> = if count == 0 {
         let empty = if s.installed.query.is_empty() && !s.installed.with_repo {
             "No installed programs found."
@@ -489,6 +682,7 @@ fn installed_tab(s: &State) -> Element<'_, Message> {
         text(empty).color(MUTED).into()
     } else {
         let headings = row![
+            space::horizontal().width(PROGRAM_CHECKBOX_WIDTH),
             text("Program").size(13).color(MUTED).width(PROGRAM_WIDTH),
             text("Version").size(13).color(MUTED).width(VERSION_WIDTH),
             text("Repos").size(13).color(MUTED).width(REPOS_WIDTH),
@@ -497,7 +691,7 @@ fn installed_tab(s: &State) -> Element<'_, Message> {
         let items = column(shown.map(|p| installed_row(s, p))).spacing(8);
         column![headings, scrollable(items).height(Fill)].spacing(8).into()
     };
-    column![toolbar, rule::horizontal(1), body].spacing(10).into()
+    column![toolbar, selection, rule::horizontal(1), body].spacing(10).into()
 }
 
 fn detail<'a>(s: &State, app: &'a App) -> Element<'a, Message> {
