@@ -31,7 +31,21 @@
     altFor = null;
     altUrl = "";
   }
-  const originText = (o) => (o === "installer" ? "from the installer's links" : "from the catalog");
+  let hostOs = $state("windows"); // installed programs are always this machine's
+  let openFor = $state(null); // key of the row whose candidate list is open
+  let onlyWithRepo = $state(false);
+  const ORIGINS = {
+    installer: "from the installer's links",
+    catalog: "from the catalog",
+    homepage: "linked from its homepage",
+    search: "GitHub search",
+  };
+  const originText = (o) => ORIGINS[o] ?? o;
+  const sameRepo = (a, b) => a.toLowerCase().replace(/\/$/, "") === b.toLowerCase().replace(/\/$/, "");
+  const isTracked = (p, url) => p.tracked.some((t) => sameRepo(t.url, url));
+  let shownInstalled = $derived(
+    onlyWithRepo ? installed.filter((p) => p.suggestions.length || p.tracked.length) : installed,
+  );
 
   let detail = $derived(
     selected ? snap.apps.find((a) => a.url === selected[0] && a.platform === selected[1]) : null,
@@ -46,6 +60,7 @@
 
   onMount(async () => {
     platform = await invoke("current_platform");
+    hostOs = platform;
     await Promise.all([refresh(), runSearch(), loadInstalled()]);
     await listen("changed", () => {
       refresh();
@@ -108,26 +123,57 @@
       {:else if tab === "installed"}
         <div class="toolbar">
           <button onclick={() => invoke("refresh_installed")}>⟳ Rescan</button>
+          {#if snap.finding}
+            <button class="danger" onclick={() => invoke("stop_finding")}>Stop finding ({snap.finding[0]}/{snap.finding[1]})</button>
+          {:else}
+            <button title="Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)"
+              onclick={() => invoke("find_repos_all")}>Find repos for all</button>
+          {/if}
           <input placeholder="Filter installed programs…" bind:value={installedQuery} oninput={loadInstalled} />
-          <span class="muted">{installed.length} programs</span>
+          <label class="muted nowrap"><input type="checkbox" bind:checked={onlyWithRepo} /> With a repo</label>
+          <span class="muted nowrap">{shownInstalled.length} programs</span>
         </div>
-        {#if installed.length === 0}
-          <p class="muted">No installed programs found{installedQuery ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
+        {#if shownInstalled.length === 0}
+          <p class="muted">No installed programs found{installedQuery || onlyWithRepo ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
         {/if}
         <table>
-          <thead><tr><th>Program</th><th>Version</th><th>Repo</th><th></th></tr></thead>
+          <thead><tr><th>Program</th><th>Version</th><th>Repos</th><th></th></tr></thead>
           <tbody>
-            {#each installed as p (p.key)}
+            {#each shownInstalled as p (p.key)}
               <tr class="static">
                 <td><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></td>
                 <td>{p.version ?? "—"}</td>
                 <td class="repo">
-                  {#if p.tracked_url}
-                    <span class="accent">Tracked</span><br /><small class="muted">{p.tracked_url}</small>
-                  {:else if p.suggestion}
-                    <small>{p.suggestion.url}</small><br /><small class="muted">{originText(p.suggestion.origin)}</small>
-                  {:else}
-                    <small class="muted">No repo found</small>
+                  {#each p.tracked as t (t.url)}
+                    <div class="linked">
+                      <span class="accent">{t.picked ? "Linked" : "Matched by name"}</span>
+                      <small>{t.url}</small>
+                      <button class="mini danger" title="Stop tracking this repo"
+                        onclick={() => invoke("remove", { url: t.url, os: hostOs })}>Remove</button>
+                    </div>
+                  {/each}
+                  {#if p.tracked.length === 0}
+                    {#if p.suggestion}
+                      <small>{p.suggestion.url}</small><br /><small class="muted">{originText(p.suggestion.origin)}</small>
+                    {:else}
+                      <small class="muted">{p.searched ? "No repo found online" : "No repo found"}</small>
+                    {/if}
+                  {/if}
+                  {#if openFor === p.key}
+                    <ul class="cands">
+                      {#each p.suggestions as s (s.url)}
+                        <li>
+                          <small>{s.url}</small>
+                          {#if s.likely_official}<span class="badge">likely official</span>{/if}
+                          <br /><small class="muted">{originText(s.origin)}{s.stars != null ? ` · ★ ${s.stars}` : ""}{s.description ? ` · ${s.description}` : ""}</small>
+                          {#if !isTracked(p, s.url)}
+                            <button class="mini" onclick={() => link(p.key, s.url)}>Track</button>
+                          {/if}
+                        </li>
+                      {:else}
+                        <li class="muted">No candidates{p.searched ? "" : " yet: try Find repo"}.</li>
+                      {/each}
+                    </ul>
                   {/if}
                   {#if altFor === p.key}
                     <div class="toolbar alt">
@@ -139,10 +185,16 @@
                   {/if}
                 </td>
                 <td class="actions">
-                  {#if p.suggestion && p.tracked_url !== p.suggestion.url.replace(/\/releases$/, "")}
+                  {#if p.suggestion && p.suggestion.likely_official && !isTracked(p, p.suggestion.url)}
                     <button class="primary" onclick={() => link(p.key, p.suggestion.url)}>Track official repo</button>
                   {/if}
-                  <button onclick={() => { altFor = p.key; altUrl = ""; }}>{p.tracked_url ? "Change repo" : "Use another repo"}</button>
+                  <button onclick={() => { invoke("find_repos", { key: p.key }); openFor = p.key; }}>{p.searched ? "Find again" : "Find repo"}</button>
+                  {#if p.suggestions.length}
+                    <button onclick={() => (openFor = openFor === p.key ? null : p.key)}>
+                      {openFor === p.key ? "Hide" : "Candidates"} ({p.suggestions.length})
+                    </button>
+                  {/if}
+                  <button onclick={() => { altFor = p.key; altUrl = ""; }}>{p.tracked.length ? "Add another repo" : "Use another repo"}</button>
                 </td>
               </tr>
             {/each}
@@ -223,7 +275,12 @@
   th { text-align: left; font-weight: 600; color: #9aa0a6; font-size: 13px; padding: 6px 8px; }
   td { padding: 8px; border-top: 1px solid #2a2c31; }
   tr { cursor: pointer; } tr.static { cursor: default; }
-  td.repo { max-width: 360px; word-break: break-all; } .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: #24262b; }
+  td.repo { max-width: 420px; word-break: break-all; }
+  .linked { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+  .cands { list-style: none; margin: 8px 0 0; padding: 0; } .cands li { padding: 6px 0; border-top: 1px dashed #2e3036; }
+  button.mini { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+  .nowrap { white-space: nowrap; } label input[type="checkbox"] { flex: none; }
+  .actions { vertical-align: top; } .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: #24262b; }
   .actions { text-align: right; white-space: nowrap; } .actions button { margin-left: 6px; }
   .muted { color: #8b9096; } .accent { color: #1fa19a; }
   .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }

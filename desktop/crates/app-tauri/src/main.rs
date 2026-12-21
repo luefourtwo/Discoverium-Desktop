@@ -24,6 +24,8 @@ struct SnapshotView {
     apps: Vec<AppView>,
     busy: usize,
     status: String,
+    /// "Find repos for all" progress: [done, total].
+    finding: Option<(usize, usize)>,
 }
 
 #[derive(Serialize)]
@@ -44,6 +46,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
             .collect(),
         busy: s.busy,
         status: s.status,
+        finding: s.finding,
     }
 }
 
@@ -102,6 +105,21 @@ fn link_installed(b: State<'_, Backend>, key: String, url: String) {
     b.link_installed(&key, url.trim());
 }
 
+#[tauri::command]
+fn find_repos(b: State<'_, Backend>, key: String) {
+    b.find_repos(&key);
+}
+
+#[tauri::command]
+fn find_repos_all(b: State<'_, Backend>) {
+    b.find_repos_all();
+}
+
+#[tauri::command]
+fn stop_finding(b: State<'_, Backend>) {
+    b.stop_finding();
+}
+
 fn main() {
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
@@ -148,7 +166,10 @@ fn main() {
             remove,
             installed,
             refresh_installed,
-            link_installed
+            link_installed,
+            find_repos,
+            find_repos_all,
+            stop_finding
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

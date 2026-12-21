@@ -17,5 +17,5 @@ chrono.workspace = true
 reqwest.workspace = true
 async-trait.workspace = true
 url.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time"] }
 dirs = "6"

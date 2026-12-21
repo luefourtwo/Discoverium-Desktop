@@ -13,3 +13,6 @@ discoverium-core = { path = "../discoverium-core" }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+
+[dev-dependencies]
+tokio.workspace = true

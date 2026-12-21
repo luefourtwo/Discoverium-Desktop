@@ -6,7 +6,10 @@
 //! polls each frame.
 
 use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
 use chrono::Utc;
@@ -189,19 +192,43 @@ pub struct Snapshot {
     pub status: String,
     /// Programs installed on this machine (last scan).
     pub installed: Vec<InstalledProgram>,
+    /// Repo candidates found online ("Find repo"), by program key.
+    pub found: BTreeMap<String, Vec<RepoSuggestion>>,
+    /// Progress of "Find repos for all": (done, total).
+    pub finding: Option<(usize, usize)>,
 }
 
-/// An installed program with its suggested repo and tracking state.
+/// A tracked app linked to an installed program.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackedLink {
+    pub url: String,
+    pub name: String,
+    /// Picked by the user (saved), as opposed to matched by name.
+    pub picked: bool,
+}
+
+/// An installed program with its repo suggestions and tracked apps.
 #[derive(Debug, Clone, Serialize)]
 pub struct InstalledRow {
     #[serde(flatten)]
     pub program: InstalledProgram,
+    /// Best suggestion (same as `suggestions[0]`).
     pub suggestion: Option<RepoSuggestion>,
-    /// URL of the tracked app linked to this program, if any.
+    /// Every candidate, best first: installer links and catalog, plus what
+    /// "Find repo" found.
+    pub suggestions: Vec<RepoSuggestion>,
+    /// Whether "Find repo" has run for this program.
+    pub searched: bool,
+    /// Tracked apps for this program: picked links and the automatic match.
+    pub tracked: Vec<TrackedLink>,
+    /// URL of the first tracked app, if any.
     pub tracked_url: Option<String>,
 }
 
 type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
+
+/// Unauthenticated GitHub search allows 10 requests a minute.
+const GITHUB_SEARCH_SPACING: Duration = Duration::from_millis(6500);
 
 /// Thread-backed wrapper for immediate-mode and callback UIs.
 #[derive(Clone)]
@@ -214,6 +241,9 @@ pub struct Backend {
     catalog: Arc<Vec<CatalogEntry>>,
     on_change: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
     provider: Arc<Mutex<Option<Provider>>>,
+    /// When the next GitHub search may start.
+    next_search: Arc<Mutex<Instant>>,
+    stop_finding: Arc<AtomicBool>,
 }
 
 impl Backend {
@@ -231,6 +261,8 @@ impl Backend {
             catalog: Arc::new(builtin_catalog()),
             on_change: Arc::new(Mutex::new(None)),
             provider: Arc::new(Mutex::new(None)),
+            next_search: Arc::new(Mutex::new(Instant::now())),
+            stop_finding: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -241,18 +273,22 @@ impl Backend {
         self.refresh_installed();
     }
 
-    /// Re-lists installed programs, links tracked apps to them and refreshes
-    /// their installed versions.
+    /// Re-lists installed programs and refreshes installed versions (picked
+    /// links first, else by name). Runs at startup, when an app is added,
+    /// after every update check and on "Rescan".
     pub fn refresh_installed(&self) {
         let Some(p) = self.provider.lock().unwrap().clone() else { return };
         let list = p();
         let os = self.target.os;
-        {
+        let changed = {
             let mut s = self.state.lock().unwrap();
-            inst::reconcile(&mut s.apps, &list, os);
+            let n = inst::reconcile(&mut s.apps, &list, os);
             s.installed = list;
+            n
+        };
+        if changed > 0 {
+            self.persist();
         }
-        self.persist();
         self.notify();
     }
 
@@ -261,23 +297,45 @@ impl Backend {
         let s = self.snapshot();
         let os = self.target.os;
         let q = query.to_lowercase();
+        let mut tracked: BTreeMap<&str, Vec<TrackedLink>> = BTreeMap::new();
+        for a in s.apps.iter().filter(|a| a.platform == os) {
+            if let Some(p) = inst::program_for(a, &s.installed) {
+                tracked.entry(p.key.as_str()).or_default().push(TrackedLink {
+                    url: a.url.clone(),
+                    name: a.name.clone(),
+                    picked: inst::picked_link(a).is_some(),
+                });
+            }
+        }
         s.installed
             .iter()
-            .filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.publisher.as_deref().is_some_and(|x| x.to_lowercase().contains(&q)))
-            .map(|p| InstalledRow {
-                suggestion: inst::suggest_repo(p, &self.catalog, os),
-                tracked_url: s
-                    .apps
-                    .iter()
-                    .find(|a| a.platform == os && a.setting_str(inst::LINK_KEY) == Some(p.key.as_str()))
-                    .map(|a| a.url.clone()),
-                program: p.clone(),
+            .filter(|p| {
+                q.is_empty()
+                    || p.name.to_lowercase().contains(&q)
+                    || p.publisher.as_deref().is_some_and(|x| x.to_lowercase().contains(&q))
+            })
+            .map(|p| {
+                let mut suggestions = inst::local_suggestions(p, &self.catalog, os);
+                let found = s.found.get(&p.key);
+                if let Some(f) = found {
+                    inst::merge(&mut suggestions, f.clone());
+                }
+                let tracked = tracked.get(p.key.as_str()).cloned().unwrap_or_default();
+                InstalledRow {
+                    suggestion: suggestions.first().cloned(),
+                    suggestions,
+                    searched: found.is_some(),
+                    tracked_url: tracked.first().map(|t| t.url.clone()),
+                    tracked,
+                    program: p.clone(),
+                }
             })
             .collect()
     }
 
-    /// Tracks an installed program using `repo_url` (the suggestion or one
-    /// the user typed). Re-linking replaces an earlier link.
+    /// Tracks `repo_url` (a suggestion or one the user typed) as a source of
+    /// an installed program and saves the link. Other repos already linked
+    /// to the program stay; an already tracked repo is just linked.
     pub fn link_installed(&self, key: &str, repo_url: &str) {
         let os = self.target.os;
         let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else {
@@ -287,20 +345,128 @@ impl Backend {
             Ok(a) => a,
             Err(e) => return self.set_status(format!("Can't use {repo_url}: {e}")),
         };
-        let catalog_name = inst::suggest_repo(&program, &self.catalog, os).and_then(|s| s.name);
-        app.name = catalog_name.unwrap_or_else(|| {
-            let n = inst::display_base(&program.name);
-            if n.is_empty() { program.name.clone() } else { n }
-        });
-        if let Some(p) = &program.publisher {
-            app.author = p.clone();
+        let mut done = false;
+        {
+            let mut s = self.state.lock().unwrap();
+            if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == os) {
+                inst::pick_link(a, &program);
+                s.status = format!("Linked {} to {}", program.name, app.url);
+                done = true;
+            }
         }
-        app.installed_version = program.version.clone();
-        app.settings.insert(inst::LINK_KEY.into(), key.into());
-        self.update_apps(|apps| {
-            apps.retain(|a| !(a.platform == os && a.setting_str(inst::LINK_KEY) == Some(key)));
-        });
+        if done {
+            self.persist();
+            return self.notify();
+        }
+        let catalog_entry = self
+            .catalog
+            .iter()
+            .filter(|e| e.supports(os))
+            .find(|e| app_from_entry(e, os).is_ok_and(|c| c.url == app.url));
+        let others = self.installed_rows("").into_iter().find(|r| r.program.key == key).map_or(0, |r| r.tracked.len());
+        if let Some(e) = catalog_entry {
+            if let Ok(a) = app_from_entry(e, os) {
+                app = a;
+            }
+        } else {
+            let base = inst::display_base(&program.name);
+            app.name = if others == 0 { base } else { format!("{base} ({}/{})", app.author, app.name) };
+            if others == 0 {
+                if let Some(p) = &program.publisher {
+                    app.author = p.clone();
+                }
+            }
+        }
+        inst::pick_link(&mut app, &program);
         self.add_app(app);
+    }
+
+    /// Looks online for the repo of one installed program.
+    pub fn find_repos(&self, key: &str) {
+        let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else { return };
+        let me = self.clone();
+        self.job(async move {
+            me.set_status(format!("Looking for {}'s repo…", program.name));
+            let (n, errors) = me.find_for(&program, true).await;
+            me.set_status(finding_status(&program.name, n, &errors));
+        });
+    }
+
+    /// Looks online for repos of every installed program that has no
+    /// suggestion and no tracked app yet, one at a time (GitHub searches are
+    /// spaced to stay within the rate limit). Stop with
+    /// [`Backend::stop_finding`].
+    pub fn find_repos_all(&self) {
+        if self.snapshot().finding.is_some() {
+            return;
+        }
+        self.stop_finding.store(false, Ordering::SeqCst);
+        let todo: Vec<InstalledProgram> = self
+            .installed_rows("")
+            .into_iter()
+            .filter(|r| r.suggestions.is_empty() && r.tracked.is_empty() && !r.searched)
+            .map(|r| r.program)
+            .collect();
+        let me = self.clone();
+        self.job(async move {
+            let total = todo.len();
+            let (mut found, mut with) = (0, 0);
+            for (i, p) in todo.iter().enumerate() {
+                if me.stop_finding.load(Ordering::SeqCst) {
+                    break;
+                }
+                {
+                    let mut s = me.state.lock().unwrap();
+                    s.finding = Some((i, total));
+                    s.status = format!("Finding repos {}/{total}: {}", i + 1, p.name);
+                }
+                me.notify();
+                let (n, errors) = me.find_for(p, true).await;
+                if errors.iter().any(|e| e.contains("rate limited")) {
+                    // Wait out the window, then go on.
+                    *me.next_search.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+                }
+                found += n;
+                with += usize::from(n > 0);
+            }
+            me.state.lock().unwrap().finding = None;
+            me.set_status(format!("Found {found} possible repos for {with} of {total} programs"));
+        });
+    }
+
+    /// Stops "Find repos for all" after the current program.
+    pub fn stop_finding(&self) {
+        self.stop_finding.store(true, Ordering::SeqCst);
+    }
+
+    /// Scrapes the program's homepage for repo links and, unless that found a
+    /// likely official repo, searches GitHub. Stores the candidates. Returns
+    /// how many there are and any errors.
+    async fn find_for(&self, p: &InstalledProgram, search: bool) -> (usize, Vec<String>) {
+        let mut found = Vec::new();
+        let mut errors = Vec::new();
+        match inst::scrape_homepage(&self.client, p).await {
+            Ok(s) => inst::merge(&mut found, s),
+            Err(e) => errors.push(format!("homepage: {e}")),
+        }
+        if search && !found.iter().any(|s| s.likely_official) {
+            let wait = {
+                let mut next = self.next_search.lock().unwrap();
+                let now = Instant::now();
+                let start = (*next).max(now);
+                *next = start + GITHUB_SEARCH_SPACING;
+                start - now
+            };
+            tokio::time::sleep(wait).await;
+            match inst::search_github(&self.client, p).await {
+                Ok(s) => inst::merge(&mut found, s),
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        let n = found.len();
+        self.state.lock().unwrap().found.insert(p.key.clone(), found);
+        self.notify();
+        (n, errors)
     }
 
     /// Called from the worker thread after every change (e.g. to request a
@@ -458,8 +624,14 @@ impl Backend {
                 Ok(path) => {
                     {
                         let mut s = me.state.lock().unwrap();
+                        // A program the OS reports keeps the OS's version: a
+                        // download isn't an install. Portable apps (not in the
+                        // OS list) count as installed once downloaded.
+                        let detected = inst::program_for(&app, &s.installed).is_some();
                         if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
-                            a.installed_version = Some(app.latest_version.clone());
+                            if !detected {
+                                a.installed_version = Some(app.latest_version.clone());
+                            }
                         }
                     }
                     me.persist();
@@ -471,9 +643,40 @@ impl Backend {
     }
 }
 
+fn finding_status(name: &str, n: usize, errors: &[String]) -> String {
+    let mut msg = format!("{n} possible repos for {name}");
+    if !errors.is_empty() {
+        msg = format!("{msg} ({})", errors.join("; "));
+    }
+    msg
+}
+
+/// Whether two version strings name the same release, ignoring a leading
+/// "v", packaging words and trailing ".0" parts (Windows often registers
+/// "0.102.3290.0" for the release tagged "v0.102.3290").
+pub fn same_release(installed: &str, latest: &str) -> bool {
+    if crate::version::installed_matches_remote(installed, latest) {
+        return true;
+    }
+    let trim = |v: &str| {
+        let mut parts: Vec<String> = crate::version::normalize_version_for_comparison(v)
+            .split('.')
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect();
+        while parts.len() > 1 && parts.last().is_some_and(|p| p == "0") {
+            parts.pop();
+        }
+        parts
+    };
+    let a = trim(installed);
+    !a.is_empty() && a == trim(latest)
+}
+
 /// Whether `app` shows an update badge.
 pub fn has_update(app: &App) -> bool {
     !app.latest_version.is_empty()
+        && !app.installed_version.as_deref().is_some_and(|i| same_release(i, &app.latest_version))
         && crate::version::is_updateable(
             app.installed_version.as_deref(),
             &app.latest_version,
@@ -492,6 +695,59 @@ mod tests {
         let c = builtin_catalog();
         assert!(catalog::search(&c, Os::Windows, "keepass").len() == 1);
         assert!(catalog::search(&c, Os::Android, "").len() > 50);
+    }
+
+    #[test]
+    fn windows_versions_match_tags() {
+        assert!(same_release("0.102.3290.0", "v0.102.3290"));
+        assert!(same_release("32.1.0", "32.1.0"));
+        assert!(same_release("2.7.9", "2.7.9.0"));
+        assert!(same_release("v1.0", "1"));
+        assert!(!same_release("0.102.3290.0", "v0.102.3291"));
+        assert!(!same_release("32.1.0", "33.0.3"));
+        assert!(!same_release("1.0.1", "1.0.10"));
+        let mut a = app_from_url("https://github.com/microsoft/PowerToys", Os::Windows).unwrap();
+        a.installed_version = Some("0.102.3290.0".into());
+        a.latest_version = "v0.102.3290".into();
+        assert!(!has_update(&a));
+        a.latest_version = "v0.103.0".into();
+        assert!(has_update(&a));
+    }
+
+    fn backend_with(programs: Vec<InstalledProgram>) -> (Backend, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("discoverium-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let path = dir.join("apps.json");
+        let _ = std::fs::remove_file(&path);
+        let b = Backend::new(path.clone());
+        b.set_installed_provider(Arc::new(move || programs.clone()));
+        (b, dir)
+    }
+
+    #[test]
+    fn several_repos_per_program() {
+        let p = InstalledProgram {
+            name: "OBS Studio".into(),
+            version: Some("32.1.0".into()),
+            key: "OBS Studio".into(),
+            ..Default::default()
+        };
+        let (b, dir) = backend_with(vec![p]);
+        let os = Os::current();
+        let row = |b: &Backend| b.installed_rows("obs").remove(0);
+        assert_eq!(row(&b).suggestion.unwrap().url, "https://github.com/obsproject/obs-studio");
+        // Linking state is set synchronously; update checks run in the background.
+        b.link_installed("OBS Studio", "https://github.com/obsproject/obs-studio/releases");
+        b.link_installed("OBS Studio", "https://github.com/someone/obs-fork");
+        let r = row(&b);
+        assert_eq!(r.tracked.len(), 2);
+        assert!(r.tracked.iter().all(|t| t.picked));
+        assert_eq!(r.tracked[0].name, "OBS Studio");
+        assert_eq!(r.tracked[1].name, "OBS Studio (someone/obs-fork)");
+        let snap = b.snapshot();
+        assert!(snap.apps.iter().all(|a| a.installed_version.as_deref() == Some("32.1.0")));
+        b.remove("https://github.com/someone/obs-fork", os);
+        assert_eq!(row(&b).tracked.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
