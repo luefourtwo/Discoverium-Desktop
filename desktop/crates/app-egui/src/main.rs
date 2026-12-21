@@ -1,21 +1,43 @@
 //! Discoverium Desktop: egui front-end prototype.
 //!
 //! Screens: tracked apps (with update badges), Search (with the platform
-//! selector) and an app detail panel. Plus a tray icon on Windows/macOS.
+//! selector), Installed (programs on this PC with repo suggestions and
+//! linking) and an app detail panel. Plus a tray icon on Windows/macOS.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
+
 use discoverium_core::catalog::CatalogEntry;
+use discoverium_core::installed::SuggestionOrigin;
 use discoverium_core::model::App;
-use discoverium_core::service::{has_update, Backend, Snapshot, Store};
+use discoverium_core::service::{has_update, Backend, InstalledRow, Snapshot, Store};
 use discoverium_core::target::Os;
 use discoverium_tray::{Tray, TrayAction};
 use eframe::egui;
+
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x1f, 0xa1, 0x9a);
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Apps,
     Search,
+    Installed,
+}
+
+/// The Installed screen's state.
+#[derive(Default)]
+struct InstalledView {
+    query: String,
+    only_with_repo: bool,
+    /// Row whose candidate list is open.
+    open_for: Option<String>,
+    /// Row whose "add another repo" box is open, and its text.
+    alt_for: Option<String>,
+    alt_url: String,
+    /// Rows cached for (query, backend generation).
+    rows: Vec<InstalledRow>,
+    rows_for: Option<(String, u64)>,
 }
 
 struct DiscoveriumApp {
@@ -27,6 +49,9 @@ struct DiscoveriumApp {
     results: Vec<CatalogEntry>,
     selected: Option<(String, Os)>,
     tray: Option<Tray>,
+    installed: InstalledView,
+    /// Icon textures by URL (uploaded once).
+    textures: HashMap<String, egui::TextureHandle>,
 }
 
 fn os_label(os: Os) -> &'static str {
@@ -36,6 +61,19 @@ fn os_label(os: Os) -> &'static str {
         Os::Linux => "Linux",
         Os::Android => "Android",
     }
+}
+
+fn origin_text(o: SuggestionOrigin) -> &'static str {
+    match o {
+        SuggestionOrigin::Installer => "from the installer's links",
+        SuggestionOrigin::Catalog => "from the catalog",
+        SuggestionOrigin::Homepage => "linked from its homepage",
+        SuggestionOrigin::Search => "GitHub search",
+    }
+}
+
+fn same_repo(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
 impl DiscoveriumApp {
@@ -64,11 +102,43 @@ impl DiscoveriumApp {
             results,
             selected: None,
             tray,
+            installed: InstalledView::default(),
+            textures: HashMap::new(),
         }
     }
 
     fn refresh_search(&mut self) {
         self.results = self.backend.search(self.platform, &self.query);
+    }
+
+    /// Draws the icon at `url` (or a letter tile while it loads or if there
+    /// is none) in a `size`² square.
+    fn icon(&mut self, ui: &mut egui::Ui, url: Option<String>, name: &str, size: f32) {
+        let tex = url.and_then(|u| {
+            if let Some(t) = self.textures.get(&u) {
+                return Some(t.clone());
+            }
+            let icon = self.backend.icon(&u)?;
+            let img = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+            let t = ui.ctx().load_texture(&u, img, egui::TextureOptions::LINEAR);
+            self.textures.insert(u, t.clone());
+            Some(t)
+        });
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let radius = size / 5.0;
+        match tex {
+            Some(t) => {
+                egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(size, size)))
+                    .corner_radius(radius)
+                    .paint_at(ui, rect);
+            }
+            None => {
+                let p = ui.painter();
+                p.rect_filled(rect, radius, ACCENT.gamma_multiply(0.2));
+                let letter = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
+                p.text(rect.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(size * 0.5), ACCENT);
+            }
+        }
     }
 
     fn apps_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
@@ -86,11 +156,12 @@ impl DiscoveriumApp {
         });
         ui.separator();
         if snap.apps.is_empty() {
-            ui.label("No apps tracked yet. Find some in Search, or add a GitHub URL above.");
+            ui.label("No apps tracked yet. Find some in Search or Installed, or add a GitHub URL above.");
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("apps").striped(true).num_columns(5).show(ui, |ui| {
+            egui::Grid::new("apps").striped(true).num_columns(6).show(ui, |ui| {
+                ui.label("");
                 ui.strong("App");
                 ui.strong("Platform");
                 ui.strong("Installed");
@@ -100,6 +171,8 @@ impl DiscoveriumApp {
                 for app in &snap.apps {
                     let key = (app.url.clone(), app.platform);
                     let sel = self.selected.as_ref() == Some(&key);
+                    let url = self.backend.repo_icon_url(&app.url);
+                    self.icon(ui, url, &app.name, 32.0);
                     if ui
                         .selectable_label(sel, format!("{}\n{}", app.name, app.author))
                         .clicked()
@@ -109,7 +182,7 @@ impl DiscoveriumApp {
                     ui.label(os_label(app.platform));
                     ui.label(app.installed_version.as_deref().unwrap_or("—"));
                     if has_update(app) {
-                        ui.colored_label(egui::Color32::from_rgb(0x1f, 0xa1, 0x9a), format!("{}  ⬆ update", app.latest_version));
+                        ui.colored_label(ACCENT, format!("{}  ⬆ update", app.latest_version));
                     } else {
                         ui.label(if app.latest_version.is_empty() { "…" } else { &app.latest_version });
                     }
@@ -150,6 +223,8 @@ impl DiscoveriumApp {
             for entry in self.results.clone() {
                 ui.group(|ui| {
                     ui.horizontal(|ui| {
+                        let url = self.backend.entry_icon_url(&entry);
+                        self.icon(ui, url, &entry.name, 48.0);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
                                 ui.strong(&entry.name);
@@ -177,9 +252,171 @@ impl DiscoveriumApp {
         });
     }
 
+    fn installed_rows(&mut self, generation: u64) -> Vec<InstalledRow> {
+        let want = (self.installed.query.clone(), generation);
+        if self.installed.rows_for.as_ref() != Some(&want) {
+            self.installed.rows = self.backend.installed_rows(&self.installed.query);
+            self.installed.rows_for = Some(want);
+        }
+        let only = self.installed.only_with_repo;
+        self.installed
+            .rows
+            .iter()
+            .filter(|r| !only || !r.suggestions.is_empty() || !r.tracked.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    fn installed_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let rows = self.installed_rows(snap.generation);
+        ui.horizontal(|ui| {
+            if ui.button("⟳ Rescan").clicked() {
+                self.backend.refresh_installed();
+            }
+            match snap.finding {
+                Some((done, total)) => {
+                    if ui.button(format!("Stop finding ({done}/{total})")).clicked() {
+                        self.backend.stop_finding();
+                    }
+                }
+                None => {
+                    if ui
+                        .button("Find repos for all")
+                        .on_hover_text("Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)")
+                        .clicked()
+                    {
+                        self.backend.find_repos_all();
+                    }
+                }
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.installed.query).hint_text("Filter installed programs…").desired_width(260.0));
+            ui.checkbox(&mut self.installed.only_with_repo, "With a repo");
+            ui.label(format!("{} programs", rows.len()));
+        });
+        ui.separator();
+        if rows.is_empty() {
+            ui.label("No installed programs found. (Detection works on Windows; macOS and Linux are coming.)");
+            return;
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for row in &rows {
+                ui.push_id(&row.program.key, |ui| self.installed_row(ui, row));
+                ui.separator();
+            }
+        });
+    }
+
+    fn installed_row(&mut self, ui: &mut egui::Ui, r: &InstalledRow) {
+        let key = r.program.key.clone();
+        let tracked = |url: &str| r.tracked.iter().any(|t| same_repo(&t.url, url));
+        ui.horizontal_top(|ui| {
+            let icon_repo = r.tracked.first().map(|t| t.url.clone()).or_else(|| r.suggestion.as_ref().map(|s| s.url.clone()));
+            let url = icon_repo.and_then(|u| self.backend.repo_icon_url(&u));
+            self.icon(ui, url, &r.program.name, 32.0);
+            ui.vertical(|ui| {
+                ui.set_width(260.0);
+                ui.strong(&r.program.name);
+                ui.small(r.program.publisher.as_deref().unwrap_or(""));
+            });
+            ui.vertical(|ui| {
+                ui.set_width(110.0);
+                ui.label(r.program.version.as_deref().unwrap_or("—"));
+            });
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width().min(460.0).max(200.0));
+                for t in &r.tracked {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(ACCENT, if t.picked { "Linked" } else { "Matched by name" });
+                        ui.small(&t.url);
+                        if ui.small_button("Remove").on_hover_text("Stop tracking this repo").clicked() {
+                            self.backend.remove(&t.url, Os::current());
+                        }
+                    });
+                }
+                if r.tracked.is_empty() {
+                    match &r.suggestion {
+                        Some(s) => {
+                            ui.small(&s.url);
+                            ui.small(egui::RichText::new(origin_text(s.origin)).weak());
+                        }
+                        None => {
+                            ui.small(egui::RichText::new(if r.searched { "No repo found online" } else { "No repo found" }).weak());
+                        }
+                    }
+                }
+                if self.installed.open_for.as_deref() == Some(&key) {
+                    ui.group(|ui| {
+                        if r.suggestions.is_empty() {
+                            ui.weak(if r.searched { "No candidates." } else { "No candidates yet: try Find repo." });
+                        }
+                        for s in &r.suggestions {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.small(&s.url);
+                                if s.likely_official {
+                                    ui.colored_label(ACCENT, "likely official");
+                                }
+                                if !tracked(&s.url) && ui.small_button("Track").clicked() {
+                                    self.backend.link_installed(&key, &s.url);
+                                }
+                            });
+                            let mut info = origin_text(s.origin).to_string();
+                            if let Some(n) = s.stars {
+                                info.push_str(&format!(" · ★ {n}"));
+                            }
+                            if let Some(d) = &s.description {
+                                info.push_str(&format!(" · {d}"));
+                            }
+                            ui.small(egui::RichText::new(info).weak());
+                        }
+                    });
+                }
+                if self.installed.alt_for.as_deref() == Some(&key) {
+                    ui.horizontal(|ui| {
+                        let r2 = ui.add(egui::TextEdit::singleline(&mut self.installed.alt_url).hint_text("https://github.com/owner/repo"));
+                        let enter = r2.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let url = self.installed.alt_url.trim().to_string();
+                        if (ui.add_enabled(!url.is_empty(), egui::Button::new("Link")).clicked() || enter) && !url.is_empty() {
+                            self.backend.link_installed(&key, &url);
+                            self.installed.alt_for = None;
+                            self.installed.alt_url.clear();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.installed.alt_for = None;
+                        }
+                    });
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let label = if r.tracked.is_empty() { "Use another repo" } else { "Add another repo" };
+                if ui.button(label).clicked() {
+                    self.installed.alt_for = Some(key.clone());
+                    self.installed.alt_url.clear();
+                }
+                if !r.suggestions.is_empty() {
+                    let open = self.installed.open_for.as_deref() == Some(&key);
+                    let text = format!("{} ({})", if open { "Hide" } else { "Candidates" }, r.suggestions.len());
+                    if ui.button(text).clicked() {
+                        self.installed.open_for = if open { None } else { Some(key.clone()) };
+                    }
+                }
+                if ui.button(if r.searched { "Find again" } else { "Find repo" }).clicked() {
+                    self.backend.find_repos(&key);
+                    self.installed.open_for = Some(key.clone());
+                }
+                if let Some(s) = r.suggestion.as_ref().filter(|s| s.likely_official && !tracked(&s.url)) {
+                    if ui.add(egui::Button::new(egui::RichText::new("Track official repo").color(egui::Color32::WHITE)).fill(ACCENT)).clicked() {
+                        self.backend.link_installed(&key, &s.url);
+                    }
+                }
+            });
+        });
+    }
+
     fn detail_panel(&mut self, root: &mut egui::Ui, app: &App) {
         egui::Panel::right("detail").min_size(320.0).show(root, |ui| {
             ui.horizontal(|ui| {
+                let url = self.backend.repo_icon_url(&app.url);
+                self.icon(ui, url, &app.name, 64.0);
                 ui.heading(&app.name);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("✕").clicked() {
@@ -250,6 +487,7 @@ impl eframe::App for DiscoveriumApp {
                 ui.separator();
                 ui.selectable_value(&mut self.tab, Tab::Apps, format!("Apps ({})", snap.apps.len()));
                 ui.selectable_value(&mut self.tab, Tab::Search, "Search");
+                ui.selectable_value(&mut self.tab, Tab::Installed, "Installed");
             });
         });
         egui::Panel::bottom("status").show(root, |ui| {
@@ -270,6 +508,7 @@ impl eframe::App for DiscoveriumApp {
         egui::CentralPanel::default().show(root, |ui| match self.tab {
             Tab::Apps => self.apps_tab(ui, &snap),
             Tab::Search => self.search_tab(ui),
+            Tab::Installed => self.installed_tab(ui, &snap),
         });
     }
 }

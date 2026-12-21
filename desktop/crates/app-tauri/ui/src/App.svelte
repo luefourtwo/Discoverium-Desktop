@@ -34,6 +34,7 @@
   let hostOs = $state("windows"); // installed programs are always this machine's
   let openFor = $state(null); // key of the row whose candidate list is open
   let onlyWithRepo = $state(false);
+  let brokenIcons = $state({}); // icon URLs that failed to load
   const ORIGINS = {
     installer: "from the installer's links",
     catalog: "from the catalog",
@@ -76,6 +77,17 @@
       : "no file for this platform";
 </script>
 
+{#snippet icon(url, name, size)}
+  {#if url && !brokenIcons[url]}
+    <img class="ico" src={url} alt="" width={size} height={size} style="border-radius:{size / 5}px"
+      onerror={() => (brokenIcons[url] = true)} />
+  {:else}
+    <div class="ph" style="width:{size}px;height:{size}px;border-radius:{size / 5}px;font-size:{size / 2}px">
+      {((name ?? "?").match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase()}
+    </div>
+  {/if}
+{/snippet}
+
 <main>
   <header>
     <h1>Discoverium</h1>
@@ -102,7 +114,7 @@
               {#each snap.apps as app (app.url + app.platform)}
                 <tr class:sel={selected && selected[0] === app.url && selected[1] === app.platform}
                     onclick={() => (selected = [app.url, app.platform])}>
-                  <td><b>{app.name}</b><br /><small class="muted">{app.author}</small></td>
+                  <td><div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small></div></div></td>
                   <td>{label(app.platform)}</td>
                   <td>{app.installed_version ?? "—"}</td>
                   <td>
@@ -141,7 +153,7 @@
           <tbody>
             {#each shownInstalled as p (p.key)}
               <tr class="static">
-                <td><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></td>
+                <td><div class="who">{@render icon(p.icon_url, p.name, 32)}<div><b>{p.name}</b><br /><small class="muted">{p.publisher ?? ""}</small></div></div></td>
                 <td>{p.version ?? "—"}</td>
                 <td class="repo">
                   {#each p.tracked as t (t.url)}
@@ -213,7 +225,7 @@
         <div class="cards">
           {#each results as e (e.name)}
             <article class="card">
-              {#if e.icon}<img src={e.icon} alt="" />{:else}<div class="ph">{e.name[0]}</div>{/if}
+              {@render icon(e.icon_url, e.name, 48)}
               <div class="grow">
                 <div><b>{e.name}</b> {#if e.verified}<span class="accent">✔ verified</span>{/if}</div>
                 <small class="muted">{e.author ?? ""}</small>
@@ -231,7 +243,7 @@
 
     {#if detail}
       <aside>
-        <div class="row"><h2>{detail.name}</h2><button class="x" onclick={() => (selected = null)}>✕</button></div>
+        <div class="row"><div class="who">{@render icon(detail.icon_url, detail.name, 64)}<h2>{detail.name}</h2></div><button class="x" onclick={() => (selected = null)}>✕</button></div>
         <div class="muted">by {detail.author}</div>
         <a href={detail.url} target="_blank" class="accent">{detail.url}</a>
         <dl>
@@ -286,7 +298,9 @@
   .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
   .card { display: flex; gap: 12px; align-items: center; background: #24262b; border: 1px solid #2e3036; border-radius: 10px; padding: 12px; }
-  .card img, .ph { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; }
+  .ico { object-fit: contain; flex: none; }
+  .ph { flex: none; display: grid; place-items: center; }
+  .who { display: flex; gap: 10px; align-items: center; }
   .ph { background: #1fa19a33; display: grid; place-items: center; font-weight: 700; color: #1fa19a; }
   .card p { margin: 4px 0; font-size: 13px; } .grow { flex: 1; }
   aside { width: 360px; border-left: 1px solid #2e3036; padding: 14px 16px; overflow: auto; }

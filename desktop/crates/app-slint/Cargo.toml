@@ -20,3 +20,6 @@ slint = "1.9"
 # build fails to compile it. Harmless when Slint builds alone.
 [target.'cfg(target_os = "linux")'.dependencies]
 fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+embed-manifest = "1.4"

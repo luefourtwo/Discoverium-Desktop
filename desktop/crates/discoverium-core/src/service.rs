@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::catalog::{self, CatalogEntry};
+use crate::icons::{self, Icon, IconCache};
 use crate::installed::{self as inst, InstalledProgram, RepoSuggestion};
 use crate::model::App;
 use crate::sources::{self, CommonSettings};
@@ -196,6 +197,8 @@ pub struct Snapshot {
     pub found: BTreeMap<String, Vec<RepoSuggestion>>,
     /// Progress of "Find repos for all": (done, total).
     pub finding: Option<(usize, usize)>,
+    /// Bumped on every change, so UIs can cache what they derive from it.
+    pub generation: u64,
 }
 
 /// A tracked app linked to an installed program.
@@ -244,12 +247,29 @@ pub struct Backend {
     /// When the next GitHub search may start.
     next_search: Arc<Mutex<Instant>>,
     stop_finding: Arc<AtomicBool>,
+    icons: IconCache,
+    /// Catalog `icon:` URLs by standardized repo URL.
+    catalog_icons: Arc<BTreeMap<String, String>>,
+    /// Whether adding an app checks it right away (off in tests).
+    auto_check: Arc<AtomicBool>,
 }
 
 impl Backend {
     pub fn new(path: PathBuf) -> Backend {
         let store = Store::load(&path);
+        let catalog = builtin_catalog();
+        let catalog_icons = catalog
+            .iter()
+            .filter_map(|e| {
+                let icon = e.icon.clone()?;
+                let url = e.releases_url.as_deref().and_then(inst::repo_root)?;
+                Some((url.to_lowercase(), icon))
+            })
+            .collect();
         Backend {
+            icons: IconCache::default(),
+            catalog_icons: Arc::new(catalog_icons),
+            auto_check: Arc::new(AtomicBool::new(true)),
             rt: Arc::new(tokio::runtime::Runtime::new().expect("tokio runtime")),
             client: http_client(),
             state: Arc::new(Mutex::new(Snapshot {
@@ -258,7 +278,7 @@ impl Backend {
             })),
             path,
             target: Target::current(),
-            catalog: Arc::new(builtin_catalog()),
+            catalog: Arc::new(catalog),
             on_change: Arc::new(Mutex::new(None)),
             provider: Arc::new(Mutex::new(None)),
             next_search: Arc::new(Mutex::new(Instant::now())),
@@ -487,6 +507,31 @@ impl Backend {
         catalog::search(&self.catalog, os, query).into_iter().cloned().collect()
     }
 
+    /// Whether adding an app checks it for updates right away (default on;
+    /// tests turn it off to stay offline).
+    pub fn set_auto_check(&self, on: bool) {
+        self.auto_check.store(on, Ordering::SeqCst);
+    }
+
+    /// Icon URL for a catalog entry: its `icon:`, else its repo owner's avatar.
+    pub fn entry_icon_url(&self, e: &CatalogEntry) -> Option<String> {
+        icons::icon_url(e.icon.as_deref(), e.releases_url.as_deref().unwrap_or(""))
+    }
+
+    /// Icon URL for a repo (a tracked app's URL or a suggestion): the
+    /// catalog's icon for that repo, else the owner's avatar.
+    pub fn repo_icon_url(&self, repo_url: &str) -> Option<String> {
+        let explicit = inst::repo_root(repo_url).and_then(|r| self.catalog_icons.get(&r.to_lowercase()).cloned());
+        icons::icon_url(explicit.as_deref(), repo_url)
+    }
+
+    /// The decoded icon at `url`, for native front ends. Returns `None` while
+    /// it downloads (the UI is notified when it's ready) or if it failed.
+    pub fn icon(&self, url: &str) -> Option<Icon> {
+        let me = self.clone();
+        self.icons.get(url, &self.rt, &self.client, Arc::new(move || me.notify()))
+    }
+
     pub fn is_tracked(&self, entry: &CatalogEntry, os: Os) -> bool {
         app_from_entry(entry, os)
             .map(|a| self.state.lock().unwrap().apps.iter().any(|t| t.url == a.url && t.platform == os))
@@ -494,6 +539,7 @@ impl Backend {
     }
 
     fn notify(&self) {
+        self.state.lock().unwrap().generation += 1;
         if let Some(f) = self.on_change.lock().unwrap().as_ref() {
             f();
         }
@@ -562,7 +608,9 @@ impl Backend {
         }
         self.persist();
         self.refresh_installed();
-        self.check(Some(id));
+        if self.auto_check.load(Ordering::SeqCst) {
+            self.check(Some(id));
+        }
     }
 
     pub fn remove(&self, url: &str, os: Os) {
@@ -719,6 +767,7 @@ mod tests {
         let path = dir.join("apps.json");
         let _ = std::fs::remove_file(&path);
         let b = Backend::new(path.clone());
+        b.set_auto_check(false);
         b.set_installed_provider(Arc::new(move || programs.clone()));
         (b, dir)
     }

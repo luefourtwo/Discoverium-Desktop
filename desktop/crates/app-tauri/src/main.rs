@@ -17,6 +17,14 @@ struct AppView {
     #[serde(flatten)]
     app: App,
     has_update: bool,
+    icon_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InstalledView {
+    #[serde(flatten)]
+    row: InstalledRow,
+    icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -33,6 +41,7 @@ struct EntryView {
     #[serde(flatten)]
     entry: CatalogEntry,
     tracked: bool,
+    icon_url: Option<String>,
 }
 
 #[tauri::command]
@@ -42,7 +51,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         apps: s
             .apps
             .into_iter()
-            .map(|app| AppView { has_update: has_update(&app), app })
+            .map(|app| AppView { has_update: has_update(&app), icon_url: b.repo_icon_url(&app.url), app })
             .collect(),
         busy: s.busy,
         status: s.status,
@@ -59,7 +68,7 @@ fn current_platform(b: State<'_, Backend>) -> Os {
 fn search(b: State<'_, Backend>, os: Os, query: String) -> Vec<EntryView> {
     b.search(os, &query)
         .into_iter()
-        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), entry })
+        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), icon_url: b.entry_icon_url(&entry), entry })
         .collect()
 }
 
@@ -91,8 +100,14 @@ fn remove(b: State<'_, Backend>, url: String, os: Os) {
 }
 
 #[tauri::command]
-fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledRow> {
+fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledView> {
     b.installed_rows(&query)
+        .into_iter()
+        .map(|row| {
+            let repo = row.tracked.first().map(|t| t.url.clone()).or_else(|| row.suggestion.as_ref().map(|s| s.url.clone()));
+            InstalledView { icon_url: repo.and_then(|u| b.repo_icon_url(&u)), row }
+        })
+        .collect()
 }
 
 #[tauri::command]
