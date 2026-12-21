@@ -17,6 +17,5 @@ chrono.workspace = true
 reqwest.workspace = true
 async-trait.workspace = true
 url.workspace = true
-
-[dev-dependencies]
 tokio.workspace = true
+dirs = "6"

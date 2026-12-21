@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/discoverium-core", "crates/discoverium-platform"]
+members = ["crates/discoverium-core", "crates/discoverium-platform", "crates/discoverium-tray", "crates/app-egui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,7 +17,7 @@ serde_yaml = "0.9"
 regex = "1"
 fancy-regex = "0.14"
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "gzip"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 async-trait = "0.1"
 url = "2"

@@ -75,3 +75,58 @@ mod imp {
         Ok(Vec::new())
     }
 }
+
+/// Finds the installed program that best matches an app name: exact
+/// (case-insensitive) first, then the shortest display name that starts with
+/// it ("KeePassXC" matches "KeePassXC 2.7.9").
+pub fn find<'a>(installed: &'a [InstalledApp], app_name: &str) -> Option<&'a InstalledApp> {
+    let n = app_name.to_lowercase();
+    installed
+        .iter()
+        .find(|i| i.name.to_lowercase() == n)
+        .or_else(|| {
+            installed
+                .iter()
+                .filter(|i| i.name.to_lowercase().starts_with(&n))
+                .min_by_key(|i| i.name.len())
+        })
+}
+
+/// Fills in installed versions for desktop apps that don't have one yet,
+/// from what's installed on this machine. Returns how many were filled.
+pub fn apply_detected(apps: &mut [discoverium_core::model::App], installed: &[InstalledApp]) -> usize {
+    let current = discoverium_core::target::Os::current();
+    let mut n = 0;
+    for app in apps.iter_mut().filter(|a| a.platform == current && a.installed_version.is_none()) {
+        if let Some(v) = find(installed, &app.name).and_then(|i| i.version.clone()) {
+            app.installed_version = Some(v);
+            n += 1;
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ia(name: &str, v: &str) -> InstalledApp {
+        InstalledApp {
+            name: name.into(),
+            version: Some(v.into()),
+            publisher: None,
+            install_location: None,
+            uninstall_command: None,
+            quiet_uninstall_command: None,
+            key: name.into(),
+        }
+    }
+
+    #[test]
+    fn finds_by_name() {
+        let list = vec![ia("KeePassXC 2.7.9", "2.7.9"), ia("Neovim", "0.10.2"), ia("KeePassXC Browser", "1")];
+        assert_eq!(find(&list, "keepassxc").unwrap().version.as_deref(), Some("2.7.9"));
+        assert_eq!(find(&list, "Neovim").unwrap().name, "Neovim");
+        assert!(find(&list, "OBS Studio").is_none());
+    }
+}

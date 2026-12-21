@@ -435,7 +435,7 @@ pub fn reconcile_tracked_version(
 ) -> Option<String> {
     let mut current = tracked_version?.to_string();
     let mut changed = false;
-    let mut collapse = |current: &mut String, candidate: &str, changed: &mut bool| {
+    let collapse = |current: &mut String, candidate: &str, changed: &mut bool| {
         if current != latest_version && installed_matches_remote(candidate, latest_version) {
             *current = latest_version.to_string();
             *changed = true;
