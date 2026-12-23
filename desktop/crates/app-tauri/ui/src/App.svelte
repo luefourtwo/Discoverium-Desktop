@@ -9,6 +9,31 @@
   window.addEventListener("error", (e) => logError("error", e.error ?? e.message));
   window.addEventListener("unhandledrejection", (e) => logError("unhandled rejection", e.reason));
 
+  // Look (Settings): theme, accent, compact. index.html's discoveriumUi
+  // applies it before the first paint; the core store keeps the saved copy.
+  const UI = window.discoveriumUi;
+  let ui = $state({ ...(UI?.saved ?? {}) });
+  function setUi(patch) {
+    const next = { ...ui, ...patch };
+    for (const [k, v] of Object.entries(patch)) if (v == null) delete next[k];
+    ui = next;
+    UI?.apply(next);
+    invoke("set_ui", { values: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null])) });
+  }
+  let iconSize = $derived(ui.compact ? 24 : 32);
+  // [value, name, note, preview colours: background, surface, text, accent]
+  const THEMES = [
+    ["system", "Follow Windows", "Dark or Light, as Windows is set", null],
+    ["dark", "Dark", "", ["#1c1d21", "#2b2d33", "#e6e6e6", "#1fa19a"]],
+    ["light", "Light", "", ["#f6f7f9", "#ffffff", "#1d2025", "#0f7f79"]],
+    ["oled", "OLED black", "True black background", ["#000000", "#141414", "#e8e8e8", "#1fa19a"]],
+    ["contrast", "High contrast", "White on black, strong outlines", ["#000000", "#000000", "#ffffff", "#ffd400"]],
+    ["warm", "Warm", "Brown and amber, easier at night", ["#221d18", "#352d25", "#efe4d6", "#d08a3c"]],
+  ];
+  const swatchFor = (t) => t ?? (UI?.resolve("system") === "light" ? THEMES[2][3] : THEMES[1][3]);
+  const ACCENT_PRESETS = ["#1fa19a", "#3b82f6", "#8b5cf6", "#e0457b", "#e5484d", "#f08c2e", "#d08a3c", "#3fae5a", "#ffd400"];
+  let themeDefaultAccent = $derived(UI?.accents[UI?.resolve(ui.theme)] ?? "#1fa19a");
+
   const PLATFORMS = [
     ["windows", "Windows"],
     ["macos", "macOS"],
@@ -151,6 +176,11 @@
     platform = await invoke("current_platform");
     hostOs = platform;
     await Promise.all([refresh(), runSearch(), loadInstalled()]);
+    // The store's copy wins over the quick local one.
+    if (snap.ui && JSON.stringify(snap.ui) !== JSON.stringify(ui)) {
+      ui = { ...snap.ui };
+      UI?.apply(ui);
+    }
     await listen("changed", () => {
       refresh();
       runSearch();
@@ -231,11 +261,15 @@
       </span>
     {/each}
     {#if tagInputFor === rowKey}
-      <input class="small" placeholder="tag" bind:value={tagText} onclick={(e) => e.stopPropagation()}
+      <input class="small" placeholder="New tag" bind:value={tagText} onclick={(e) => e.stopPropagation()}
         onkeydown={(e) => { if (e.key === "Enter") { addTag([target], tagText); tagText = ""; tagInputFor = null; } else if (e.key === "Escape") tagInputFor = null; }} />
+      <button class="mini primary" disabled={!tagText.trim()} onclick={(e) => { e.stopPropagation(); addTag([target], tagText); tagText = ""; tagInputFor = null; }}>Add</button>
+      <button class="mini" onclick={(e) => { e.stopPropagation(); tagInputFor = null; }}>Cancel</button>
     {:else}
-      <button class="x" title="Add a tag" onclick={(e) => { e.stopPropagation(); tagInputFor = rowKey; tagText = ""; }}>+</button>
+      <button class="mini" title="Add a tag" onclick={(e) => { e.stopPropagation(); tagInputFor = rowKey; tagText = ""; }}>+</button>
     {/if}
+    <button class="mini" title="Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed"
+      onclick={(e) => { e.stopPropagation(); invoke("guess_tags", { targets: [target] }); }}>Guess tags</button>
   </div>
 {/snippet}
 
@@ -245,6 +279,7 @@
     <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
     <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
     <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
+    <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => (tab = "settings")}>⚙</button>
   </header>
 
   <div class="body">
@@ -295,7 +330,7 @@
                   <td class="ck" onclick={(e) => e.stopPropagation()}>
                     <input type="checkbox" checked={!!selApps[appKey(app)]} onchange={() => (selApps = toggle(selApps, appKey(app)))} />
                   </td>
-                  <td><div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small>{@render tagChips(app.tags, appTarget(app), appKey(app))}</div></div></td>
+                  <td><div class="who">{@render icon(app.icon_url, app.name, iconSize)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small>{@render tagChips(app.tags, appTarget(app), appKey(app))}</div></div></td>
                   <td>{label(app.platform)}</td>
                   <td>{app.installed_version ?? "—"}</td>
                   <td>
@@ -383,7 +418,7 @@
             {#each shownInstalled as p (p.key)}
               <tr class="static">
                 <td class="ck"><input type="checkbox" checked={!!selProgs[p.key]} onchange={() => (selProgs = toggle(selProgs, p.key))} /></td>
-                <td><div class="who">{@render icon(p.icon_url, p.name, 32)}<div><b>{p.name}</b>{#if p.manual}<span class="badge">manual</span>{/if}<br /><small class="muted">{p.publisher ?? ""}</small>{@render tagChips(p.tags, progTarget(p), p.key)}</div></div></td>
+                <td><div class="who">{@render icon(p.icon_url, p.name, iconSize)}<div><b>{p.name}</b>{#if p.manual}<span class="badge">manual</span>{/if}<br /><small class="muted">{p.publisher ?? ""}</small>{@render tagChips(p.tags, progTarget(p), p.key)}</div></div></td>
                 <td>{p.version ?? "—"}</td>
                 <td class="repo">
                   {#each p.tracked as t (t.url)}
@@ -437,7 +472,6 @@
                     </button>
                   {/if}
                   <button onclick={() => { altFor = p.key; altUrl = ""; }}>{p.tracked.length ? "Add another repo" : "Use another repo"}</button>
-                  <button onclick={() => invoke("guess_tags", { targets: [progTarget(p)] })}>Guess tags</button>
                   {#if p.manual}
                     <button onclick={() => editManual(p.key)}>Edit</button>
                     <button class="danger" onclick={() => invoke("remove_manual", { key: p.key })}>Remove program</button>
@@ -447,6 +481,35 @@
             {/each}
           </tbody>
         </table>
+      {:else if tab === "settings"}
+        <div class="settings">
+          <h2>Settings</h2>
+          <h3>Theme</h3>
+          <div class="themes">
+            {#each THEMES as [value, name, note, colours] (value)}
+              <button class="theme" class:on={(ui.theme ?? "system") === value} onclick={() => setUi({ theme: value })}>
+                <span class="swatch">{#each swatchFor(colours) as c}<span style="background:{c}"></span>{/each}</span>
+                <b>{name}</b>
+                {#if note}<small class="muted">{note}</small>{/if}
+              </button>
+            {/each}
+          </div>
+          <h3>Accent colour</h3>
+          <div class="accents">
+            {#each ACCENT_PRESETS as c (c)}
+              <button class="dot" class:on={(ui.accent ?? themeDefaultAccent) === c} style="background:{c}" title={c} aria-label={`Accent ${c}`}
+                onclick={() => setUi({ accent: c })}></button>
+            {/each}
+            <input type="color" value={ui.accent ?? themeDefaultAccent} title="Pick any colour" oninput={(e) => setUi({ accent: e.currentTarget.value })} />
+            <button disabled={!ui.accent} onclick={() => setUi({ accent: null })}>Reset to the theme's colour</button>
+          </div>
+          <p class="muted">Text on accent-coloured buttons switches between black and white, whichever is easier to read.</p>
+          <h3>Layout</h3>
+          <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
+          <h3>Versions</h3>
+          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
+          <p class="muted">Settings are saved with your apps and apply right away.</p>
+        </div>
       {:else}
         <div class="toolbar">
           <label>Platform
@@ -517,68 +580,95 @@
 </main>
 
 <style>
-  :global(html) { color-scheme: dark; }
-  :global(body) { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #1c1d21; color: #e6e6e6; }
+  /* Colours come from the theme variables in index.html; spacing from the
+     density below ("compact" in Settings). */
+  :global(:root) { --gap: 8px; --pad-btn: 6px 12px; --pad-cell: 8px; --pad-main: 12px 16px; --font: 14px; }
+  :global([data-density="compact"]) { --gap: 5px; --pad-btn: 3px 8px; --pad-cell: 4px 6px; --pad-main: 8px 10px; --font: 13px; }
+  :global(body) { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: var(--font); background: var(--bg); color: var(--text); }
   main { display: flex; flex-direction: column; height: 100vh; }
-  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #2e3036; }
+  header { display: flex; gap: var(--gap); align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line-strong); }
+  :global([data-density="compact"]) header { padding: 6px 10px; }
   h1 { font-size: 20px; margin: 0 12px 0 0; font-weight: 600; }
-  button { background: #2b2d33; color: inherit; border: 1px solid #3a3d45; border-radius: 6px; padding: 6px 12px; cursor: pointer; font: inherit; }
-  button:hover { background: #34373e; }
+  button { background: var(--btn); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: var(--pad-btn); cursor: pointer; font: inherit; }
+  button:hover { background: var(--btn-hover); }
   button:disabled { opacity: .5; cursor: default; }
-  button.active, button.primary { background: #1fa19a; border-color: #1fa19a; color: #fff; }
-  button.danger { border-color: #8a3b3b; color: #f19b9b; }
-  input, select { background: #15161a; color: inherit; border: 1px solid #3a3d45; border-radius: 6px; padding: 6px 10px; font: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.active, button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.danger { border-color: var(--danger-border); color: var(--danger-text); }
+  input, select { background: var(--input); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: var(--pad-btn); font: inherit; }
   input { flex: 1; }
   .body { flex: 1; display: flex; min-height: 0; }
-  .main { flex: 1; padding: 12px 16px; overflow: auto; }
-  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .main { flex: 1; padding: var(--pad-main); overflow: auto; }
+  .toolbar { display: flex; gap: var(--gap); align-items: center; margin-bottom: 12px; }
   table { width: 100%; border-collapse: collapse; }
-  table.progs { table-layout: fixed; } table.progs td { overflow-wrap: anywhere; } td.repo { max-width: none; }
-  th { text-align: left; font-weight: 600; color: #9aa0a6; font-size: 13px; padding: 6px 8px; }
-  td { padding: 8px; border-top: 1px solid #2a2c31; }
+  table.progs { table-layout: fixed; } table.progs td { overflow-wrap: anywhere; vertical-align: top; }
+  th { text-align: left; font-weight: 600; color: var(--heading); font-size: 13px; padding: 6px 8px; }
+  td { padding: var(--pad-cell); border-top: 1px solid var(--line); vertical-align: middle; }
   tr { cursor: pointer; } tr.static { cursor: default; }
-  td.repo { max-width: 420px; word-break: break-all; }
-  .linked { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
-  .cands { list-style: none; margin: 8px 0 0; padding: 0; } .cands li { padding: 6px 0; border-top: 1px dashed #2e3036; }
+  .linked { display: flex; gap: var(--gap); align-items: center; margin-bottom: 4px; }
+  .cands { list-style: none; margin: 8px 0 0; padding: 0; } .cands li { padding: 6px 0; border-top: 1px dashed var(--line-strong); }
   button.mini { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
   .nowrap { white-space: nowrap; } label input[type="checkbox"] { flex: none; }
-  .actions { vertical-align: top; } .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: #24262b; }
+  .alt { margin: 8px 0 0; } tr:hover td, tr.sel td { background: var(--raised); }
   .actions { text-align: right; white-space: nowrap; } .actions button { margin-left: 6px; }
   .actions.wrap { white-space: normal; } .actions.wrap button { margin: 0 0 4px 4px; }
-  .muted { color: #8b9096; } .accent { color: #1fa19a; }
-  .badge { background: #1fa19a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; }
+  .muted { color: var(--muted); } .accent { color: var(--accent-text); }
+  a { color: var(--accent-text); }
+  .badge { background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; white-space: nowrap; }
+  .badge.held { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-text); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
-  .card { display: flex; gap: 12px; align-items: center; background: #24262b; border: 1px solid #2e3036; border-radius: 10px; padding: 12px; }
-  .selbar { display: flex; gap: 6px; align-items: center; margin: -4px 0 10px; padding: 6px 8px; background: #202227; border: 1px solid #2a2c31; border-radius: 8px; flex-wrap: wrap; }
+  .card { display: flex; gap: 12px; align-items: center; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px; }
+  :global([data-density="compact"]) .card { padding: 7px; gap: 8px; }
+  .selbar { display: flex; gap: 6px; align-items: center; margin: -4px 0 10px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; flex-wrap: wrap; }
   .selbar button.mini { margin-left: 0; }
-  th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: #1fa19a; }
-  .card.picked { border-color: #1fa19a; }
+  th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+  .card.picked { border-color: var(--accent); }
   .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
-  .groups { padding: 4px 8px; border-bottom: 1px solid #2a2c31; }
-  .group { display: inline-flex; align-items: center; background: #24262b; border: 1px solid #34373e; border-radius: 6px; }
-  .group.on { border-color: #1fa19a; background: #1fa19a22; }
+  .groups { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .group { display: inline-flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
+  .group.on { border-color: var(--accent); background: var(--accent-soft); }
   .chipbtn { border: none; background: none; padding: 3px 8px; font-size: 13px; }
-  .tag { display: inline-flex; align-items: center; gap: 2px; background: #2b2d33; border: 1px solid #3a3d45; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
-  button.tag { cursor: pointer; } button.tag small { color: #8b9096; margin-left: 3px; }
-  .tag.on { background: #1fa19a; border-color: #1fa19a; color: #fff; } .tag.on small { color: #e6fffd; }
-  .tag.auto { font-style: italic; color: #9aa0a6; border-style: dashed; }
+  .tag { display: inline-flex; align-items: center; gap: 2px; background: var(--btn); border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+  button.tag { cursor: pointer; } button.tag small { color: var(--muted); margin-left: 3px; }
+  .tag.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .tag.on small { color: inherit; opacity: .8; }
+  .tag.auto { font-style: italic; color: var(--muted); border-style: dashed; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
-  .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: #8b9096; }
+  .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: var(--muted); }
+  .chips button.mini { margin-left: 0; }
   input.small { flex: 0 1 140px; padding: 2px 8px; font-size: 12px; }
   .selbar .break { flex-basis: 100%; height: 0; }
-  .form { background: #202227; border: 1px solid #2a2c31; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .form { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
   .form .toolbar { margin: 8px 0 0; }
+  .warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-text); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .ico { object-fit: contain; flex: none; }
-  .ph { flex: none; display: grid; place-items: center; }
   .who { display: flex; gap: 10px; align-items: center; }
-  .ph { background: #1fa19a33; display: grid; place-items: center; font-weight: 700; color: #1fa19a; }
+  .ph { flex: none; display: grid; place-items: center; background: var(--accent-soft); font-weight: 700; color: var(--accent-text); }
   .card p { margin: 4px 0; font-size: 13px; } .grow { flex: 1; }
-  aside { width: 360px; border-left: 1px solid #2e3036; padding: 14px 16px; overflow: auto; }
+  aside { width: 380px; border-left: 1px solid var(--line-strong); padding: 14px 16px; overflow: auto; }
   aside .row { display: flex; justify-content: space-between; align-items: center; } aside h2 { margin: 0; }
   .x { background: none; border: none; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; } dt { color: #8b9096; } dd { margin: 0; word-break: break-all; }
-  pre { white-space: pre-wrap; font: 13px/1.4 inherit; background: #15161a; padding: 10px; border-radius: 8px; }
-  footer { padding: 6px 16px; border-top: 1px solid #2e3036; font-size: 12px; color: #8b9096; display: flex; gap: 8px; align-items: center; min-height: 18px; }
-  .spin { width: 12px; height: 12px; border: 2px solid #1fa19a; border-top-color: transparent; border-radius: 50%; animation: s 1s linear infinite; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; } dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+  pre { white-space: pre-wrap; font: 13px/1.4 inherit; background: var(--input); padding: 10px; border-radius: 8px; border: 1px solid var(--line); }
+  footer { padding: 6px 16px; border-top: 1px solid var(--line-strong); font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; min-height: 18px; }
+  .spin { width: 12px; height: 12px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: s 1s linear infinite; }
   @keyframes s { to { transform: rotate(360deg); } }
+  .gear { margin-left: auto; font-size: 18px; padding: 2px 10px; }
+  /* Settings */
+  .settings { max-width: 760px; }
+  .settings h2 { margin: 4px 0 4px; font-size: 18px; } .settings h3 { margin: 22px 0 8px; font-size: 15px; }
+  .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .theme { display: flex; flex-direction: column; gap: 6px; padding: 8px; text-align: left; }
+  .theme.on { border-color: var(--accent); outline: 2px solid var(--accent); }
+  .swatch { display: flex; height: 38px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+  .swatch span { flex: 1; }
+  .accents { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dot { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
+  .dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+  input[type="color"] { flex: none; width: 44px; height: 30px; padding: 2px; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  /* Versions */
+  .versions { list-style: none; margin: 0; padding: 0; }
+  .versions li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .versions li.off { opacity: .55; }
+  .versions .v { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 </style>

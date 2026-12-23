@@ -9,7 +9,7 @@ use discoverium_core::service::{entry_tags, has_update, Backend, BulkTrack, Inst
 use discoverium_core::tags::{Group, TagSet};
 use discoverium_core::target::Os;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State};
@@ -41,6 +41,8 @@ struct SnapshotView {
     /// [tag, count], most used first.
     tag_counts: Vec<(String, usize)>,
     manual: Vec<ManualProgram>,
+    /// Saved look (theme, accent, compact, …).
+    ui: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -92,7 +94,14 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         groups: s.groups,
         tag_counts,
         manual: s.manual,
+        ui: s.ui,
     }
+}
+
+/// Saves look settings (a null value removes one).
+#[tauri::command]
+fn set_ui(b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
+    b.set_ui(values);
 }
 
 #[tauri::command]
@@ -323,6 +332,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             log_ui_error,
+            set_ui,
             snapshot,
             current_platform,
             search,

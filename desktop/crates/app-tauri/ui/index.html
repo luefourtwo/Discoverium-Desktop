@@ -1,9 +1,93 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-density="normal">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Discoverium (Tauri)</title>
+    <style>
+      /* Theme colours. Every colour in App.svelte comes from these. */
+      :root, [data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #1c1d21; --surface: #202227; --raised: #24262b; --btn: #2b2d33; --btn-hover: #34373e;
+        --input: #15161a; --border: #3a3d45; --line: #2a2c31; --line-strong: #2e3036;
+        --text: #e6e6e6; --muted: #8b9096; --heading: #9aa0a6;
+        --danger-border: #8a3b3b; --danger-text: #f19b9b; --warn-bg: #3a3220; --warn-text: #f2d48a;
+        --accent-text: var(--accent);
+      }
+      [data-theme="light"] {
+        color-scheme: light;
+        --bg: #f6f7f9; --surface: #ffffff; --raised: #eef0f3; --btn: #ffffff; --btn-hover: #e6e9ee;
+        --input: #ffffff; --border: #c3c9d2; --line: #e1e4e8; --line-strong: #d3d8df;
+        --text: #1d2025; --muted: #5b626c; --heading: #4a515b;
+        --danger-border: #c24848; --danger-text: #a82424; --warn-bg: #fff4d6; --warn-text: #6b4e00;
+        --accent-text: color-mix(in srgb, var(--accent) 70%, black);
+      }
+      [data-theme="oled"] {
+        color-scheme: dark;
+        --bg: #000; --surface: #070707; --raised: #101010; --btn: #141414; --btn-hover: #222;
+        --input: #000; --border: #2e2e2e; --line: #191919; --line-strong: #222;
+        --text: #e8e8e8; --muted: #8c8c8c; --heading: #9c9c9c;
+        --danger-border: #8a3b3b; --danger-text: #f19b9b; --warn-bg: #2a2410; --warn-text: #f2d48a;
+        --accent-text: var(--accent);
+      }
+      [data-theme="contrast"] {
+        color-scheme: dark;
+        --bg: #000; --surface: #000; --raised: #1c1c1c; --btn: #000; --btn-hover: #333;
+        --input: #000; --border: #fff; --line: #8a8a8a; --line-strong: #fff;
+        --text: #fff; --muted: #d6d6d6; --heading: #fff;
+        --danger-border: #ff6b6b; --danger-text: #ff9a9a; --warn-bg: #000; --warn-text: #ffd400;
+        --accent-text: var(--accent);
+      }
+      [data-theme="warm"] {
+        color-scheme: dark;
+        --bg: #221d18; --surface: #28221c; --raised: #2f2821; --btn: #352d25; --btn-hover: #40362c;
+        --input: #1a1612; --border: #4d4236; --line: #352d25; --line-strong: #3d342b;
+        --text: #efe4d6; --muted: #a8998a; --heading: #b9a995;
+        --danger-border: #9a4a3a; --danger-text: #f0a08a; --warn-bg: #3d2f1c; --warn-text: #f3cf93;
+        --accent-text: var(--accent);
+      }
+      :root { --accent: #1fa19a; --on-accent: #000; --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent); }
+      html, body { background: var(--bg); color: var(--text); }
+    </style>
+    <script>
+      // Applies the saved look before the first paint (no flash). App.svelte
+      // calls window.discoveriumUi.apply() again when settings change; the
+      // core store keeps the real copy, this localStorage copy is for speed.
+      (function () {
+        var ACCENTS = { dark: "#1fa19a", light: "#0f7f79", oled: "#1fa19a", contrast: "#ffd400", warm: "#d08a3c" };
+        var KEY = "discoverium.ui";
+        var dark = window.matchMedia("(prefers-color-scheme: dark)");
+        var current = {};
+        function lum(hex) {
+          var m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+          if (!m) return 0;
+          var n = parseInt(m[1], 16);
+          return [n >> 16, (n >> 8) & 255, n & 255]
+            .map(function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); })
+            .reduce(function (s, c, i) { return s + c * [0.2126, 0.7152, 0.0722][i]; }, 0);
+        }
+        // Black or white, whichever contrasts more with the accent.
+        function onAccent(hex) { var l = lum(hex); return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? "#000000" : "#ffffff"; }
+        function resolve(theme) { return theme === "system" || !theme ? (dark.matches ? "dark" : "light") : theme; }
+        function apply(u) {
+          current = u || {};
+          var r = document.documentElement;
+          var t = resolve(current.theme);
+          var accent = current.accent || ACCENTS[t] || ACCENTS.dark;
+          r.dataset.theme = t;
+          r.dataset.density = current.compact ? "compact" : "normal";
+          r.style.setProperty("--accent", accent);
+          r.style.setProperty("--on-accent", onAccent(accent));
+          try { localStorage.setItem(KEY, JSON.stringify(current)); } catch (e) {}
+        }
+        // "Follow Windows" changes live with the system setting.
+        dark.addEventListener("change", function () { if (!current.theme || current.theme === "system") apply(current); });
+        var saved = {};
+        try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+        window.discoveriumUi = { apply: apply, saved: saved, accents: ACCENTS, resolve: resolve, onAccent: onAccent };
+        apply(saved);
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

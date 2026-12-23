@@ -60,6 +60,9 @@ pub struct Store {
     /// Programs the user added because the scan missed them.
     #[serde(default)]
     pub manual: Vec<ManualProgram>,
+    /// Front-end preferences (theme, accent, layout), as the front end saves them.
+    #[serde(default)]
+    pub ui: BTreeMap<String, serde_json::Value>,
 }
 
 impl Store {
@@ -216,6 +219,8 @@ pub struct Snapshot {
     pub tags: BTreeMap<String, TagSet>,
     pub groups: Vec<Group>,
     pub manual: Vec<ManualProgram>,
+    /// Front-end preferences (see [`Store::ui`]).
+    pub ui: BTreeMap<String, serde_json::Value>,
 }
 
 /// A tracked app linked to an installed program.
@@ -300,6 +305,7 @@ impl Backend {
                 tags: store.tags,
                 groups: store.groups,
                 manual: store.manual,
+                ui: store.ui,
                 ..Default::default()
             })),
             path,
@@ -579,6 +585,23 @@ impl Backend {
 
     /// Whether adding an app checks it for updates right away (default on;
     /// tests turn it off to stay offline).
+    /// Saves front-end preferences (merged into what is stored; a `null`
+    /// value removes the key).
+    pub fn set_ui(&self, values: BTreeMap<String, serde_json::Value>) {
+        {
+            let mut s = self.state.lock().unwrap();
+            for (k, v) in values {
+                if v.is_null() {
+                    s.ui.remove(&k);
+                } else {
+                    s.ui.insert(k, v);
+                }
+            }
+        }
+        self.persist();
+        self.notify();
+    }
+
     pub fn set_auto_check(&self, on: bool) {
         self.auto_check.store(on, Ordering::SeqCst);
     }
@@ -617,7 +640,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone() };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone() };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));
