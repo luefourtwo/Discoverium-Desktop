@@ -13,6 +13,9 @@ pub struct Asset {
     pub name: String,
     pub url: String,
     pub size: Option<u64>,
+    /// Checksum the source publishes, e.g. "sha256:…" (GitHub asset digests).
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 /// A release as reported by a source (upstream `APKDetails`).

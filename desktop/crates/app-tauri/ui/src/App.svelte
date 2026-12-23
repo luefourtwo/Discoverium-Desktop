@@ -161,6 +161,33 @@
   let shownProgSel = $derived(shownInstalled.filter((p) => selProgs[p.key]).length);
   function bulk(cmd, args) { invoke(cmd, args); }
 
+  // Versions: the list for the app in the details panel, a rollback warning
+  // before downloading an older version, and what was downloaded.
+  const coreKey = (url, os) => `${url}|${os[0].toUpperCase()}${os.slice(1)}`;
+  let versionsOpen = $state(false);
+  let confirmVersion = $state(null); // the older version awaiting "Download anyway"
+  let openNotes = $state(null); // version whose notes are shown
+  let openError = $state("");
+  function showVersions(app) {
+    selected = [app.url, app.platform];
+    versionsOpen = true;
+    confirmVersion = null;
+    openError = "";
+    invoke("load_versions", { url: app.url, os: app.platform, more: false });
+  }
+  function getVersion(app, v) {
+    confirmVersion = null;
+    invoke("download_version", { url: app.url, os: app.platform, version: v.version });
+  }
+  async function openDownload(app) {
+    openError = "";
+    try { await invoke("open_download", { url: app.url, os: app.platform }); }
+    catch (e) { openError = String(e); }
+  }
+  const fileName = (p) => (p ?? "").split(/[\\/]/).pop();
+
+  let dl = $derived(selected ? snap.downloads?.[coreKey(selected[0], selected[1])] : null);
+  let vl = $derived(selected ? snap.versions?.[coreKey(selected[0], selected[1])] : null);
   let detail = $derived(
     selected ? snap.apps.find((a) => a.url === selected[0] && a.platform === selected[1]) : null,
   );
@@ -332,13 +359,14 @@
                   </td>
                   <td><div class="who">{@render icon(app.icon_url, app.name, iconSize)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small>{@render tagChips(app.tags, appTarget(app), appKey(app))}</div></div></td>
                   <td>{label(app.platform)}</td>
-                  <td>{app.installed_version ?? "—"}</td>
+                  <td>{app.installed_version ?? "—"}{#if app.pinned}<span class="badge held" title="Held at this version: updates are hidden until you release it">held</span>{/if}</td>
                   <td>
                     {#if app.has_update}<span class="accent">{app.latest_version} <span class="badge">update</span></span>
                     {:else}{app.latest_version || "…"}{/if}
                   </td>
-                  <td class="actions">
+                  <td class="actions wrap">
                     <button onclick={(e) => { e.stopPropagation(); invoke("check", { url: app.url, os: app.platform }); }}>Check</button>
+                    <button title="Pick a version to download, older ones included" onclick={(e) => { e.stopPropagation(); showVersions(app); }}>Versions</button>
                     {#if app.latest_asset}
                       <button onclick={(e) => { e.stopPropagation(); invoke("download", { url: app.url, os: app.platform }); }}>Download</button>
                     {/if}
@@ -568,10 +596,73 @@
           <button onclick={() => invoke("check", { url: detail.url, os: detail.platform })}>Check</button>
           <button title="Guess again from the catalog and the repo's GitHub topics; tags you removed stay removed"
             onclick={() => invoke("guess_tags", { targets: [appTarget(detail)] })}>Guess tags</button>
+          <button class:active={versionsOpen} onclick={() => (versionsOpen ? (versionsOpen = false) : showVersions(detail))}>Versions</button>
           <button class="danger" onclick={() => { invoke("remove", { url: detail.url, os: detail.platform }); selected = null; }}>Remove</button>
         </div>
-        <h3>Changelog</h3>
-        <pre>{detail.changelog ?? "—"}</pre>
+        {#if detail.pinned}
+          <div class="warn">Held at {detail.installed_version ?? "this version"}: no update badge, and "With updates" / "Update selected" skip it.
+            <button class="mini" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: false })}>Release hold</button></div>
+        {/if}
+        {#if dl}
+          <div class="form">
+            <div><b>Downloaded {dl.version}</b>: {fileName(dl.path)}</div>
+            <small class="muted">{dl.verified ? "✔ Checksum verified against the release" : "The release publishes no checksum, so it couldn't be verified"}</small>
+            <div class="toolbar">
+              {#if dl.kind === "installer"}
+                <button class="primary" title="Opens the installer. Discoverium doesn't install or uninstall anything by itself." onclick={() => openDownload(detail)}>Run installer</button>
+              {:else}
+                <button onclick={() => openDownload(detail)}>Show in folder</button>
+                <small class="muted">{dl.kind === "archive" ? "Portable: unpack it where you like; nothing to install." : ""}</small>
+              {/if}
+              {#if !detail.pinned && dl.version !== detail.latest_version}
+                <button title="Hide the update badge for this app until you release it" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: true })}>Stay on this version</button>
+              {/if}
+            </div>
+            {#if openError}<div class="warn">{openError}</div>{/if}
+          </div>
+        {/if}
+        {#if versionsOpen}
+          <h3>Versions</h3>
+          {#if confirmVersion}
+            <div class="warn">
+              <b>Going back from {detail.installed_version} to {confirmVersion.version}.</b>
+              Some installers refuse to install an older version over a newer one, so you may need to uninstall first (Discoverium never uninstalls anything).
+              Settings saved by the newer version may not work in the older one.
+              <div class="toolbar" style="margin:8px 0 0">
+                <button class="primary" onclick={() => getVersion(detail, confirmVersion)}>Download {confirmVersion.version}</button>
+                <button onclick={() => (confirmVersion = null)}>Cancel</button>
+              </div>
+            </div>
+          {/if}
+          {#if vl?.error}<div class="warn">{vl.error}</div>{/if}
+          <ul class="versions">
+            {#each (vl?.items ?? []).filter((v) => ui.show_prereleases || !v.prerelease || v.installed) as v (v.version)}
+              <li class:off={!v.asset}>
+                <div class="v">
+                  <b>{v.version}</b>
+                  {#if v.installed}<span class="badge">installed</span>{/if}
+                  {#if v.latest}<span class="badge">latest</span>{/if}
+                  {#if v.prerelease}<span class="badge held">pre-release</span>{/if}
+                  <br /><small class="muted">{fmtDate(v.date)}{v.asset ? ` · ${v.asset.name}` : ""}{v.asset?.digest ? " · checksum" : ""}</small>
+                  {#if !v.asset}<br /><small class="muted">{v.no_file}</small>{/if}
+                  {#if openNotes === v.version}<pre>{v.notes || "No release notes."}</pre>{/if}
+                </div>
+                <button class="mini" onclick={() => (openNotes = openNotes === v.version ? null : v.version)}>{openNotes === v.version ? "Hide notes" : "Notes"}</button>
+                <button class="mini" disabled={!v.asset} title={v.asset ? `Download ${v.asset.name}` : v.no_file}
+                  onclick={() => (v.older ? (confirmVersion = v) : getVersion(detail, v))}>Download</button>
+              </li>
+            {/each}
+          </ul>
+          {#if vl?.loading}<p class="muted"><span class="spin"></span> Loading releases…</p>
+          {:else if vl?.more}<button onclick={() => invoke("load_versions", { url: detail.url, os: detail.platform, more: true })}>Load more (one GitHub request)</button>
+          {:else if vl && !vl.items.length && !vl.error}<p class="muted">No releases found.</p>{/if}
+          {#if !ui.show_prereleases && (vl?.items ?? []).some((v) => v.prerelease && !v.installed)}
+            <p class="muted">Pre-releases are hidden; turn them on in Settings.</p>
+          {/if}
+        {:else}
+          <h3>Changelog</h3>
+          <pre>{detail.changelog ?? "—"}</pre>
+        {/if}
       </aside>
     {/if}
   </div>
@@ -646,6 +737,7 @@
   .card p { margin: 4px 0; font-size: 13px; } .grow { flex: 1; }
   aside { width: 380px; border-left: 1px solid var(--line-strong); padding: 14px 16px; overflow: auto; }
   aside .row { display: flex; justify-content: space-between; align-items: center; } aside h2 { margin: 0; }
+  aside .toolbar { flex-wrap: wrap; }
   .x { background: none; border: none; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; } dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
   pre { white-space: pre-wrap; font: 13px/1.4 inherit; background: var(--input); padding: 10px; border-radius: 8px; border: 1px solid var(--line); }

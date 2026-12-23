@@ -38,7 +38,9 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
 }
 
 mod library;
+mod versions;
 pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
+pub use versions::{app_key, choices, kind_of_name, save_verified, verify_digest, DownloadedFile, LaunchKind, Launcher, VersionChoice, VersionList};
 
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -181,18 +183,8 @@ pub async fn download(client: &reqwest::Client, app: &App, dir: &Path) -> anyhow
         .latest_asset
         .as_ref()
         .ok_or_else(|| anyhow!("no download for this platform"))?;
-    let bytes = client
-        .get(&asset.url)
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await
-        .context("download failed")?;
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(&asset.name);
-    std::fs::write(&path, &bytes)?;
-    Ok(path)
+    let bytes = client.get(&asset.url).send().await?.error_for_status()?.bytes().await.context("download failed")?;
+    Ok(save_verified(&bytes, asset, dir)?.0)
 }
 
 pub fn downloads_dir() -> PathBuf {
@@ -221,6 +213,10 @@ pub struct Snapshot {
     pub manual: Vec<ManualProgram>,
     /// Front-end preferences (see [`Store::ui`]).
     pub ui: BTreeMap<String, serde_json::Value>,
+    /// Version lists by [`app_key`] ("Versions").
+    pub versions: BTreeMap<String, VersionList>,
+    /// The last file downloaded per app, by [`app_key`].
+    pub downloads: BTreeMap<String, DownloadedFile>,
 }
 
 /// A tracked app linked to an installed program.
@@ -280,6 +276,8 @@ pub struct Backend {
     auto_check: Arc<AtomicBool>,
     /// Reads an exe's version (from `discoverium-platform`).
     file_version: Arc<Mutex<Option<FileVersion>>>,
+    /// Opens downloaded files (from `discoverium-platform`).
+    launcher: Arc<Mutex<Option<Launcher>>>,
 }
 
 impl Backend {
@@ -316,6 +314,7 @@ impl Backend {
             next_search: Arc::new(Mutex::new(Instant::now())),
             stop_finding: Arc::new(AtomicBool::new(false)),
             file_version: Arc::new(Mutex::new(None)),
+            launcher: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -852,20 +851,12 @@ impl Backend {
     /// Downloads `app`'s chosen asset; marks it installed at that version if
     /// the OS doesn't report it.
     async fn download_one(&self, app: &App) -> anyhow::Result<PathBuf> {
-        let path = download(&self.client, app, &downloads_dir()).await?;
-        {
-            let mut s = self.state.lock().unwrap();
-            // A program the OS reports keeps the OS's version: a download
-            // isn't an install. Portable apps (not in the OS list) count as
-            // installed once downloaded.
-            let detected = inst::program_for(app, &s.installed).is_some();
-            if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
-                if !detected {
-                    a.installed_version = Some(app.latest_version.clone());
-                }
-            }
-        }
-        self.persist();
+        let asset = app.latest_asset.as_ref().ok_or_else(|| anyhow!("no download for this platform"))?;
+        let (path, verified) = self.fetch_and_save(asset).await?;
+        // A program the OS reports keeps the OS's version (a download isn't an
+        // install); a portable app counts as on this version once downloaded.
+        let kind = LaunchKind::of(app.latest_asset_info.as_ref().map(|i| i.kind));
+        self.record_download(app, &app.latest_version, path.clone(), kind, verified);
         Ok(path)
     }
 }
@@ -923,7 +914,8 @@ pub fn same_release(installed: &str, latest: &str) -> bool {
 
 /// Whether `app` shows an update badge.
 pub fn has_update(app: &App) -> bool {
-    !app.latest_version.is_empty()
+    !app.pinned
+        && !app.latest_version.is_empty()
         && !app.installed_version.as_deref().is_some_and(|i| same_release(i, &app.latest_version))
         && crate::version::is_updateable(
             app.installed_version.as_deref(),

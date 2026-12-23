@@ -5,7 +5,7 @@
 
 use discoverium_core::catalog::CatalogEntry;
 use discoverium_core::model::App;
-use discoverium_core::service::{entry_tags, has_update, Backend, BulkTrack, InstalledRow, ManualProgram, Store, TagTarget};
+use discoverium_core::service::{entry_tags, has_update, Backend, BulkTrack, DownloadedFile, InstalledRow, ManualProgram, Store, TagTarget, VersionList};
 use discoverium_core::tags::{Group, TagSet};
 use discoverium_core::target::Os;
 use serde::Serialize;
@@ -43,6 +43,9 @@ struct SnapshotView {
     manual: Vec<ManualProgram>,
     /// Saved look (theme, accent, compact, …).
     ui: BTreeMap<String, serde_json::Value>,
+    /// Version lists and last downloads, by "url|Os".
+    versions: BTreeMap<String, VersionList>,
+    downloads: BTreeMap<String, DownloadedFile>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +98,8 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         tag_counts,
         manual: s.manual,
         ui: s.ui,
+        versions: s.versions,
+        downloads: s.downloads,
     }
 }
 
@@ -132,6 +137,30 @@ fn add_url(b: State<'_, Backend>, os: Os, url: String) {
 #[tauri::command]
 fn check(b: State<'_, Backend>, url: Option<String>, os: Option<Os>) {
     b.check(url.zip(os));
+}
+
+/// Loads an app's releases (`more`: the next page) for choosing a version.
+#[tauri::command]
+fn load_versions(b: State<'_, Backend>, url: String, os: Os, more: bool) {
+    b.load_versions(&url, os, more);
+}
+
+/// Downloads exactly `version` (checksum checked). Installs nothing.
+#[tauri::command]
+fn download_version(b: State<'_, Backend>, url: String, os: Os, version: String) {
+    b.download_version(&url, os, &version);
+}
+
+/// Runs the downloaded installer, or shows the file in its folder.
+#[tauri::command]
+fn open_download(b: State<'_, Backend>, url: String, os: Os) -> Result<(), String> {
+    b.open_download(&url, os).map_err(|e| e.to_string())
+}
+
+/// Holds an app at its version (no update badge) or releases it.
+#[tauri::command]
+fn set_hold(b: State<'_, Backend>, url: String, os: Os, hold: bool) {
+    b.set_hold(&url, os, hold);
 }
 
 #[tauri::command]
@@ -298,6 +327,7 @@ fn main() {
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
+    backend.set_launcher(discoverium_platform::files::launcher());
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
@@ -333,6 +363,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             log_ui_error,
             set_ui,
+            load_versions,
+            download_version,
+            open_download,
+            set_hold,
             snapshot,
             current_platform,
             search,

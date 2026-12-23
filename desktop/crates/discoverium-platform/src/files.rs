@@ -33,6 +33,35 @@ pub fn file_version_reader() -> Arc<dyn Fn(&Path) -> Option<String> + Send + Syn
     Arc::new(|p: &Path| exe_info(p).version)
 }
 
+/// For [`discoverium_core::service::Backend::set_launcher`]: runs an
+/// installer with the system's handler, or shows any other file selected in
+/// its folder. Only ever called when the user clicks "Run installer" /
+/// "Show in folder".
+pub fn launcher() -> discoverium_core::service::Launcher {
+    Arc::new(|path: &Path, kind| open_path(path, kind == discoverium_core::service::LaunchKind::Installer))
+}
+
+fn open_path(path: &Path, run: bool) -> anyhow::Result<()> {
+    use std::process::Command;
+    #[cfg(windows)]
+    let child = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("explorer.exe");
+        if run {
+            c.arg(path);
+        } else {
+            // explorer wants exactly `/select,"path"`.
+            c.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        c.spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let child = if run { Command::new("open").arg(path).spawn() } else { Command::new("open").arg("-R").arg(path).spawn() };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let child = Command::new("xdg-open").arg(if run { path } else { path.parent().unwrap_or(path) }).spawn();
+    child.map(|_| ()).map_err(|e| anyhow::anyhow!("couldn't open {}: {e}", path.display()))
+}
+
 /// Reads an .exe's version resource. Empty on other systems or files.
 pub fn exe_info(path: &Path) -> ExeInfo {
     imp::exe_info(path).unwrap_or_default()

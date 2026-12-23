@@ -55,6 +55,31 @@ pub trait Source: Send + Sync {
         standard_url: &Url,
         settings: &CommonSettings,
     ) -> anyhow::Result<Release>;
+
+    /// One page (from 1) of releases, newest first, pre-releases included
+    /// and marked, for picking a version. Sources that can't list releases
+    /// return just the latest one.
+    async fn releases(
+        &self,
+        client: &reqwest::Client,
+        standard_url: &Url,
+        settings: &CommonSettings,
+        page: u32,
+    ) -> anyhow::Result<ReleasePage> {
+        if page > 1 {
+            return Ok(ReleasePage::default());
+        }
+        let latest = self.latest_release(client, standard_url, settings).await?;
+        Ok(ReleasePage { releases: vec![latest], more: false })
+    }
+}
+
+/// A page of [`Source::releases`].
+#[derive(Debug, Clone, Default)]
+pub struct ReleasePage {
+    pub releases: Vec<Release>,
+    /// Whether another page may follow.
+    pub more: bool,
 }
 
 /// All built-in sources, in matching order.
