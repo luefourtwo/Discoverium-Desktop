@@ -276,14 +276,17 @@ impl Backend {
         save_verified(&bytes, asset, &downloads_dir())
     }
 
-    /// Remembers the file for "Run installer" / "Show in folder", and marks a
-    /// portable app (one the OS doesn't report) as on that version.
+    /// Remembers the file for "Run installer" / "Show in folder". A portable
+    /// file (archive or other) of an app the OS doesn't report counts as
+    /// being on that version once downloaded; an installer doesn't, because
+    /// downloading it installs nothing. The version then comes from the OS
+    /// scan after the user runs it.
     pub(super) fn record_download(&self, app: &App, version: &str, path: PathBuf, kind: LaunchKind, verified: Option<bool>) {
         {
             let mut s = self.state.lock().unwrap();
             let detected = inst::program_for(app, &s.installed).is_some();
             if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
-                if !detected {
+                if !detected && kind != LaunchKind::Installer {
                     a.installed_version = Some(version.to_string());
                 }
             }
@@ -422,6 +425,39 @@ mod tests {
         b.set_hold(&a.url, a.platform, false);
         assert!(has_update(&b.snapshot().apps[0]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_portable_downloads_count_as_installed() {
+        // Both Download paths (the normal one and Versions) go through
+        // record_download with the kind of the file they fetched.
+        for (file, kind, counts) in [
+            ("bar-1.3.0-setup-x64.exe", LaunchKind::Installer, false),
+            ("bar-1.3.0-x64.msi", LaunchKind::Installer, false),
+            ("bar-1.3.0-win-x64.zip", LaunchKind::Archive, true),
+            ("bar-1.3.0.AppImage", LaunchKind::File, true),
+        ] {
+            assert_eq!(kind_of_name(file), kind, "{file}");
+            let dir = std::env::temp_dir().join(format!("discoverium-kind-{}-{kind:?}", std::process::id()));
+            let path = dir.join("apps.json");
+            let _ = std::fs::remove_file(&path);
+            let b = Backend::new(path);
+            b.set_auto_check(false);
+            let mut a = app();
+            // On 1.2.0 (from an earlier portable download); the OS scan doesn't report it.
+            a.installed_version = Some("1.2.0".into());
+            b.update_apps(|apps| apps.push(a.clone()));
+            b.record_download(&a, "1.3.0", dir.join(file), kind, None);
+            let after = b.snapshot().apps[0].clone();
+            if counts {
+                assert_eq!(after.installed_version.as_deref(), Some("1.3.0"), "{file}: portable, so it is on 1.3.0");
+            } else {
+                assert_eq!(after.installed_version.as_deref(), Some("1.2.0"), "{file}: downloading an installer installs nothing");
+                assert!(has_update(&after), "{file}: the update stays visible until it is installed");
+            }
+            assert_eq!(b.snapshot().downloads.len(), 1, "{file}: the download is remembered either way");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

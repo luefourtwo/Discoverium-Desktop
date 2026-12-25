@@ -582,8 +582,6 @@ impl Backend {
         catalog::search(&self.catalog, os, query).into_iter().cloned().collect()
     }
 
-    /// Whether adding an app checks it for updates right away (default on;
-    /// tests turn it off to stay offline).
     /// Saves front-end preferences (merged into what is stored; a `null`
     /// value removes the key).
     pub fn set_ui(&self, values: BTreeMap<String, serde_json::Value>) {
@@ -601,6 +599,8 @@ impl Backend {
         self.notify();
     }
 
+    /// Whether adding an app checks it for updates right away (default on;
+    /// tests turn it off to stay offline).
     pub fn set_auto_check(&self, on: bool) {
         self.auto_check.store(on, Ordering::SeqCst);
     }
@@ -853,8 +853,8 @@ impl Backend {
     async fn download_one(&self, app: &App) -> anyhow::Result<PathBuf> {
         let asset = app.latest_asset.as_ref().ok_or_else(|| anyhow!("no download for this platform"))?;
         let (path, verified) = self.fetch_and_save(asset).await?;
-        // A program the OS reports keeps the OS's version (a download isn't an
-        // install); a portable app counts as on this version once downloaded.
+        // Only a portable file counts as being on this version once downloaded;
+        // an installer has to be run first (see `record_download`).
         let kind = LaunchKind::of(app.latest_asset_info.as_ref().map(|i| i.kind));
         self.record_download(app, &app.latest_version, path.clone(), kind, verified);
         Ok(path)
