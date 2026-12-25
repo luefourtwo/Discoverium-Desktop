@@ -1,0 +1,19 @@
+[package]
+name = "app-iced"
+description = "Discoverium Desktop front-end prototype: iced"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "discoverium-iced"
+path = "src/main.rs"
+
+[dependencies]
+discoverium-core = { path = "../discoverium-core" }
+discoverium-platform = { path = "../discoverium-platform" }
+discoverium-tray = { path = "../discoverium-tray" }
+iced = { version = "0.14", features = ["tokio", "image"] }
+
+[build-dependencies]
+embed-manifest = "1.4"

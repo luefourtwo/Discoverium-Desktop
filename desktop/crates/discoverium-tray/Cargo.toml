@@ -1,0 +1,10 @@
+[package]
+name = "discoverium-tray"
+description = "System tray icon shared by the native front-end prototypes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tray-icon = "0.28"

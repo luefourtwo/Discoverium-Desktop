@@ -1,0 +1,1228 @@
+//! The app layer shared by every front end: tracked apps, the Search
+//! catalog, update checks and downloads.
+//!
+//! Front ends call the async functions directly (Tauri, iced) or through the
+//! thread-backed [`Backend`] (egui, Slint), which keeps a snapshot that the UI
+//! polls each frame.
+
+use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Context};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::catalog::{self, CatalogEntry};
+use crate::icons::{self, Icon, IconCache};
+use crate::installed::{self as inst, InstalledProgram, RepoSuggestion};
+use crate::model::App;
+use crate::tags::{Group, TagSet};
+use crate::sources::{self, CommonSettings};
+use crate::target::{best_asset, default_preference, Os, Target};
+
+/// Desktop entries shipped with the app (`desktop/catalog/apps.yml`).
+pub const DESKTOP_CATALOG: &str = include_str!("../../../catalog/apps.yml");
+/// Upstream's curated Android list (`repo/apps.yml`), for Android mode.
+pub const ANDROID_CATALOG: &str = include_str!("../../../../repo/apps.yml");
+
+/// The built-in catalog: desktop entries first, then upstream's Android list.
+pub fn builtin_catalog() -> Vec<CatalogEntry> {
+    catalog::merge(vec![
+        catalog::parse_curated(DESKTOP_CATALOG).unwrap_or_default(),
+        catalog::parse_curated(ANDROID_CATALOG).unwrap_or_default(),
+    ])
+}
+
+mod library;
+mod source_settings;
+mod versions;
+pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
+use crate::sources::config::{self, Secrets, SourceConfigView};
+use source_settings::proxy_config;
+pub use versions::{app_key, choices, kind_of_name, save_verified, verify_digest, DownloadedFile, LaunchKind, Launcher, VersionChoice, VersionList};
+
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent("discoverium-desktop")
+        .build()
+        .expect("http client")
+}
+
+/// Current [`Store::schema`].
+pub const STORE_SCHEMA: u32 = 2;
+
+/// Tracked apps, persisted as JSON.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Store {
+    pub apps: Vec<App>,
+    /// Tags of apps and installed programs, by [`tag_key_app`] / [`tag_key_program`].
+    #[serde(default)]
+    pub tags: BTreeMap<String, TagSet>,
+    /// Saved tag filters ("groups").
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    /// Programs the user added because the scan missed them.
+    #[serde(default)]
+    pub manual: Vec<ManualProgram>,
+    /// Front-end preferences (theme, accent, layout), as the front end saves them.
+    #[serde(default)]
+    pub ui: BTreeMap<String, serde_json::Value>,
+    /// What "Find repo" found, by program key (kept so closing the app
+    /// doesn't lose a long run).
+    #[serde(default)]
+    pub found: BTreeMap<String, Vec<RepoSuggestion>>,
+    /// Source-specific settings that aren't secret, by upstream key (e.g.
+    /// `GHReqPrefix`). Tokens are never stored here.
+    #[serde(default)]
+    pub source_settings: BTreeMap<String, serde_json::Value>,
+    /// File format version (see [`STORE_SCHEMA`]); 0 for files from before it.
+    #[serde(default)]
+    pub schema: u32,
+}
+
+impl Store {
+    /// `%APPDATA%\Discoverium\apps.json` (or the platform's data folder);
+    /// `DISCOVERIUM_DATA` overrides it, e.g. to try a build on a copy.
+    pub fn default_path() -> PathBuf {
+        if let Some(p) = std::env::var_os("DISCOVERIUM_DATA").filter(|p| !p.is_empty()) {
+            return PathBuf::from(p);
+        }
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Discoverium")
+            .join("apps.json")
+    }
+
+    /// Loads the store, upgrading older files. The first time a newer build
+    /// reads an older file it copies it to `apps.json.bak-v{old}` first.
+    pub fn load(path: &Path) -> Store {
+        let Ok(text) = std::fs::read_to_string(path) else { return Store::default() };
+        let Ok(mut store) = serde_json::from_str::<Store>(&text) else { return Store::default() };
+        if store.schema < STORE_SCHEMA {
+            let backup = path.with_extension(format!("json.bak-v{}", store.schema));
+            if !backup.exists() {
+                let _ = std::fs::write(&backup, &text);
+            }
+            store.migrate();
+        }
+        store
+    }
+
+    /// v0/v1 → v2: "Stay on this version" was stored in `pinned`, which
+    /// upstream uses for pin-to-top; it moves to `held`.
+    fn migrate(&mut self) {
+        if self.schema < 2 {
+            for app in &mut self.apps {
+                if app.pinned {
+                    app.held = true;
+                    app.pinned = false;
+                }
+            }
+        }
+        self.schema = STORE_SCHEMA;
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+
+    pub fn contains_url(&self, url: &str) -> bool {
+        self.apps.iter().any(|a| a.url == url)
+    }
+}
+
+fn settings_for(app: &App) -> CommonSettings {
+    CommonSettings {
+        include_prereleases: app.setting_bool("includePrereleases"),
+        // Upstream's form defaults this to on.
+        fallback_to_older_releases: app.setting_bool_or("fallbackToOlderReleases", true),
+        release_title_filter: app.setting_str("filterReleaseTitlesByRegEx").map(String::from),
+        invert_release_title_filter: app.setting_bool("invertReleaseTitlesFilter"),
+        version_extraction_regex: app.setting_str("versionExtractionRegEx").map(String::from),
+        match_group: app.setting_str("matchGroupToUse").map(String::from),
+    }
+}
+
+/// Builds a tracked app from a catalog entry (does not fetch).
+pub fn app_from_entry(entry: &CatalogEntry, os: Os) -> anyhow::Result<App> {
+    let raw = entry
+        .releases_url
+        .as_deref()
+        .ok_or_else(|| anyhow!("{} has no releases URL", entry.name))?;
+    let mut app = app_from_url(raw, os)?;
+    app.name = entry.name.clone();
+    if let Some(a) = &entry.author {
+        app.author = a.clone();
+    }
+    app.categories = entry.categories.clone();
+    if let Some(f) = &entry.release_title_filter {
+        app.settings
+            .insert("filterReleaseTitlesByRegEx".into(), f.clone().into());
+    }
+    Ok(app)
+}
+
+/// Builds a tracked app from any supported URL (does not fetch).
+pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
+    let url = Url::parse(raw)?;
+    let all = sources::all();
+    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let std_url = source.standardize_url(&url)?;
+    let names = source.names(&std_url);
+    Ok(App {
+        id: std_url.to_string(),
+        url: std_url.to_string(),
+        author: names.author,
+        name: names.name,
+        platform: os,
+        installed_version: None,
+        latest_version: String::new(),
+        latest_asset: None,
+        latest_asset_info: None,
+        skipped_version: None,
+        release_date: None,
+        changelog: None,
+        release_url: None,
+        last_update_check: None,
+        pinned: false,
+        held: false,
+        consecutive_failed_checks: 0,
+        last_check_error: None,
+        disabled: false,
+        categories: vec![],
+        settings: Default::default(),
+    })
+}
+
+/// Fetches the latest release of `app` and picks the asset for `target`.
+pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) -> anyhow::Result<()> {
+    let url = Url::parse(&app.url)?;
+    let all = sources::all();
+    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let release = source.latest_release(client, &url, &settings_for(app)).await?;
+    let pairs: Vec<(String, String)> = release
+        .assets
+        .iter()
+        .map(|a| (a.name.clone(), a.url.clone()))
+        .collect();
+    let target = Target { os: app.platform, ..target };
+    let pick = best_asset(&pairs, target, &default_preference(target.os));
+    app.latest_asset = pick.as_ref().and_then(|(p, _)| release.assets.iter().find(|a| a.url == p.1).cloned());
+    app.latest_asset_info = pick.map(|(_, i)| i);
+    app.latest_version = release.version;
+    app.release_date = release.date;
+    app.changelog = release.changelog;
+    app.release_url = release.url;
+    app.last_update_check = Some(Utc::now());
+    Ok(())
+}
+
+/// Downloads the chosen asset of `app` into `dir`; returns the file path.
+pub async fn download(client: &reqwest::Client, app: &App, dir: &Path) -> anyhow::Result<PathBuf> {
+    let asset = app
+        .latest_asset
+        .as_ref()
+        .ok_or_else(|| anyhow!("no download for this platform"))?;
+    let bytes = client.get(&asset.url).send().await?.error_for_status()?.bytes().await.context("download failed")?;
+    Ok(save_verified(&bytes, asset, dir)?.0)
+}
+
+pub fn downloads_dir() -> PathBuf {
+    dirs::download_dir().unwrap_or_else(std::env::temp_dir)
+}
+
+/// What the UI shows. Cloned out of [`Backend`] each frame.
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub apps: Vec<App>,
+    /// Number of background jobs running.
+    pub busy: usize,
+    /// Last status line (errors included).
+    pub status: String,
+    /// Programs installed on this machine (last scan).
+    pub installed: Vec<InstalledProgram>,
+    /// Repo candidates found online ("Find repo"), by program key.
+    pub found: BTreeMap<String, Vec<RepoSuggestion>>,
+    /// Progress of "Find repos for all": (done, total).
+    pub finding: Option<(usize, usize)>,
+    /// Bumped on every change, so UIs can cache what they derive from it.
+    pub generation: u64,
+    /// Tags by [`tag_key_app`] / [`tag_key_program`].
+    pub tags: BTreeMap<String, TagSet>,
+    pub groups: Vec<Group>,
+    pub manual: Vec<ManualProgram>,
+    /// Front-end preferences (see [`Store::ui`]).
+    pub ui: BTreeMap<String, serde_json::Value>,
+    /// Version lists by [`app_key`] ("Versions").
+    pub versions: BTreeMap<String, VersionList>,
+    /// The last file downloaded per app, by [`app_key`].
+    pub downloads: BTreeMap<String, DownloadedFile>,
+    /// Source-specific settings that aren't secret (see [`Store::source_settings`]).
+    pub source_settings: BTreeMap<String, serde_json::Value>,
+    /// Which tokens are set (never the tokens).
+    pub sources: SourceConfigView,
+}
+
+/// A tracked app linked to an installed program.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackedLink {
+    pub url: String,
+    pub name: String,
+    /// Picked by the user (saved), as opposed to matched by name.
+    pub picked: bool,
+}
+
+/// An installed program with its repo suggestions and tracked apps.
+#[derive(Debug, Clone, Serialize)]
+pub struct InstalledRow {
+    #[serde(flatten)]
+    pub program: InstalledProgram,
+    /// Best suggestion (same as `suggestions[0]`).
+    pub suggestion: Option<RepoSuggestion>,
+    /// Every candidate, best first: installer links and catalog, plus what
+    /// "Find repo" found.
+    pub suggestions: Vec<RepoSuggestion>,
+    /// Whether "Find repo" has run for this program.
+    pub searched: bool,
+    /// Tracked apps for this program: picked links and the automatic match.
+    pub tracked: Vec<TrackedLink>,
+    /// URL of the first tracked app, if any.
+    pub tracked_url: Option<String>,
+    /// Added by the user ("Add program"), not found by the scan.
+    pub manual: bool,
+    pub tags: TagSet,
+}
+
+/// Homepages "Find repo" reads at once.
+pub const FIND_PARALLEL: usize = 6;
+
+type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
+type FileVersion = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
+/// Thread-backed wrapper for immediate-mode and callback UIs.
+#[derive(Clone)]
+pub struct Backend {
+    rt: Arc<tokio::runtime::Runtime>,
+    client: reqwest::Client,
+    state: Arc<Mutex<Snapshot>>,
+    path: PathBuf,
+    target: Target,
+    catalog: Arc<Vec<CatalogEntry>>,
+    on_change: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
+    provider: Arc<Mutex<Option<Provider>>>,
+    /// When the next GitHub search may start.
+    next_search: Arc<Mutex<Instant>>,
+    stop_finding: Arc<AtomicBool>,
+    icons: IconCache,
+    /// Catalog `icon:` URLs by standardized repo URL.
+    catalog_icons: Arc<BTreeMap<String, String>>,
+    /// Whether adding an app checks it right away (off in tests).
+    auto_check: Arc<AtomicBool>,
+    /// Reads an exe's version (from `discoverium-platform`).
+    file_version: Arc<Mutex<Option<FileVersion>>>,
+    /// Opens downloaded files (from `discoverium-platform`).
+    launcher: Arc<Mutex<Option<Launcher>>>,
+    /// Where tokens are kept (from `discoverium-platform`).
+    secrets: Arc<Mutex<Option<Secrets>>>,
+}
+
+impl Backend {
+    pub fn new(path: PathBuf) -> Backend {
+        let store = Store::load(&path);
+        // Tokens come later, from the credential store (`set_secret_store`).
+        let mut cfg = config::current();
+        cfg.gh_req_prefix = proxy_config(&store.source_settings).gh_req_prefix;
+        config::set(cfg);
+        let catalog = builtin_catalog();
+        let catalog_icons = catalog
+            .iter()
+            .filter_map(|e| {
+                let icon = e.icon.clone()?;
+                let url = e.releases_url.as_deref().and_then(inst::repo_root)?;
+                Some((url.to_lowercase(), icon))
+            })
+            .collect();
+        Backend {
+            icons: IconCache::default(),
+            catalog_icons: Arc::new(catalog_icons),
+            auto_check: Arc::new(AtomicBool::new(true)),
+            rt: Arc::new(tokio::runtime::Runtime::new().expect("tokio runtime")),
+            client: http_client(),
+            state: Arc::new(Mutex::new(Snapshot {
+                apps: store.apps,
+                tags: store.tags,
+                groups: store.groups,
+                manual: store.manual,
+                ui: store.ui,
+                sources: proxy_config(&store.source_settings).view(),
+                source_settings: store.source_settings,
+                found: store.found,
+                ..Default::default()
+            })),
+            path,
+            target: Target::current(),
+            catalog: Arc::new(catalog),
+            on_change: Arc::new(Mutex::new(None)),
+            provider: Arc::new(Mutex::new(None)),
+            next_search: Arc::new(Mutex::new(Instant::now())),
+            stop_finding: Arc::new(AtomicBool::new(false)),
+            file_version: Arc::new(Mutex::new(None)),
+            launcher: Arc::new(Mutex::new(None)),
+            secrets: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Sets how installed programs are listed (from `discoverium-platform`)
+    /// and runs a first scan.
+    pub fn set_installed_provider(&self, p: Provider) {
+        *self.provider.lock().unwrap() = Some(p);
+        self.refresh_installed();
+    }
+
+    /// Re-lists installed programs and refreshes installed versions (picked
+    /// links first, else by name). Runs at startup, when an app is added,
+    /// after every update check and on "Rescan".
+    pub fn refresh_installed(&self) {
+        let provider = self.provider.lock().unwrap().clone();
+        let mut list = provider.map(|p| p()).unwrap_or_default();
+        list.extend(self.manual_programs());
+        let os = self.target.os;
+        let changed = {
+            let mut s = self.state.lock().unwrap();
+            let n = inst::reconcile(&mut s.apps, &list, os);
+            let tagged = library::guess_new_programs(&mut s.tags, &list);
+            s.installed = list;
+            n + tagged
+        };
+        if changed > 0 {
+            self.persist();
+        }
+        self.notify();
+    }
+
+    /// Installed programs with repo suggestions, optionally filtered.
+    pub fn installed_rows(&self, query: &str) -> Vec<InstalledRow> {
+        let s = self.snapshot();
+        let os = self.target.os;
+        let q = query.to_lowercase();
+        let mut tracked: BTreeMap<&str, Vec<TrackedLink>> = BTreeMap::new();
+        for a in s.apps.iter().filter(|a| a.platform == os) {
+            if let Some(p) = inst::program_for(a, &s.installed) {
+                tracked.entry(p.key.as_str()).or_default().push(TrackedLink {
+                    url: a.url.clone(),
+                    name: a.name.clone(),
+                    picked: inst::picked_link(a).is_some(),
+                });
+            }
+        }
+        s.installed
+            .iter()
+            .filter(|p| {
+                q.is_empty()
+                    || p.name.to_lowercase().contains(&q)
+                    || p.publisher.as_deref().is_some_and(|x| x.to_lowercase().contains(&q))
+            })
+            .map(|p| {
+                let mut suggestions = inst::local_suggestions(p, &self.catalog, os);
+                let found = s.found.get(&p.key);
+                if let Some(f) = found {
+                    inst::merge(&mut suggestions, f.clone());
+                }
+                let tracked = tracked.get(p.key.as_str()).cloned().unwrap_or_default();
+                InstalledRow {
+                    suggestion: suggestions.first().cloned(),
+                    suggestions,
+                    searched: found.is_some(),
+                    tracked_url: tracked.first().map(|t| t.url.clone()),
+                    tracked,
+                    manual: library::is_manual(&p.key),
+                    tags: s.tags.get(&tag_key_program(&p.key)).cloned().unwrap_or_default(),
+                    program: p.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Tracks `repo_url` (a suggestion or one the user typed) as a source of
+    /// an installed program and saves the link. Other repos already linked
+    /// to the program stay; an already tracked repo is just linked.
+    pub fn link_installed(&self, key: &str, repo_url: &str) {
+        let os = self.target.os;
+        let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else {
+            return self.set_status("That program is no longer installed".into());
+        };
+        let mut app = match app_from_url(repo_url, os) {
+            Ok(a) => a,
+            Err(e) => return self.set_status(format!("Can't use {repo_url}: {e}")),
+        };
+        let mut done = false;
+        {
+            let mut s = self.state.lock().unwrap();
+            if let Some(a) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == os) {
+                inst::pick_link(a, &program);
+                s.status = format!("Linked {} to {}", program.name, app.url);
+                done = true;
+            }
+        }
+        if done {
+            self.persist();
+            return self.notify();
+        }
+        let catalog_entry = self
+            .catalog
+            .iter()
+            .filter(|e| e.supports(os))
+            .find(|e| app_from_entry(e, os).is_ok_and(|c| c.url == app.url));
+        let others = self.installed_rows("").into_iter().find(|r| r.program.key == key).map_or(0, |r| r.tracked.len());
+        if let Some(e) = catalog_entry {
+            if let Ok(a) = app_from_entry(e, os) {
+                app = a;
+            }
+        } else {
+            let base = inst::display_base(&program.name);
+            app.name = if others == 0 { base } else { format!("{base} ({}/{})", app.author, app.name) };
+            if others == 0 {
+                if let Some(p) = &program.publisher {
+                    app.author = p.clone();
+                }
+            }
+        }
+        inst::pick_link(&mut app, &program);
+        self.add_app(app);
+    }
+
+    /// Looks online for the repo of one installed program.
+    pub fn find_repos(&self, key: &str) {
+        let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else { return };
+        let me = self.clone();
+        self.job(async move {
+            me.set_status(format!("Looking for {}'s repo…", program.name));
+            let (n, errors) = me.find_for(&program, true).await;
+            me.set_status(finding_status(&program.name, n, &errors));
+        });
+    }
+
+    /// Looks online for repos of every installed program that has no
+    /// suggestion and no tracked app yet, one at a time (GitHub searches are
+    /// spaced to stay within the rate limit). Stop with
+    /// [`Backend::stop_finding`].
+    pub fn find_repos_all(&self) {
+        self.find_repos_many(None);
+    }
+
+    /// Looks online for repos of the given installed programs (by key),
+    /// searching again even if they were searched before. `None` means every
+    /// program not searched yet. Skips programs that already have a repo
+    /// and Windows/driver/runtime components (see [`find_repos_with`]).
+    ///
+    /// [`find_repos_with`]: Backend::find_repos_with
+    pub fn find_repos_many(&self, keys: Option<Vec<String>>) {
+        self.find_repos_with(keys, false);
+    }
+
+    /// Like [`Backend::find_repos_many`]; `include_all` also searches
+    /// programs that have a repo and components. Homepages are read
+    /// [`FIND_PARALLEL`] at a time while GitHub searches stay spaced out,
+    /// and what is found is saved as it comes in.
+    pub fn find_repos_with(&self, keys: Option<Vec<String>>, include_all: bool) {
+        if self.snapshot().finding.is_some() {
+            return;
+        }
+        self.stop_finding.store(false, Ordering::SeqCst);
+        let (mut has_repo, mut components) = (0, 0);
+        let todo: Vec<InstalledProgram> = self
+            .installed_rows("")
+            .into_iter()
+            .filter(|r| match &keys {
+                Some(k) => k.contains(&r.program.key),
+                None => !r.searched,
+            })
+            .filter(|r| {
+                if include_all {
+                    return true;
+                }
+                if !r.tracked.is_empty() || !r.suggestions.is_empty() {
+                    has_repo += 1;
+                    false
+                } else if inst::is_component(&r.program) {
+                    components += 1;
+                    false
+                } else {
+                    true
+                }
+            })
+            .map(|r| r.program)
+            .collect();
+        let skipped = match (has_repo, components) {
+            (0, 0) => String::new(),
+            (r, 0) => format!("; skipped {r} that already have a repo"),
+            (0, c) => format!("; skipped {c} Windows, driver and runtime components"),
+            (r, c) => format!("; skipped {r} that already have a repo and {c} Windows, driver and runtime components"),
+        };
+        if todo.is_empty() {
+            self.set_status(format!("Nothing to look up{skipped}"));
+            return;
+        }
+        let me = self.clone();
+        self.job(async move {
+            let total = todo.len();
+            let sem = Arc::new(tokio::sync::Semaphore::new(FIND_PARALLEL));
+            let tally = Arc::new(Mutex::new((0usize, 0usize, 0usize))); // done, found, programs with some
+            me.state.lock().unwrap().finding = Some((0, total));
+            me.notify();
+            let mut set = tokio::task::JoinSet::new();
+            for p in todo {
+                let (me, sem, tally) = (me.clone(), sem.clone(), tally.clone());
+                set.spawn(async move {
+                    let Ok(_permit) = sem.acquire_owned().await else { return };
+                    if me.stop_finding.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let (n, errors) = me.find_for(&p, true).await;
+                    if errors.iter().any(|e| e.contains("rate limited")) {
+                        // Wait out the window, then go on.
+                        *me.next_search.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+                    }
+                    let done = {
+                        let mut t = tally.lock().unwrap();
+                        t.0 += 1;
+                        t.1 += n;
+                        t.2 += usize::from(n > 0);
+                        t.0
+                    };
+                    {
+                        let mut s = me.state.lock().unwrap();
+                        s.finding = Some((done, total));
+                        s.status = format!("Finding repos {done}/{total}: {}", p.name);
+                    }
+                    me.notify();
+                });
+            }
+            while set.join_next().await.is_some() {}
+            let (done, found, with) = *tally.lock().unwrap();
+            me.state.lock().unwrap().finding = None;
+            let stopped = if done < total { format!(" (stopped after {done})") } else { String::new() };
+            me.set_status(format!("Found {found} possible repos for {with} of {total} programs{stopped}{skipped}"));
+        });
+    }
+
+    /// Tracks the best suggestion of each given installed program (by key),
+    /// but only a trusted one: from the installer's own links, the catalog,
+    /// or marked likely official. Programs already tracking it are left
+    /// alone; programs with no trusted suggestion are skipped.
+    pub fn track_official_many(&self, keys: &[String]) -> BulkTrack {
+        let mut result = BulkTrack::default();
+        let mut todo = Vec::new();
+        for r in self.installed_rows("").into_iter().filter(|r| keys.contains(&r.program.key)) {
+            match r.suggestion.filter(trusted) {
+                Some(best) if r.tracked.iter().any(|t| same_repo(&t.url, &best.url)) => result.already += 1,
+                Some(best) => todo.push((r.program.key, best.url)),
+                None => result.skipped += 1,
+            }
+        }
+        for (key, url) in &todo {
+            self.link_installed(key, url);
+        }
+        result.linked = todo.len();
+        let mut msg = format!("Tracked the official repo of {} programs", result.linked);
+        if result.already > 0 {
+            msg.push_str(&format!(", {} already tracked", result.already));
+        }
+        if result.skipped > 0 {
+            msg.push_str(&format!(", skipped {} with no trusted repo", result.skipped));
+        }
+        self.set_status(msg);
+        result
+    }
+
+    /// Stops "Find repos for all" after the current program.
+    pub fn stop_finding(&self) {
+        self.stop_finding.store(true, Ordering::SeqCst);
+    }
+
+    /// Scrapes the program's homepage for repo links and, unless that found a
+    /// likely official repo, searches GitHub. Stores the candidates. Returns
+    /// how many there are and any errors.
+    async fn find_for(&self, p: &InstalledProgram, search: bool) -> (usize, Vec<String>) {
+        let mut found = Vec::new();
+        let mut errors = Vec::new();
+        match inst::scrape_homepage(&self.client, p).await {
+            Ok(s) => inst::merge(&mut found, s),
+            Err(e) => errors.push(format!("homepage: {e}")),
+        }
+        if search && !found.iter().any(|s| s.likely_official) {
+            let wait = {
+                let mut next = self.next_search.lock().unwrap();
+                let now = Instant::now();
+                let start = (*next).max(now);
+                *next = start + crate::sources::config::github_search_spacing();
+                start - now
+            };
+            tokio::time::sleep(wait).await;
+            match inst::search_github(&self.client, p).await {
+                Ok(s) => inst::merge(&mut found, s),
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        let n = found.len();
+        self.state.lock().unwrap().found.insert(p.key.clone(), found);
+        self.persist();
+        self.notify();
+        (n, errors)
+    }
+
+    /// Called from the worker thread after every change (e.g. to request a
+    /// repaint).
+    pub fn set_on_change(&self, f: impl Fn() + Send + 'static) {
+        *self.on_change.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    pub fn search(&self, os: Os, query: &str) -> Vec<CatalogEntry> {
+        catalog::search(&self.catalog, os, query).into_iter().cloned().collect()
+    }
+
+    /// Saves front-end preferences (merged into what is stored; a `null`
+    /// value removes the key).
+    pub fn set_ui(&self, values: BTreeMap<String, serde_json::Value>) {
+        {
+            let mut s = self.state.lock().unwrap();
+            for (k, v) in values {
+                if v.is_null() {
+                    s.ui.remove(&k);
+                } else {
+                    s.ui.insert(k, v);
+                }
+            }
+        }
+        self.persist();
+        self.notify();
+    }
+
+    /// Whether adding an app checks it for updates right away (default on;
+    /// tests turn it off to stay offline).
+    pub fn set_auto_check(&self, on: bool) {
+        self.auto_check.store(on, Ordering::SeqCst);
+    }
+
+    /// Icon URL for a catalog entry: its `icon:`, else its repo owner's avatar.
+    pub fn entry_icon_url(&self, e: &CatalogEntry) -> Option<String> {
+        icons::icon_url(e.icon.as_deref(), e.releases_url.as_deref().unwrap_or(""))
+    }
+
+    /// Icon URL for a repo (a tracked app's URL or a suggestion): the
+    /// catalog's icon for that repo, else the owner's avatar.
+    pub fn repo_icon_url(&self, repo_url: &str) -> Option<String> {
+        let explicit = inst::repo_root(repo_url).and_then(|r| self.catalog_icons.get(&r.to_lowercase()).cloned());
+        icons::icon_url(explicit.as_deref(), repo_url)
+    }
+
+    /// The decoded icon at `url`, for native front ends. Returns `None` while
+    /// it downloads (the UI is notified when it's ready) or if it failed.
+    pub fn icon(&self, url: &str) -> Option<Icon> {
+        let me = self.clone();
+        self.icons.get(url, &self.rt, &self.client, Arc::new(move || me.notify()))
+    }
+
+    pub fn is_tracked(&self, entry: &CatalogEntry, os: Os) -> bool {
+        app_from_entry(entry, os)
+            .map(|a| self.state.lock().unwrap().apps.iter().any(|t| t.url == a.url && t.platform == os))
+            .unwrap_or(false)
+    }
+
+    fn notify(&self) {
+        self.state.lock().unwrap().generation += 1;
+        if let Some(f) = self.on_change.lock().unwrap().as_ref() {
+            f();
+        }
+    }
+
+    fn persist(&self) {
+        let s = self.state.lock().unwrap();
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), found: s.found.clone(), schema: STORE_SCHEMA };
+        drop(s);
+        if let Err(e) = store.save(&self.path) {
+            self.set_status(format!("Couldn't save: {e}"));
+        }
+    }
+
+    fn set_status(&self, msg: String) {
+        self.state.lock().unwrap().status = msg;
+        self.notify();
+    }
+
+    fn job<F>(&self, f: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.state.lock().unwrap().busy += 1;
+        self.notify();
+        let me = self.clone();
+        self.rt.spawn(async move {
+            f.await;
+            me.state.lock().unwrap().busy -= 1;
+            me.notify();
+        });
+    }
+
+    /// Applies `f` to the tracked apps, then saves and notifies.
+    pub fn update_apps(&self, f: impl FnOnce(&mut Vec<App>)) {
+        f(&mut self.state.lock().unwrap().apps);
+        self.persist();
+        self.notify();
+    }
+
+    /// Adds a catalog entry for `os` and checks it right away.
+    pub fn add_entry(&self, entry: &CatalogEntry, os: Os) {
+        match app_from_entry(entry, os) {
+            Ok(app) => self.add_app(app),
+            Err(e) => self.set_status(e.to_string()),
+        }
+    }
+
+    /// Adds every given catalog entry not tracked yet. Returns how many.
+    pub fn add_entries(&self, entries: &[CatalogEntry], os: Os) -> usize {
+        let todo: Vec<&CatalogEntry> = entries.iter().filter(|e| !self.is_tracked(e, os)).collect();
+        for e in &todo {
+            self.add_entry(e, os);
+        }
+        if entries.len() > 1 {
+            self.set_status(format!("Added {} apps ({} already tracked)", todo.len(), entries.len() - todo.len()));
+        }
+        todo.len()
+    }
+
+    pub fn add_url(&self, url: &str, os: Os) {
+        match app_from_url(url, os) {
+            Ok(app) => self.add_app(app),
+            Err(e) => self.set_status(e.to_string()),
+        }
+    }
+
+    fn add_app(&self, app: App) {
+        let id = (app.url.clone(), app.platform);
+        {
+            let mut s = self.state.lock().unwrap();
+            if s.apps.iter().any(|a| (a.url.clone(), a.platform) == id) {
+                s.status = format!("{} is already tracked", app.name);
+                return;
+            }
+            s.status = format!("Added {}", app.name);
+            let guessed = library::guess_app_local(&app, &self.catalog);
+            let set = s.tags.entry(tag_key_app(&app.url, app.platform)).or_default();
+            set.apply_guess(guessed);
+            let mut app = app;
+            app.categories = set.tags.iter().cloned().collect();
+            s.apps.push(app);
+        }
+        self.persist();
+        self.refresh_installed();
+        if self.auto_check.load(Ordering::SeqCst) {
+            self.check(Some(id));
+        }
+    }
+
+    pub fn remove(&self, url: &str, os: Os) {
+        self.remove_many(&[(url.to_string(), os)]);
+    }
+
+    /// Stops tracking every given app (`(url, platform)` pairs).
+    pub fn remove_many(&self, ids: &[(String, Os)]) {
+        let removed = {
+            let mut s = self.state.lock().unwrap();
+            let before = s.apps.len();
+            s.apps.retain(|a| !ids.iter().any(|(u, o)| &a.url == u && a.platform == *o));
+            for (u, o) in ids {
+                s.tags.remove(&tag_key_app(u, *o));
+            }
+            before - s.apps.len()
+        };
+        self.persist();
+        if ids.len() > 1 {
+            self.set_status(format!("Removed {removed} apps"));
+        } else {
+            self.notify();
+        }
+    }
+
+    /// Checks one app (`Some((url, os))`) or all of them.
+    pub fn check(&self, only: Option<(String, Os)>) {
+        self.check_many(only.map(|id| vec![id]));
+    }
+
+    /// Checks the given apps (`(url, platform)` pairs), or all with `None`.
+    pub fn check_many(&self, only: Option<Vec<(String, Os)>>) {
+        let me = self.clone();
+        self.job(async move {
+            let apps: Vec<App> = me
+                .snapshot()
+                .apps
+                .into_iter()
+                .filter(|a| only.as_ref().is_none_or(|ids| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)))
+                .collect();
+            let mut errors = Vec::new();
+            for mut app in apps {
+                match check_app(&me.client, &mut app, me.target).await {
+                    Ok(()) => {
+                        app.consecutive_failed_checks = 0;
+                        app.last_check_error = None;
+                        let mut s = me.state.lock().unwrap();
+                        if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
+                            *slot = app;
+                        }
+                    }
+                    Err(e) => {
+                        let mut s = me.state.lock().unwrap();
+                        if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
+                            slot.consecutive_failed_checks += 1;
+                            slot.last_check_error = Some(e.to_string());
+                        }
+                        errors.push(format!("{}: {e}", app.name));
+                    }
+                }
+                me.notify();
+            }
+            me.persist();
+            me.refresh_installed();
+            me.set_status(if errors.is_empty() {
+                "Up to date".into()
+            } else {
+                errors.join("; ")
+            });
+        });
+    }
+
+    /// Downloads the app's chosen asset; marks it installed at that version.
+    pub fn download(&self, url: &str, os: Os) {
+        let Some(app) = self.snapshot().apps.into_iter().find(|a| a.url == url && a.platform == os) else {
+            return;
+        };
+        let me = self.clone();
+        self.job(async move {
+            me.set_status(format!("Downloading {}…", app.name));
+            match me.download_one(&app).await {
+                Ok(path) => me.set_status(format!("Saved to {}", path.display())),
+                Err(e) => me.set_status(format!("{}: {e}", app.name)),
+            }
+        });
+    }
+
+    /// Downloads the newest release of each given app (`(url, platform)`
+    /// pairs) that has an update and a file for this platform, one at a time.
+    pub fn update_many(&self, ids: &[(String, Os)]) {
+        self.download_many_where(ids, true);
+    }
+
+    /// Downloads the newest release file of each given app that has one for
+    /// its platform, whether or not it is an update, one at a time.
+    pub fn download_many(&self, ids: &[(String, Os)]) {
+        self.download_many_where(ids, false);
+    }
+
+    fn download_many_where(&self, ids: &[(String, Os)], only_updates: bool) {
+        let apps: Vec<App> = self
+            .snapshot()
+            .apps
+            .into_iter()
+            .filter(|a| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o))
+            .collect();
+        let (todo, skipped): (Vec<App>, Vec<App>) =
+            apps.into_iter().partition(|a| (!only_updates || has_update(a)) && a.latest_asset.is_some());
+        let (what, why) = if only_updates { ("updates", "no update") } else { ("files", "no file for its platform") };
+        if todo.is_empty() {
+            return self.set_status(format!("Nothing to download: none of the {} selected apps has {what}", ids.len()));
+        }
+        let me = self.clone();
+        self.job(async move {
+            let total = todo.len();
+            let mut errors = Vec::new();
+            for (i, app) in todo.iter().enumerate() {
+                me.set_status(format!("Downloading {}/{total}: {}…", i + 1, app.name));
+                if let Err(e) = me.download_one(app).await {
+                    errors.push(format!("{}: {e}", app.name));
+                }
+            }
+            let mut msg = format!("Downloaded {} of {total} {what} to {}", total - errors.len(), downloads_dir().display());
+            if !skipped.is_empty() {
+                msg.push_str(&format!("; skipped {} with {why}", skipped.len()));
+            }
+            if !errors.is_empty() {
+                msg.push_str(&format!(" ({})", errors.join("; ")));
+            }
+            me.set_status(msg);
+        });
+    }
+
+    /// Downloads `app`'s chosen asset; marks it installed at that version if
+    /// the OS doesn't report it.
+    async fn download_one(&self, app: &App) -> anyhow::Result<PathBuf> {
+        let asset = app.latest_asset.as_ref().ok_or_else(|| anyhow!("no download for this platform"))?;
+        let (path, verified) = self.fetch_and_save(asset).await?;
+        // Only a portable file counts as being on this version once downloaded;
+        // an installer has to be run first (see `record_download`).
+        let kind = LaunchKind::of(app.latest_asset_info.as_ref().map(|i| i.kind));
+        self.record_download(app, &app.latest_version, path.clone(), kind, verified);
+        Ok(path)
+    }
+}
+
+/// What [`Backend::track_official_many`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BulkTrack {
+    /// Newly tracked.
+    pub linked: usize,
+    /// Already tracking their trusted repo.
+    pub already: usize,
+    /// No trusted suggestion (nothing, or only a homepage/search result
+    /// that isn't marked likely official).
+    pub skipped: usize,
+}
+
+/// A suggestion safe to track without the user looking at it.
+pub fn trusted(s: &RepoSuggestion) -> bool {
+    s.likely_official || matches!(s.origin, inst::SuggestionOrigin::Installer | inst::SuggestionOrigin::Catalog)
+}
+
+fn same_repo(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
+}
+
+fn finding_status(name: &str, n: usize, errors: &[String]) -> String {
+    let mut msg = format!("{n} possible repos for {name}");
+    if !errors.is_empty() {
+        msg = format!("{msg} ({})", errors.join("; "));
+    }
+    msg
+}
+
+/// Whether two version strings name the same release, ignoring a leading
+/// "v", packaging words and trailing ".0" parts (Windows often registers
+/// "0.102.3290.0" for the release tagged "v0.102.3290").
+pub fn same_release(installed: &str, latest: &str) -> bool {
+    if crate::version::installed_matches_remote(installed, latest) {
+        return true;
+    }
+    let trim = |v: &str| {
+        let mut parts: Vec<String> = crate::version::normalize_version_for_comparison(v)
+            .split('.')
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect();
+        while parts.len() > 1 && parts.last().is_some_and(|p| p == "0") {
+            parts.pop();
+        }
+        parts
+    };
+    let a = trim(installed);
+    !a.is_empty() && a == trim(latest)
+}
+
+/// Whether `app` shows an update badge.
+pub fn has_update(app: &App) -> bool {
+    !app.held
+        && !app.latest_version.is_empty()
+        && !app.installed_version.as_deref().is_some_and(|i| same_release(i, &app.latest_version))
+        && crate::version::is_updateable(
+            app.installed_version.as_deref(),
+            &app.latest_version,
+            app.skipped_version.as_deref(),
+            true,
+            app.track_only(),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_catalog_loads() {
+        let c = builtin_catalog();
+        assert!(catalog::search(&c, Os::Windows, "keepass").len() == 1);
+        assert!(catalog::search(&c, Os::Android, "").len() > 50);
+    }
+
+    #[test]
+    fn windows_versions_match_tags() {
+        assert!(same_release("0.102.3290.0", "v0.102.3290"));
+        assert!(same_release("32.1.0", "32.1.0"));
+        assert!(same_release("2.7.9", "2.7.9.0"));
+        assert!(same_release("v1.0", "1"));
+        assert!(!same_release("0.102.3290.0", "v0.102.3291"));
+        assert!(!same_release("32.1.0", "33.0.3"));
+        assert!(!same_release("1.0.1", "1.0.10"));
+        let mut a = app_from_url("https://github.com/microsoft/PowerToys", Os::Windows).unwrap();
+        a.installed_version = Some("0.102.3290.0".into());
+        a.latest_version = "v0.102.3290".into();
+        assert!(!has_update(&a));
+        a.latest_version = "v0.103.0".into();
+        assert!(has_update(&a));
+    }
+
+    #[test]
+    fn old_hold_moves_out_of_pinned_with_a_backup() {
+        let dir = std::env::temp_dir().join(format!("discoverium-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("apps.json");
+        let mut a = app_from_url("https://github.com/foo/bar", Os::Windows).unwrap();
+        a.pinned = true; // how the first desktop builds stored "Stay on this version"
+        let mut old = serde_json::to_value(Store { apps: vec![a], ..Default::default() }).unwrap();
+        old.as_object_mut().unwrap().remove("schema");
+        old["apps"][0].as_object_mut().unwrap().remove("held");
+        let text = serde_json::to_string(&old).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let s = Store::load(&path);
+        assert_eq!(s.schema, STORE_SCHEMA);
+        assert!(s.apps[0].held && !s.apps[0].pinned);
+        assert_eq!(std::fs::read_to_string(dir.join("apps.json.bak-v0")).unwrap(), text, "backed up as it was");
+        // Once saved as v2, pin-to-top is left alone.
+        let mut s2 = s.clone();
+        s2.apps[0].pinned = true;
+        s2.save(&path).unwrap();
+        let s3 = Store::load(&path);
+        assert!(s3.apps[0].pinned && s3.apps[0].held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upstream_setting_keys_and_defaults() {
+        let mut a = app_from_url("https://github.com/foo/bar", Os::Windows).unwrap();
+        assert!(settings_for(&a).fallback_to_older_releases, "upstream's form defaults it to on");
+        a.settings.insert("fallbackToOlderReleases".into(), false.into());
+        a.settings.insert("invertReleaseTitlesFilter".into(), true.into());
+        let s = settings_for(&a);
+        assert!(!s.fallback_to_older_releases && s.invert_release_title_filter);
+    }
+
+    fn backend_with(programs: Vec<InstalledProgram>) -> (Backend, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("discoverium-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let path = dir.join("apps.json");
+        let _ = std::fs::remove_file(&path);
+        let b = Backend::new(path.clone());
+        b.set_auto_check(false);
+        b.set_installed_provider(Arc::new(move || programs.clone()));
+        (b, dir)
+    }
+
+    #[test]
+    fn find_repo_skips_components_and_programs_with_a_repo_and_saves_results() {
+        let prog = |name: &str, publisher: Option<&str>| InstalledProgram {
+            name: name.into(),
+            key: name.into(),
+            publisher: publisher.map(String::from),
+            ..Default::default()
+        };
+        let (b, dir) = backend_with(vec![
+            prog("Microsoft Visual C++ 2015-2022 Redistributable (x64)", Some("Microsoft Corporation")),
+            prog("Realtek Audio Console", Some("Realtek Semiconductor Corp.")),
+            prog("OBS Studio", None), // the catalog knows its repo
+        ]);
+        b.find_repos_with(None, false);
+        let status = b.snapshot().status;
+        assert!(status.contains("Nothing to look up"), "{status}");
+        assert!(status.contains("skipped 1 that already have a repo and 2 Windows, driver and runtime components"), "{status}");
+        assert!(b.snapshot().finding.is_none());
+
+        // What a lookup finds is saved, so it survives a restart. (No
+        // homepage and no search: stays offline.)
+        let p = prog("Some Tool", None);
+        b.rt.block_on(b.find_for(&p, false));
+        let path = dir.join("apps.json");
+        assert!(Store::load(&path).found.contains_key("Some Tool"));
+        let again = Backend::new(path);
+        assert!(again.snapshot().found.contains_key("Some Tool"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_repos_per_program() {
+        let p = InstalledProgram {
+            name: "OBS Studio".into(),
+            version: Some("32.1.0".into()),
+            key: "OBS Studio".into(),
+            ..Default::default()
+        };
+        let (b, dir) = backend_with(vec![p]);
+        let os = Os::current();
+        let row = |b: &Backend| b.installed_rows("obs").remove(0);
+        assert_eq!(row(&b).suggestion.unwrap().url, "https://github.com/obsproject/obs-studio");
+        // Linking state is set synchronously; update checks run in the background.
+        b.link_installed("OBS Studio", "https://github.com/obsproject/obs-studio/releases");
+        b.link_installed("OBS Studio", "https://github.com/someone/obs-fork");
+        let r = row(&b);
+        assert_eq!(r.tracked.len(), 2);
+        assert!(r.tracked.iter().all(|t| t.picked));
+        assert_eq!(r.tracked[0].name, "OBS Studio");
+        assert_eq!(r.tracked[1].name, "OBS Studio (someone/obs-fork)");
+        let snap = b.snapshot();
+        assert!(snap.apps.iter().all(|a| a.installed_version.as_deref() == Some("32.1.0")));
+        b.remove("https://github.com/someone/obs-fork", os);
+        assert_eq!(row(&b).tracked.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_track_and_remove() {
+        let prog = |name: &str| InstalledProgram { name: name.into(), key: name.into(), version: Some("1.0".into()), ..Default::default() };
+        let (b, dir) = backend_with(vec![prog("OBS Studio"), prog("KeePassXC"), prog("Some Local Tool")]);
+        let keys: Vec<String> = ["OBS Studio", "KeePassXC", "Some Local Tool"].map(String::from).to_vec();
+        // The catalog knows the first two; the third has no trusted repo.
+        assert_eq!(b.track_official_many(&keys), BulkTrack { linked: 2, already: 0, skipped: 1 });
+        assert_eq!(b.snapshot().apps.len(), 2);
+        assert!(b.snapshot().status.contains("skipped 1"));
+        // Already tracked: nothing more to link.
+        assert_eq!(b.track_official_many(&keys), BulkTrack { linked: 0, already: 2, skipped: 1 });
+        let ids: Vec<(String, Os)> = b.snapshot().apps.iter().map(|a| (a.url.clone(), a.platform)).collect();
+        // Never checked, so no update and no file: nothing to download, no job started.
+        b.update_many(&ids);
+        assert!(b.snapshot().status.starts_with("Nothing to download"));
+        b.download_many(&ids);
+        assert!(b.snapshot().status.starts_with("Nothing to download"));
+        assert_eq!(b.snapshot().busy, 0);
+        b.remove_many(&ids);
+        assert!(b.snapshot().apps.is_empty());
+        // Add selected: skips what is tracked already.
+        let os = Os::current();
+        let found = b.search(os, "keepassxc");
+        assert_eq!(b.add_entries(&found, os), found.len());
+        assert_eq!(b.add_entries(&found, os), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_trusted_suggestions_are_bulk_tracked() {
+        use crate::installed::SuggestionOrigin as O;
+        let s = |origin, likely_official| RepoSuggestion { url: "https://github.com/a/b".into(), origin, likely_official, name: None, stars: None, description: None };
+        assert!(trusted(&s(O::Installer, false)));
+        assert!(trusted(&s(O::Catalog, false)));
+        assert!(trusted(&s(O::Homepage, true)));
+        assert!(!trusted(&s(O::Homepage, false)));
+        assert!(!trusted(&s(O::Search, false)));
+        assert!(same_repo("https://github.com/A/b/", "https://github.com/a/B"));
+    }
+
+    #[test]
+    fn app_from_entry_uses_source() {
+        let c = builtin_catalog();
+        let e = c.iter().find(|e| e.name == "KeePassXC").unwrap();
+        let a = app_from_entry(e, Os::Windows).unwrap();
+        assert_eq!(a.url, "https://github.com/keepassxreboot/keepassxc");
+        assert_eq!(a.author, "KeePassXC Team");
+    }
+}

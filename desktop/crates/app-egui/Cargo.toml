@@ -1,0 +1,19 @@
+[package]
+name = "app-egui"
+description = "Discoverium Desktop front-end prototype: egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "discoverium-egui"
+path = "src/main.rs"
+
+[dependencies]
+discoverium-core = { path = "../discoverium-core" }
+discoverium-platform = { path = "../discoverium-platform" }
+discoverium-tray = { path = "../discoverium-tray" }
+eframe = "0.38"
+
+[build-dependencies]
+embed-manifest = "1.4"

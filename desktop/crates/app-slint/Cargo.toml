@@ -1,0 +1,25 @@
+[package]
+name = "app-slint"
+description = "Discoverium Desktop front-end prototype: Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "discoverium-slint"
+path = "src/main.rs"
+
+[dependencies]
+discoverium-core = { path = "../discoverium-core" }
+discoverium-platform = { path = "../discoverium-platform" }
+discoverium-tray = { path = "../discoverium-tray" }
+slint = "1.9"
+
+# Another prototype in the workspace turns on yeslogic-fontconfig-sys's
+# `dlopen` feature; fontique must then be told too, or a whole-workspace
+# build fails to compile it. Harmless when Slint builds alone.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+embed-manifest = "1.4"

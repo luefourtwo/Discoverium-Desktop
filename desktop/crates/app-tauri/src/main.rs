@@ -1,0 +1,450 @@
+//! Discoverium Desktop: Tauri front-end prototype. The Svelte UI in `ui/`
+//! calls these commands; the shared core does the work.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use discoverium_core::catalog::CatalogEntry;
+use discoverium_core::model::App;
+use discoverium_core::service::{entry_tags, has_update, Backend, BulkTrack, DownloadedFile, InstalledRow, ManualProgram, Store, TagTarget, VersionList};
+use discoverium_core::tags::{Group, TagSet};
+use discoverium_core::target::Os;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager, State};
+
+#[derive(Serialize)]
+struct AppView {
+    #[serde(flatten)]
+    app: App,
+    has_update: bool,
+    icon_url: Option<String>,
+    tags: TagSet,
+}
+
+#[derive(Serialize)]
+struct InstalledView {
+    #[serde(flatten)]
+    row: InstalledRow,
+    icon_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SnapshotView {
+    apps: Vec<AppView>,
+    busy: usize,
+    status: String,
+    /// "Find repos for all" progress: [done, total].
+    finding: Option<(usize, usize)>,
+    groups: Vec<Group>,
+    /// [tag, count], most used first.
+    tag_counts: Vec<(String, usize)>,
+    manual: Vec<ManualProgram>,
+    /// Saved look (theme, accent, compact, …).
+    ui: BTreeMap<String, serde_json::Value>,
+    /// Version lists and last downloads, by "url|Os".
+    versions: BTreeMap<String, VersionList>,
+    downloads: BTreeMap<String, DownloadedFile>,
+    /// Which tokens are set (never the tokens) and the request proxy.
+    sources: discoverium_core::sources::config::SourceConfigView,
+}
+
+#[derive(Serialize)]
+struct EntryView {
+    #[serde(flatten)]
+    entry: CatalogEntry,
+    tracked: bool,
+    icon_url: Option<String>,
+    tags: BTreeSet<String>,
+}
+
+/// Appends an error from the web UI to `<local data>/Discoverium/logs/ui-errors.log`
+/// (on Windows `%LOCALAPPDATA%`), so a UI that silently stops can be diagnosed.
+#[tauri::command]
+fn log_ui_error(message: String) {
+    use std::io::Write;
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("Discoverium").join("logs");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("ui-errors.log");
+    // Keep it small: start over past 1 MB.
+    if std::fs::metadata(&path).map(|m| m.len() > 1 << 20).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let msg: String = message.chars().take(4000).collect();
+        let _ = writeln!(f, "[unix {when}] {msg}");
+    }
+}
+
+#[tauri::command]
+fn snapshot(b: State<'_, Backend>) -> SnapshotView {
+    let s = b.snapshot();
+    let tag_counts = s.tag_counts();
+    let apps = s
+        .apps
+        .iter()
+        .cloned()
+        .map(|app| AppView { has_update: has_update(&app), icon_url: b.repo_icon_url(&app.url), tags: s.app_tags(&app), app })
+        .collect();
+    SnapshotView {
+        apps,
+        busy: s.busy,
+        status: s.status,
+        finding: s.finding,
+        groups: s.groups,
+        tag_counts,
+        manual: s.manual,
+        ui: s.ui,
+        versions: s.versions,
+        downloads: s.downloads,
+        sources: s.sources,
+    }
+}
+
+/// Saves look settings (a null value removes one).
+#[tauri::command]
+fn set_ui(b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
+    b.set_ui(values);
+}
+
+#[tauri::command]
+fn current_platform(b: State<'_, Backend>) -> Os {
+    b.target().os
+}
+
+#[tauri::command]
+fn search(b: State<'_, Backend>, os: Os, query: String) -> Vec<EntryView> {
+    b.search(os, &query)
+        .into_iter()
+        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), icon_url: b.entry_icon_url(&entry), tags: entry_tags(&entry), entry })
+        .collect()
+}
+
+#[tauri::command]
+fn add_entry(b: State<'_, Backend>, os: Os, name: String) {
+    if let Some(e) = b.search(os, "").into_iter().find(|e| e.name == name) {
+        b.add_entry(&e, os);
+    }
+}
+
+#[tauri::command]
+fn add_url(b: State<'_, Backend>, os: Os, url: String) {
+    b.add_url(&url, os);
+}
+
+#[tauri::command]
+fn check(b: State<'_, Backend>, url: Option<String>, os: Option<Os>) {
+    b.check(url.zip(os));
+}
+
+/// Loads an app's releases (`more`: the next page) for choosing a version.
+#[tauri::command]
+fn load_versions(b: State<'_, Backend>, url: String, os: Os, more: bool) {
+    b.load_versions(&url, os, more);
+}
+
+/// Downloads exactly `version` (checksum checked). Installs nothing.
+#[tauri::command]
+fn download_version(b: State<'_, Backend>, url: String, os: Os, version: String) {
+    b.download_version(&url, os, &version);
+}
+
+/// Runs the downloaded installer, or shows the file in its folder.
+#[tauri::command]
+fn open_download(b: State<'_, Backend>, url: String, os: Os) -> Result<(), String> {
+    b.open_download(&url, os).map_err(|e| e.to_string())
+}
+
+/// Holds an app at its version (no update badge) or releases it.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    discoverium_platform::files::open_url(&url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_source_token(b: State<'_, Backend>, key: String, value: Option<String>) -> Result<(), String> {
+    b.set_source_token(&key, value.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_github_proxy(b: State<'_, Backend>, value: String) -> Result<(), String> {
+    b.set_github_proxy(&value).map_err(|e| e.to_string())
+}
+
+/// Remaining GitHub allowance with the typed token (or the saved one).
+#[tauri::command]
+async fn test_github_token(b: State<'_, Backend>, token: Option<String>) -> Result<discoverium_core::sources::config::RateLimit, String> {
+    b.test_github_token(token).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_hold(b: State<'_, Backend>, url: String, os: Os, hold: bool) {
+    b.set_hold(&url, os, hold);
+}
+
+#[tauri::command]
+fn download(b: State<'_, Backend>, url: String, os: Os) {
+    b.download(&url, os);
+}
+
+#[tauri::command]
+fn remove(b: State<'_, Backend>, url: String, os: Os) {
+    b.remove(&url, os);
+}
+
+#[tauri::command]
+fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledView> {
+    b.installed_rows(&query)
+        .into_iter()
+        .map(|row| {
+            let repo = row.tracked.first().map(|t| t.url.clone()).or_else(|| row.suggestion.as_ref().map(|s| s.url.clone()));
+            InstalledView { icon_url: repo.and_then(|u| b.repo_icon_url(&u)), row }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn refresh_installed(b: State<'_, Backend>) {
+    b.refresh_installed();
+}
+
+#[tauri::command]
+fn link_installed(b: State<'_, Backend>, key: String, url: String) {
+    b.link_installed(&key, url.trim());
+}
+
+#[tauri::command]
+fn find_repos(b: State<'_, Backend>, key: String) {
+    b.find_repos(&key);
+}
+
+#[tauri::command]
+fn find_repos_all(b: State<'_, Backend>) {
+    b.find_repos_all();
+}
+
+#[tauri::command]
+fn stop_finding(b: State<'_, Backend>) {
+    b.stop_finding();
+}
+
+/// One tracked app, as the UI names it in bulk calls.
+#[derive(serde::Deserialize)]
+struct AppId {
+    url: String,
+    os: Os,
+}
+
+fn ids(apps: Vec<AppId>) -> Vec<(String, Os)> {
+    apps.into_iter().map(|a| (a.url, a.os)).collect()
+}
+
+#[tauri::command]
+fn check_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.check_many(Some(ids(apps)));
+}
+
+#[tauri::command]
+fn update_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.update_many(&ids(apps));
+}
+
+#[tauri::command]
+fn download_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.download_many(&ids(apps));
+}
+
+#[tauri::command]
+fn remove_many(b: State<'_, Backend>, apps: Vec<AppId>) {
+    b.remove_many(&ids(apps));
+}
+
+#[tauri::command]
+fn add_entries(b: State<'_, Backend>, os: Os, names: Vec<String>) -> usize {
+    let entries: Vec<CatalogEntry> = b.search(os, "").into_iter().filter(|e| names.contains(&e.name)).collect();
+    b.add_entries(&entries, os)
+}
+
+#[tauri::command]
+fn find_repos_many(b: State<'_, Backend>, keys: Vec<String>, include_all: Option<bool>) {
+    b.find_repos_with(Some(keys), include_all.unwrap_or(false));
+}
+
+#[tauri::command]
+fn track_official_many(b: State<'_, Backend>, keys: Vec<String>) -> BulkTrack {
+    b.track_official_many(&keys)
+}
+
+#[tauri::command]
+fn add_tag(b: State<'_, Backend>, targets: Vec<TagTarget>, tag: String) -> usize {
+    b.add_tag(&targets, &tag)
+}
+
+#[tauri::command]
+fn remove_tag(b: State<'_, Backend>, targets: Vec<TagTarget>, tag: String) -> usize {
+    b.remove_tag(&targets, &tag)
+}
+
+#[tauri::command]
+fn guess_tags(b: State<'_, Backend>, targets: Vec<TagTarget>) {
+    b.guess_tags(&targets);
+}
+
+#[tauri::command]
+fn save_group(b: State<'_, Backend>, group: Group) {
+    b.save_group(group);
+}
+
+#[tauri::command]
+fn rename_group(b: State<'_, Backend>, old: String, new: String) {
+    b.rename_group(&old, &new);
+}
+
+#[tauri::command]
+fn delete_group(b: State<'_, Backend>, name: String) {
+    b.delete_group(&name);
+}
+
+#[tauri::command]
+fn add_manual(b: State<'_, Backend>, name: String, version: Option<String>, publisher: Option<String>, path: Option<String>) -> Option<String> {
+    b.add_manual(&name, version, publisher, path)
+}
+
+#[tauri::command]
+fn update_manual(b: State<'_, Backend>, program: ManualProgram) {
+    b.update_manual(program);
+}
+
+#[tauri::command]
+fn remove_manual(b: State<'_, Backend>, key: String) {
+    b.remove_manual(&key);
+}
+
+/// What "Pick .exe…" / "Pick folder…" found.
+#[derive(Serialize)]
+struct Picked {
+    path: String,
+    name: Option<String>,
+    version: Option<String>,
+    publisher: Option<String>,
+}
+
+/// Opens a native dialog (on a worker thread, so the window keeps painting).
+#[tauri::command]
+async fn pick_program(folder: bool) -> Option<Picked> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = if folder { discoverium_platform::files::pick_folder() } else { discoverium_platform::files::pick_exe() }?;
+        let info = if folder { Default::default() } else { discoverium_platform::files::exe_info(&path) };
+        Some(Picked { path: path.display().to_string(), name: info.name, version: info.version, publisher: info.publisher })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn main() {
+    // One running copy per data folder. A second launch asks this one to
+    // show its window (see the listener in setup) and exits.
+    let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
+    let backend = Backend::new(Store::default_path());
+    backend.set_installed_provider(discoverium_platform::installed::provider());
+    backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
+    backend.set_launcher(discoverium_platform::files::launcher());
+    backend.set_secret_store(discoverium_platform::secrets::store());
+    tauri::Builder::default()
+        .manage(backend.clone())
+        .setup(move |app| {
+            if let Some(lock) = instance {
+                let handle = app.handle().clone();
+                let _ = lock.listen(move || {
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        if let Some(w) = h.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    });
+                });
+                app.manage(lock);
+            }
+            let handle = app.handle().clone();
+            backend.set_on_change(move || {
+                let _ = handle.emit("changed", ());
+            });
+
+            let open = MenuItem::with_id(app, "open", "Open Discoverium", true, None::<&str>)?;
+            let check = MenuItem::with_id(app, "check", "Check for updates", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &check, &sep, &quit])?;
+            let b = backend.clone();
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Discoverium")
+                .menu(&menu)
+                .on_menu_event(move |app, ev| match ev.id.as_ref() {
+                    "open" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "check" => b.check(None),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            log_ui_error,
+            open_link,
+            set_source_token,
+            set_github_proxy,
+            test_github_token,
+            set_ui,
+            load_versions,
+            download_version,
+            open_download,
+            set_hold,
+            snapshot,
+            current_platform,
+            search,
+            add_entry,
+            add_url,
+            check,
+            download,
+            remove,
+            installed,
+            refresh_installed,
+            link_installed,
+            find_repos,
+            find_repos_all,
+            stop_finding,
+            check_many,
+            update_many,
+            download_many,
+            remove_many,
+            add_entries,
+            find_repos_many,
+            track_official_many,
+            add_tag,
+            remove_tag,
+            guess_tags,
+            save_group,
+            rename_group,
+            delete_group,
+            add_manual,
+            update_manual,
+            remove_manual,
+            pick_program
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
