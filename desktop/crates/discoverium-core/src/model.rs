@@ -29,6 +29,10 @@ pub struct Release {
     pub changelog: Option<String>,
     pub url: Option<String>,
     pub prerelease: bool,
+    /// Newer releases the title filter left out (upstream
+    /// `newerReleasesFilteredOut`), for Update health.
+    #[serde(default)]
+    pub newer_filtered_out: u32,
 }
 
 /// Name and author of an app as reported by a source.
@@ -70,6 +74,9 @@ pub struct App {
     /// Why the last check failed, if it did.
     #[serde(default)]
     pub last_check_error: Option<String>,
+    /// What Update health looks at, and whether it is ignored.
+    #[serde(default)]
+    pub health: HealthState,
     pub disabled: bool,
     pub categories: Vec<String>,
     /// Source-specific and common settings (upstream `additionalSettings`).
@@ -94,5 +101,41 @@ impl App {
 
     pub fn track_only(&self) -> bool {
         self.setting_bool("trackOnly")
+    }
+}
+
+/// Update health bookkeeping for an app (upstream keeps these on the app:
+/// `latestVersionChangedAt`, `isArchived`, `newerReleasesFilteredOut`,
+/// `updateHealthEnabled`, `updateHealthDismissedVersion`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HealthState {
+    /// When the latest version last changed (first check counts).
+    pub latest_version_changed_at: Option<DateTime<Utc>>,
+    /// Whether the source says the repo is archived (or disabled).
+    pub is_archived: Option<bool>,
+    /// When `is_archived` was last asked (it costs a request).
+    pub archived_checked_at: Option<DateTime<Utc>>,
+    pub newer_releases_filtered_out: Option<u32>,
+    /// Files that fit this platform equally well (more than one means the
+    /// pick may be wrong).
+    pub latest_candidates: u32,
+    /// False: ignored permanently.
+    pub enabled: bool,
+    /// Ignored while the latest version is this one.
+    pub dismissed_version: Option<String>,
+}
+
+impl Default for HealthState {
+    fn default() -> Self {
+        HealthState {
+            latest_version_changed_at: None,
+            is_archived: None,
+            archived_checked_at: None,
+            newer_releases_filtered_out: None,
+            latest_candidates: 0,
+            enabled: true,
+            dismissed_version: None,
+        }
     }
 }

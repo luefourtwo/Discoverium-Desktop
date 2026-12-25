@@ -256,6 +256,16 @@ pub fn best_asset<'a>(
         .map(|(_, a, i)| (a, i))
 }
 
+/// How many files fit the target as well as the best one (ties at the top
+/// score). More than one means the pick may not be the file the user wants.
+pub fn top_candidates(assets: &[(String, String)], target: Target, preferred: &[PackageKind]) -> usize {
+    let scores: Vec<_> = assets
+        .iter()
+        .filter_map(|a| score_asset(&classify_asset(&a.0)?, target, preferred))
+        .collect();
+    scores.iter().max().map_or(0, |top| scores.iter().filter(|s| *s == top).count())
+}
+
 /// Default package-kind preference per OS: installers that can run silently
 /// first, then portable builds.
 pub fn default_preference(os: Os) -> Vec<PackageKind> {
@@ -274,6 +284,16 @@ mod tests {
 
     fn t(os: Os, arch: Arch) -> Target {
         Target { os, arch }
+    }
+
+    #[test]
+    fn counts_equally_good_files() {
+        let pairs = |names: &[&str]| names.iter().map(|n| (n.to_string(), format!("https://x/{n}"))).collect::<Vec<_>>();
+        let t = t(Os::Windows, Arch::X64);
+        let pref = default_preference(Os::Windows);
+        assert_eq!(top_candidates(&pairs(&["PowerToysSetup-x64.exe", "PowerToysUserSetup-x64.exe", "PowerToysSetup-arm64.exe"]), t, &pref), 2);
+        assert_eq!(top_candidates(&pairs(&["app-x64.msi", "app-x64.exe"]), t, &pref), 1);
+        assert_eq!(top_candidates(&pairs(&["notes.txt"]), t, &pref), 0);
     }
 
     #[test]

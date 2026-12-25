@@ -120,6 +120,29 @@
     if (m) manualForm = { key: m.key, name: m.name, version: m.version ?? "", publisher: m.publisher ?? "", path: m.path ?? "" };
   }
 
+  // Update health (upstream's page). Global thresholds are saved with the
+  // look under upstream's keys; the core works out each app's report.
+  const hasHealthIssue = (a) => !!a.health_report && !a.health_report.ignored && a.health_report.reasons.length > 0;
+  const HEALTH_DAYS = [0, 30, 60, 90, 180, 365, 730];
+  const HEALTH_COUNTS = [0, 1, 2, 3, 5, 8, 10, 15, 20];
+  // [global key, default, per-app key, label, options (null = on/off), unit]
+  const HEALTH_CHECKS = [
+    ["updateHealthStaleReleaseDays", 180, "updateHealthStaleRelease", "Flag apps whose latest release is older than", HEALTH_DAYS, "days"],
+    ["updateHealthStaleVersionDays", 180, "updateHealthStaleVersion", "Flag apps that have not been updated in", HEALTH_DAYS, "days"],
+    ["updateHealthFailedChecksCount", 5, "updateHealthFailedChecks", "Flag apps after this many failed checks", HEALTH_COUNTS, "checks"],
+    ["updateHealthArchivedEnabled", true, "updateHealthArchived", "Flag archived sources (GitHub, GitLab, Codeberg)", null],
+    ["updateHealthFilteredReleasesCount", 5, "updateHealthFilteredReleases", "Flag apps with this many newer releases hidden by filters", HEALTH_COUNTS, "releases"],
+    ["updateHealthMissingCertHashEnabled", false, "updateHealthMissingCertHash", "Flag apps whose file has no published checksum", null],
+    ["updateHealthMultipleApksEnabled", false, "updateHealthMultipleApks", "Flag apps where more than one file fits equally well", null],
+  ];
+  const healthGlobal = (key, def) => ui[key] ?? def;
+  const healthUnit = (n, unit) => (n < 1 ? "Off" : `${n} ${n === 1 ? unit.replace(/s$/, "") : unit}`);
+  let healthApps = $derived(snap.apps.filter((a) => !a.health_report?.hidden));
+  let healthFlagged = $derived(healthApps.filter(hasHealthIssue).sort((x, y) => x.name.localeCompare(y.name)));
+  let healthIgnored = $derived(healthApps.filter((a) => a.health_report?.ignored).sort((x, y) => x.name.localeCompare(y.name)));
+  const healthIgnore = (apps, how) => invoke("set_health_ignore", { apps: apps.map((a) => ({ url: a.url, os: a.platform })), how });
+  const setAppSetting = (app, key, value) => invoke("set_app_settings", { apps: [{ url: app.url, os: app.platform }], values: { [key]: value } });
+
   // "Show" filters, per tab, saved with the look (ui.show_apps, …). Picked
   // chips combine with "or"; the row combines with the text and tag filters.
   const SHOW = {
@@ -129,6 +152,7 @@
       ["notinstalled", "Not installed", (a) => !a.installed_version],
       ["held", "Held", (a) => !!a.held],
       ["failed", "Check failed", (a) => (a.consecutive_failed_checks ?? 0) > 0],
+      ["health", "Health issue", (a) => hasHealthIssue(a)],
     ],
     installed: [
       ["tracked", "Tracked", (p) => p.tracked.length > 0],
@@ -146,6 +170,7 @@
     found: "Not tracked yet, but a possible repo is known",
     norepo: "Find repo ran and found nothing, and it isn't tracked",
     failed: "The last update check failed",
+    health: "Update health flagged it: it may have quietly stopped updating",
   };
   const showOn = (t) => ui[`show_${t}`] ?? [];
   const passes = (t, x) => { const on = showOn(t); return !on.length || SHOW[t].some(([k, , test]) => on.includes(k) && test(x)); };
@@ -431,6 +456,7 @@
     <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
     <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
     <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
+    <button class:active={tab === "health"} title="Apps that may have quietly stopped updating" onclick={() => (tab = "health")}>Update health{#if healthFlagged.length} <span class="badge warnbadge">{healthFlagged.length}</span>{/if}</button>
     <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => (tab = "settings")}>⚙</button>
   </header>
 
@@ -490,6 +516,7 @@
                   <td>
                     {#if app.has_update}<span class="accent">{app.latest_version} <span class="badge">update</span></span>
                     {:else}{app.latest_version || "…"}{/if}
+                    {#if (ui.showUpdateHealthIndicator ?? true) && hasHealthIssue(app)}<span class="badge warnbadge" title={app.health_report.labels.join("\n")}>health</span>{/if}
                   </td>
                   <td class="actions wrap">
                     <button onclick={(e) => { e.stopPropagation(); invoke("check", { url: app.url, os: app.platform }); }}>Check</button>
@@ -641,6 +668,54 @@
             {/each}
           </tbody>
         </table>
+      {:else if tab === "health"}
+        <div class="settings">
+          <h2>Update health</h2>
+          <p class="muted">Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.</p>
+          <div class="healthset">
+            {#each HEALTH_CHECKS as [key, def, , text, opts, unit] (key)}
+              <label>{text}
+                {#if opts}
+                  <select value={String(healthGlobal(key, def))} onchange={(e) => setUi({ [key]: Number(e.currentTarget.value) })}>
+                    {#each opts as n (n)}<option value={String(n)}>{healthUnit(n, unit)}</option>{/each}
+                  </select>
+                {:else}
+                  <input type="checkbox" checked={!!healthGlobal(key, def)} onchange={(e) => setUi({ [key]: e.currentTarget.checked })} />
+                {/if}
+              </label>
+            {/each}
+            <label>Show an indicator in the app list <input type="checkbox" checked={ui.showUpdateHealthIndicator ?? true} onchange={(e) => setUi({ showUpdateHealthIndicator: e.currentTarget.checked })} /></label>
+            <label>Hide non-installed apps <input type="checkbox" checked={!!ui.updateHealthHideNonInstalled} onchange={(e) => setUi({ updateHealthHideNonInstalled: e.currentTarget.checked })} /></label>
+          </div>
+          {#if !healthFlagged.length && !healthIgnored.length}
+            <p class="muted">No update health issues detected.</p>
+          {/if}
+          {#if healthFlagged.length}
+            <h3>Detected apps ({healthFlagged.length})
+              <button class="mini" title="Hide these warnings until each app's latest version changes" onclick={() => healthIgnore(healthFlagged, "version")}>Ignore all for this version</button></h3>
+            {#each healthFlagged as app (app.url + app.platform)}
+              <div class="healthrow">
+                <div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b> <small class="muted">{app.author} · {app.latest_version || "…"}</small>
+                  <ul>{#each app.health_report.labels as l}<li>{l}</li>{/each}</ul></div></div>
+                <div class="actions wrap">
+                  <button onclick={() => { selected = [app.url, app.platform]; }}>Details</button>
+                  <button title="Hide these warnings until the latest version changes" onclick={() => healthIgnore([app], "version")}>Ignore for this version</button>
+                  <button onclick={() => healthIgnore([app], "always")}>Ignore permanently</button>
+                </div>
+              </div>
+            {/each}
+          {/if}
+          {#if healthIgnored.length}
+            <h3>Ignored apps ({healthIgnored.length})</h3>
+            {#each healthIgnored as app (app.url + app.platform)}
+              <div class="healthrow">
+                <div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br />
+                  <small class="muted">{app.health.enabled ? "Ignored for the current version" : "Ignored permanently"}</small></div></div>
+                <div class="actions"><button onclick={() => healthIgnore([app], "watch")}>Restore</button></div>
+              </div>
+            {/each}
+          {/if}
+        </div>
       {:else if tab === "settings"}
         <div class="settings">
           <h2>Settings</h2>
@@ -767,6 +842,33 @@
           <button class:active={versionsOpen} onclick={() => (versionsOpen ? (versionsOpen = false) : showVersions(detail))}>Versions</button>
           <button class="danger" onclick={() => { invoke("remove", { url: detail.url, os: detail.platform }); selected = null; }}>Remove</button>
         </div>
+        {#if detail.health_report}
+          {@const hr = detail.health_report}
+          {#if hr.reasons.length && !hr.ignored}
+            <div class="warn"><b>Update health</b>
+              <ul>{#each hr.labels as l}<li>{l}</li>{/each}</ul>
+              <button class="mini" onclick={() => healthIgnore([detail], "version")}>Ignore for this version</button>
+              <button class="mini" onclick={() => healthIgnore([detail], "always")}>Ignore permanently</button></div>
+          {:else if hr.ignored}
+            <div class="muted">Update health checks are ignored for this app ({detail.health.enabled ? "for the current version" : "permanently"}).
+              <button class="mini" onclick={() => healthIgnore([detail], "watch")}>Restore</button></div>
+          {/if}
+          <details class="healthover">
+            <summary>Update health settings for this app</summary>
+            {#each HEALTH_CHECKS as [key, def, over, text, opts, unit] (over)}
+              {@const cur = detail.settings?.[over] ?? ""}
+              {@const g = healthGlobal(key, def)}
+              <label>{text}
+                <select value={String(cur)} onchange={(e) => setAppSetting(detail, over, e.currentTarget.value || null)}>
+                  <option value="">Use global ({opts ? healthUnit(g, unit) : g ? "on" : "off"})</option>
+                  <option value="off">Off</option>
+                  {#if opts}{#each opts.filter((n) => n > 0) as n (n)}<option value={String(n)}>{healthUnit(n, unit)}</option>{/each}
+                  {:else}<option value="on">On</option>{/if}
+                </select>
+              </label>
+            {/each}
+          </details>
+        {/if}
         {#if detail.held}
           <div class="warn">Held at {detail.installed_version ?? "this version"}: no update badge, and "With updates" / "Update selected" skip it.
             <button class="mini" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: false })}>Release hold</button></div>
@@ -884,6 +986,13 @@
   .card.picked { border-color: var(--accent); }
   .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
   .tag.untagged { font-style: italic; }
+  .warnbadge { background: #c77d10; color: #fff; }
+  .healthset { display: grid; gap: 6px; max-width: 640px; }
+  .healthset label, .healthover label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .healthrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .healthrow ul, .warn ul { margin: 4px 0; padding-left: 18px; }
+  .healthover { margin: 8px 0; }
+  .healthover label { margin: 4px 0; font-size: 0.92em; }
   .empty { padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; margin: 8px 0; }
   .empty p { margin: 0 0 8px; color: var(--muted); }
   .groups { padding: 4px 8px; border-bottom: 1px solid var(--line); }

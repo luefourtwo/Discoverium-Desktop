@@ -59,6 +59,13 @@ pub trait Source: Send + Sync {
         settings: &CommonSettings,
     ) -> anyhow::Result<Release>;
 
+    /// Whether the source says the project is archived (read-only) or
+    /// disabled; `None` when it can't tell. Costs a request, so callers ask
+    /// sparingly (Update health).
+    async fn archived(&self, _client: &reqwest::Client, _standard_url: &Url) -> anyhow::Result<Option<bool>> {
+        Ok(None)
+    }
+
     /// One page (from 1) of releases, newest first, pre-releases included
     /// and marked, for picking a version. Sources that can't list releases
     /// return just the latest one.

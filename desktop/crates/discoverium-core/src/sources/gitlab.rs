@@ -173,6 +173,18 @@ impl Source for GitLab {
         GitHub::pick(releases, settings)
     }
 
+    async fn archived(&self, client: &reqwest::Client, standard_url: &Url) -> anyhow::Result<Option<bool>> {
+        #[derive(Deserialize)]
+        struct Project {
+            #[serde(default)]
+            archived: bool,
+        }
+        let url = format!("https://{GITLAB}/api/v4/projects/{}", urlencode(&Self::project_path(standard_url)?));
+        let token = config::current().gitlab_token;
+        let p: Project = config::api_get(client, &url, GITLAB, token.as_deref(), Auth::PrivateToken, "GitLab").await?.json("Project")?;
+        Ok(Some(p.archived))
+    }
+
     async fn releases(&self, client: &reqwest::Client, standard_url: &Url, settings: &CommonSettings, page: u32) -> anyhow::Result<ReleasePage> {
         let raw = self.fetch(client, standard_url, VERSIONS_PER_PAGE, page.max(1)).await?;
         let more = raw.len() as u32 == VERSIONS_PER_PAGE;

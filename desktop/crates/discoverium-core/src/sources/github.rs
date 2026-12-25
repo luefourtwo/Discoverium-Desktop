@@ -54,6 +54,8 @@ impl GitHub {
     /// Picks the release to use from a newest-first list.
     pub(crate) fn pick(releases: Vec<GhRelease>, settings: &CommonSettings) -> anyhow::Result<Release> {
         let mut first_considered = true;
+        // Newer releases the title filter rejected (for Update health).
+        let mut filtered_out = 0u32;
         for r in releases {
             if r.draft || (r.prerelease && !settings.include_prereleases) {
                 continue;
@@ -64,6 +66,7 @@ impl GitHub {
             first_considered = false;
             let title = r.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| r.tag_name.clone());
             if !title_passes(&title, settings)? {
+                filtered_out += 1;
                 continue;
             }
             let version = match extract_version(
@@ -76,7 +79,9 @@ impl GitHub {
                 Err(_) if settings.fallback_to_older_releases => continue,
                 Err(e) => return Err(e.into()),
             };
-            return Ok(Self::to_release(r, version, title));
+            let mut release = Self::to_release(r, version, title);
+            release.newer_filtered_out = filtered_out;
+            return Ok(release);
         }
         bail!("no matching release found")
     }
@@ -98,6 +103,7 @@ impl GitHub {
             date: r.published_at,
             changelog: r.body,
             url: r.html_url,
+            newer_filtered_out: 0,
             prerelease: r.prerelease,
         }
     }
@@ -162,6 +168,19 @@ impl Source for GitHub {
     ) -> anyhow::Result<Release> {
         let releases = self.fetch(client, standard_url, 100, 1).await?;
         Self::pick(releases, settings)
+    }
+
+    async fn archived(&self, client: &reqwest::Client, standard_url: &Url) -> anyhow::Result<Option<bool>> {
+        #[derive(Deserialize)]
+        struct Repo {
+            #[serde(default)]
+            archived: bool,
+            #[serde(default)]
+            disabled: bool,
+        }
+        let (o, r) = Self::owner_repo(standard_url)?;
+        let repo: Repo = config::github_get(client, &format!("https://api.github.com/repos/{o}/{r}")).await?.json("Repo")?;
+        Ok(Some(repo.archived || repo.disabled))
     }
 
     async fn releases(

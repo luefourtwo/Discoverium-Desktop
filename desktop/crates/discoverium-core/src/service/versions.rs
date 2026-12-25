@@ -350,7 +350,7 @@ mod tests {
     }
 
     fn release(version: &str, pre: bool, assets: Vec<Asset>) -> Release {
-        Release { version: version.into(), title: None, assets, date: None, changelog: None, url: None, prerelease: pre }
+        Release { version: version.into(), title: None, assets, date: None, changelog: None, url: None, prerelease: pre, newer_filtered_out: 0 }
     }
 
     fn app() -> App {

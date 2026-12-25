@@ -21,6 +21,8 @@ struct AppView {
     has_update: bool,
     icon_url: Option<String>,
     tags: TagSet,
+    /// Update health: reasons, labels, ignored, hidden.
+    health_report: discoverium_core::health::Report,
 }
 
 #[derive(Serialize)]
@@ -89,7 +91,13 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         .apps
         .iter()
         .cloned()
-        .map(|app| AppView { has_update: has_update(&app), icon_url: b.repo_icon_url(&app.url), tags: s.app_tags(&app), app })
+        .map(|app| AppView {
+            has_update: has_update(&app),
+            icon_url: b.repo_icon_url(&app.url),
+            tags: s.app_tags(&app),
+            health_report: discoverium_core::health::report_now(&app, &s.ui),
+            app,
+        })
         .collect();
     SnapshotView {
         apps,
@@ -242,6 +250,18 @@ struct AppId {
 
 fn ids(apps: Vec<AppId>) -> Vec<(String, Os)> {
     apps.into_iter().map(|a| (a.url, a.os)).collect()
+}
+
+/// Sets per-app settings (Update health overrides, …); null or "" removes.
+#[tauri::command]
+fn set_app_settings(b: State<'_, Backend>, apps: Vec<AppId>, values: BTreeMap<String, serde_json::Value>) {
+    b.set_app_settings(&ids(apps), &values);
+}
+
+/// Update health: "version", "always" or "watch".
+#[tauri::command]
+fn set_health_ignore(b: State<'_, Backend>, apps: Vec<AppId>, how: discoverium_core::service::HealthIgnore) {
+    b.set_health_ignore(&ids(apps), how);
 }
 
 #[tauri::command]
@@ -428,6 +448,8 @@ fn main() {
             find_repos_all,
             stop_finding,
             check_many,
+            set_app_settings,
+            set_health_ignore,
             update_many,
             download_many,
             remove_many,

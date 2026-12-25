@@ -207,6 +207,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         held: false,
         consecutive_failed_checks: 0,
         last_check_error: None,
+        health: Default::default(),
         disabled: false,
         categories: vec![],
         settings: Default::default(),
@@ -225,15 +226,42 @@ pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) 
         .map(|a| (a.name.clone(), a.url.clone()))
         .collect();
     let target = Target { os: app.platform, ..target };
-    let pick = best_asset(&pairs, target, &default_preference(target.os));
+    let pref = default_preference(target.os);
+    let pick = best_asset(&pairs, target, &pref);
+    app.health.latest_candidates = crate::target::top_candidates(&pairs, target, &pref) as u32;
+    app.health.newer_releases_filtered_out = Some(release.newer_filtered_out);
+    let previous = std::mem::take(&mut app.latest_version);
     app.latest_asset = pick.as_ref().and_then(|(p, _)| release.assets.iter().find(|a| a.url == p.1).cloned());
     app.latest_asset_info = pick.map(|(_, i)| i);
     app.latest_version = release.version;
+    crate::health::record_version_change(app, &previous, Utc::now());
     app.release_date = release.date;
     app.changelog = release.changelog;
     app.release_url = release.url;
     app.last_update_check = Some(Utc::now());
     Ok(())
+}
+
+/// Asks the source whether the repo is archived, for Update health: only when
+/// that check is on for the app, and at most once a day (it costs a request).
+pub async fn refresh_archived(client: &reqwest::Client, app: &mut App, globals: &BTreeMap<String, serde_json::Value>) {
+    if !crate::health::config_for(app, globals).archived {
+        return;
+    }
+    let now = Utc::now();
+    if app.health.archived_checked_at.is_some_and(|t| now - t < chrono::Duration::hours(20)) {
+        return;
+    }
+    let Ok(url) = Url::parse(&app.url) else { return };
+    let all = sources::all();
+    let Some(source) = sources::for_url(&all, &url) else { return };
+    // A failed lookup leaves the last answer alone.
+    if let Ok(answer) = source.archived(client, &url).await {
+        if answer.is_some() {
+            app.health.is_archived = answer;
+        }
+        app.health.archived_checked_at = Some(now);
+    }
 }
 
 /// Downloads the chosen asset of `app` into `dir`; returns the file path.
@@ -248,6 +276,15 @@ pub async fn download(client: &reqwest::Client, app: &App, dir: &Path) -> anyhow
 
 pub fn downloads_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(std::env::temp_dir)
+}
+
+/// How [`Backend::set_health_ignore`] treats an app's warnings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HealthIgnore {
+    Version,
+    Always,
+    Watch,
 }
 
 /// What the UI shows. Cloned out of [`Backend`] each frame.
@@ -908,6 +945,39 @@ impl Backend {
         self.notify();
     }
 
+    /// Sets (or, with null, removes) per-app settings, such as Update health
+    /// overrides. Keys are upstream's `additionalSettings` names.
+    pub fn set_app_settings(&self, ids: &[(String, Os)], values: &BTreeMap<String, serde_json::Value>) {
+        self.update_apps(|apps| {
+            for a in apps.iter_mut().filter(|a| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)) {
+                for (k, v) in values {
+                    if v.is_null() || v.as_str() == Some("") {
+                        a.settings.remove(k);
+                    } else {
+                        a.settings.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        });
+    }
+
+    /// Update health: ignore the current version's warnings (`Version`),
+    /// ignore them for good (`Always`), or watch again (`Watch`).
+    pub fn set_health_ignore(&self, ids: &[(String, Os)], how: HealthIgnore) {
+        self.update_apps(|apps| {
+            for a in apps.iter_mut().filter(|a| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)) {
+                match how {
+                    HealthIgnore::Version => a.health.dismissed_version = Some(a.latest_version.clone()),
+                    HealthIgnore::Always => a.health.enabled = false,
+                    HealthIgnore::Watch => {
+                        a.health.enabled = true;
+                        a.health.dismissed_version = None;
+                    }
+                }
+            }
+        });
+    }
+
     /// Adds a catalog entry for `os` and checks it right away.
     pub fn add_entry(&self, entry: &CatalogEntry, os: Os) {
         match app_from_entry(entry, os) {
@@ -997,9 +1067,11 @@ impl Backend {
                 .filter(|a| only.as_ref().is_none_or(|ids| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)))
                 .collect();
             let mut errors = Vec::new();
+            let globals = me.state.lock().unwrap().ui.clone();
             for mut app in apps {
                 match check_app(&me.client, &mut app, me.target).await {
                     Ok(()) => {
+                        refresh_archived(&me.client, &mut app, &globals).await;
                         app.consecutive_failed_checks = 0;
                         app.last_check_error = None;
                         let mut s = me.state.lock().unwrap();
@@ -1010,7 +1082,9 @@ impl Backend {
                     Err(e) => {
                         let mut s = me.state.lock().unwrap();
                         if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
-                            slot.consecutive_failed_checks += 1;
+                            if crate::health::counts_as_failure(&e) {
+                                slot.consecutive_failed_checks += 1;
+                            }
                             slot.last_check_error = Some(e.to_string());
                         }
                         errors.push(format!("{}: {e}", app.name));
