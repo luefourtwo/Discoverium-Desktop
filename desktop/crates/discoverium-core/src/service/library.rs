@@ -458,10 +458,10 @@ mod tests {
         let counts = b.snapshot().tag_counts();
         assert!(counts.iter().any(|(t, n)| t == "game" && *n == 1), "{counts:?}");
         // Groups.
-        b.save_group(Group { name: "Games".into(), tags: ["game".to_string()].into(), match_all: true });
-        b.save_group(Group { name: "games".into(), tags: ["retro".to_string()].into(), match_all: false });
+        b.save_group(Group { name: "Games".into(), tags: ["game".to_string()].into(), match_all: true, untagged: false });
+        b.save_group(Group { name: "games".into(), tags: ["retro".to_string()].into(), match_all: false, untagged: false });
         assert_eq!(b.snapshot().groups.len(), 1);
-        b.save_group(Group { name: "Retro".into(), tags: ["retro".to_string()].into(), match_all: false });
+        b.save_group(Group { name: "Retro".into(), tags: ["retro".to_string()].into(), match_all: false, untagged: false });
         b.rename_group("Retro", "GAMES");
         assert!(b.snapshot().status.contains("already"));
         b.rename_group("Retro", "Old stuff");

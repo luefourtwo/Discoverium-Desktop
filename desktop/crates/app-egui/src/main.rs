@@ -168,7 +168,7 @@ impl DiscoveriumApp {
                 let mode = if g.match_all { "All" } else { "Any" };
                 let tags: Vec<&str> = g.tags.iter().map(String::as_str).collect();
                 if ui.selectable_label(on, format!("★ {}", g.name)).on_hover_text(format!("{mode} of: {}", tags.join(", "))).clicked() {
-                    self.filter = if on { TagFilter::default() } else { TagFilter { tags: g.tags.clone(), match_all: g.match_all } };
+                    self.filter = if on { TagFilter::default() } else { TagFilter { tags: g.tags.clone(), match_all: g.match_all, untagged: g.untagged } };
                 }
                 if ui.small_button("✎").on_hover_text("Rename").clicked() {
                     self.group_edit = Some((Some(g.name.clone()), g.name.clone()));
@@ -182,7 +182,7 @@ impl DiscoveriumApp {
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text("Group name").desired_width(120.0));
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.small_button("Save").clicked() || enter {
-                        let g = Group { name: name.clone(), tags: self.filter.tags.clone(), match_all: self.filter.match_all };
+                        let g = Group { name: name.clone(), tags: self.filter.tags.clone(), match_all: self.filter.match_all, untagged: self.filter.untagged };
                         self.backend.save_group(g);
                         self.group_edit = None;
                     } else if ui.small_button("Cancel").clicked() {

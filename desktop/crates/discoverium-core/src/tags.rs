@@ -66,6 +66,10 @@ pub struct Group {
     pub tags: BTreeSet<String>,
     /// Items must have every tag (true) or any of them (false).
     pub match_all: bool,
+    /// Also show items without any tag ("Untagged"). Kept apart from
+    /// `tags`, so it is never a real tag.
+    #[serde(default)]
+    pub untagged: bool,
 }
 
 /// A tag filter: which tags, and whether all or any must match. No tags
@@ -74,12 +78,21 @@ pub struct Group {
 pub struct TagFilter {
     pub tags: BTreeSet<String>,
     pub match_all: bool,
+    /// Also matches items without any tag.
+    #[serde(default)]
+    pub untagged: bool,
 }
 
 impl TagFilter {
+    /// No tags and no "Untagged" matches everything. "Untagged" adds items
+    /// without tags to whatever the tags match.
     pub fn matches(&self, tags: &BTreeSet<String>) -> bool {
-        if self.tags.is_empty() {
+        if self.tags.is_empty() && !self.untagged {
             true
+        } else if self.untagged && tags.is_empty() {
+            true
+        } else if self.tags.is_empty() {
+            false
         } else if self.match_all {
             self.tags.iter().all(|t| tags.contains(t))
         } else {
@@ -254,8 +267,17 @@ mod tests {
     fn filters() {
         let tags = set(&["game", "n64", "windows"]);
         assert!(TagFilter::default().matches(&tags));
-        assert!(TagFilter { tags: set(&["n64", "snes"]), match_all: false }.matches(&tags));
-        assert!(!TagFilter { tags: set(&["n64", "snes"]), match_all: true }.matches(&tags));
-        assert!(TagFilter { tags: set(&["n64", "game"]), match_all: true }.matches(&tags));
+        assert!(TagFilter { tags: set(&["n64", "snes"]), match_all: false, untagged: false }.matches(&tags));
+        assert!(!TagFilter { tags: set(&["n64", "snes"]), match_all: true, untagged: false }.matches(&tags));
+        assert!(TagFilter { tags: set(&["n64", "game"]), match_all: true, untagged: false }.matches(&tags));
+        let none = BTreeSet::new();
+        let untagged = TagFilter { untagged: true, ..Default::default() };
+        assert!(untagged.matches(&none) && !untagged.matches(&tags), "Untagged alone: only items without tags");
+        let all = TagFilter { tags: set(&["n64", "game", "snes"]), match_all: false, untagged: true };
+        assert!(all.matches(&tags) && all.matches(&none), "All (every tag + Untagged, any): everything");
+        assert!(TagFilter { tags: set(&["snes"]), match_all: true, untagged: true }.matches(&none));
+        assert!(!TagFilter { tags: set(&["snes"]), match_all: true, untagged: true }.matches(&tags));
+        let g: Group = serde_json::from_str(r#"{"name":"Old","tags":["game"],"match_all":true}"#).unwrap();
+        assert!(!g.untagged, "groups saved before Untagged load without it");
     }
 }

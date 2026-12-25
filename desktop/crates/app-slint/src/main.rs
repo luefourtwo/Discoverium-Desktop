@@ -1406,7 +1406,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 st.active_group = None;
                 st.library_filter = TagFilter::default();
             } else if let Some(g) = st.backend.snapshot().groups.into_iter().find(|g| g.name == name.as_str()) {
-                st.library_filter = TagFilter { tags: g.tags, match_all: g.match_all };
+                st.library_filter = TagFilter { tags: g.tags, match_all: g.match_all, untagged: g.untagged };
                 st.active_group = Some(g.name);
             }
             drop(st);
@@ -1425,6 +1425,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 name: name.to_owned(),
                 tags: st.library_filter.tags.clone(),
                 match_all: st.library_filter.match_all,
+                untagged: st.library_filter.untagged,
             });
             st.active_group = Some(name.to_owned());
             true

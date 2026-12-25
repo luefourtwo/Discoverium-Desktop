@@ -431,7 +431,7 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
                 s.active_group = None;
                 s.library_filter = TagFilter::default();
             } else if let Some(g) = s.snap.groups.iter().find(|g| g.name == name) {
-                s.library_filter = TagFilter { tags: g.tags.clone(), match_all: g.match_all };
+                s.library_filter = TagFilter { tags: g.tags.clone(), match_all: g.match_all, untagged: g.untagged };
                 s.active_group = Some(name);
             }
         }
@@ -463,6 +463,7 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
                             name: name.to_string(),
                             tags: s.library_filter.tags.clone(),
                             match_all: s.library_filter.match_all,
+                            untagged: s.library_filter.untagged,
                         });
                         s.active_group = Some(name.to_string());
                     }

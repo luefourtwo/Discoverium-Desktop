@@ -1,6 +1,7 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { emptyFilter, filterActive, groupFor, matches, selectAll, selectNone, tagCounts, toggleTag, toggleUntagged, visibleTags } from "./filters.js";
   import { onMount } from "svelte";
 
   // Send uncaught UI errors to the app's log (logs/ui-errors.log).
@@ -76,15 +77,10 @@
   const sameRepo = (a, b) => a.toLowerCase().replace(/\/$/, "") === b.toLowerCase().replace(/\/$/, "");
   const isTracked = (p, url) => p.tracked.some((t) => sameRepo(t.url, url));
   // Tags. One filter for Apps and Installed (groups apply it), one for Search.
-  let filter = $state({ tags: [], match_all: false });
-  let searchFilter = $state({ tags: [], match_all: false });
-  const matches = (tags, f) =>
-    !f.tags.length || (f.match_all ? f.tags.every((t) => tags.includes(t)) : f.tags.some((t) => tags.includes(t)));
-  const toggleTag = (f, t) => ({ ...f, tags: f.tags.includes(t) ? f.tags.filter((x) => x !== t) : [...f.tags, t] });
-  const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
-  let activeGroup = $derived(
-    (snap.groups ?? []).find((g) => filter.tags.length && sameSet(g.tags, filter.tags) && g.match_all === filter.match_all)?.name ?? null,
-  );
+  let filter = $state(emptyFilter());
+  let searchFilter = $state(emptyFilter());
+  let activeGroup = $derived(groupFor(snap.groups ?? [], filter));
+  let tagsExpanded = $state({}); // tab -> true when the long tag row is open
   let groupEdit = $state(null); // { old: name | null, name }
   let tagInputFor = $state(null); // row key with an open "+ tag" box
   let tagText = $state("");
@@ -97,7 +93,7 @@
   function saveGroup() {
     if (!groupEdit?.name.trim()) return;
     if (groupEdit.old) invoke("rename_group", { old: groupEdit.old, new: groupEdit.name });
-    else invoke("save_group", { group: { name: groupEdit.name, tags: filter.tags, match_all: filter.match_all } });
+    else invoke("save_group", { group: { name: groupEdit.name, tags: filter.tags, match_all: filter.match_all, untagged: !!filter.untagged } });
     groupEdit = null;
   }
 
@@ -167,15 +163,14 @@
   let shownResults = $derived(resultsBase.filter((e) => passes("search", e)));
   function clearFilters(t) {
     setUi({ [`show_${t}`]: null });
-    if (t === "search") { searchFilter = { tags: [], match_all: searchFilter.match_all }; }
-    else filter = { tags: [], match_all: filter.match_all };
+    if (t === "search") searchFilter = selectNone(searchFilter);
+    else filter = selectNone(filter);
     if (t === "installed" && installedQuery) { installedQuery = ""; loadInstalled(); }
   }
-  let searchCounts = $derived.by(() => {
-    const c = {};
-    for (const e of results) for (const t of e.tags ?? []) c[t] = (c[t] ?? 0) + 1;
-    return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  });
+  // Tag counts per tab, before any filter, so All picks every tag there.
+  let appTags = $derived(tagCounts(snap.apps, (a) => a.tags?.tags ?? []));
+  let installedTags = $derived(tagCounts(installed, (p) => p.tags?.tags ?? []));
+  let searchTags = $derived(tagCounts(results, (e) => e.tags ?? []));
 
   // Selections, kept by key across filters and refreshes. Keys that vanish
   // from the lists are dropped.
@@ -341,7 +336,7 @@
       {:else}
         <span class="group" class:on={activeGroup === g.name}>
           <button class="chipbtn" title={`${g.match_all ? "All" : "Any"} of: ${g.tags.join(", ")}`}
-            onclick={() => (filter = activeGroup === g.name ? { tags: [], match_all: false } : { tags: [...g.tags], match_all: g.match_all })}>
+            onclick={() => (filter = activeGroup === g.name ? emptyFilter() : { tags: [...g.tags], match_all: g.match_all, untagged: !!g.untagged })}>
             ★ {g.name}
           </button>
           <button class="x" title="Rename" onclick={() => (groupEdit = { old: g.name, name: g.name })}>✎</button>
@@ -355,7 +350,7 @@
       <input class="small" placeholder="Group name" bind:value={groupEdit.name} onkeydown={(e) => e.key === "Enter" && saveGroup()} />
       <button class="mini primary" onclick={saveGroup}>Save</button>
       <button class="mini" onclick={() => (groupEdit = null)}>Cancel</button>
-    {:else if filter.tags.length && !activeGroup}
+    {:else if filterActive(filter) && !activeGroup}
       <button class="mini" onclick={() => (groupEdit = { old: null, name: "" })}>+ Save filter as group</button>
     {/if}
   </div>
@@ -381,22 +376,35 @@
   </div>
 {/snippet}
 
-{#snippet tagFilterBar(counts, f, set)}
+{#snippet tagFilterBar(tab, info, f, set)}
+  {@const limit = 24}
+  {@const shownTags = visibleTags(info.counts, f, limit, tagsExpanded[tab])}
   <div class="tagbar">
     <span class="muted">Tags</span>
-    {#each counts as [t, n] (t)}
+    {#if info.counts.length || info.untagged}
+      <button class="mini" title="Pick every tag here (and Untagged), then click off the ones you don't want"
+        onclick={() => set(selectAll(info))}>All</button>
+      <button class="mini" title="Clear the tag filter (Show and text filters stay)" disabled={!filterActive(f)} onclick={() => set(selectNone(f))}>None</button>
+    {/if}
+    {#each shownTags as [t, n] (t)}
       <button class="tag" class:on={f.tags.includes(t)} onclick={() => set(toggleTag(f, t))}>{t} <small>{n}</small></button>
     {:else}
       <small class="muted">no tags yet</small>
     {/each}
-    {#if f.tags.length}
+    {#if info.counts.length > limit}
+      <button class="mini" onclick={() => (tagsExpanded = { ...tagsExpanded, [tab]: !tagsExpanded[tab] })}>
+        {tagsExpanded[tab] ? "Fewer" : `+${info.counts.length - shownTags.length} more`}</button>
+    {/if}
+    {#if info.untagged}
+      <button class="tag untagged" class:on={!!f.untagged} title="Items without any tag" onclick={() => set(toggleUntagged(f))}>Untagged <small>{info.untagged}</small></button>
+    {/if}
+    {#if f.tags.length > 1}
       <button class="mini" title="Switch between items with all of the picked tags and items with any of them"
         onclick={() => set({ ...f, match_all: !f.match_all })}>{f.match_all ? "All of these" : "Any of these"}</button>
-      <button class="mini" onclick={() => set({ tags: [], match_all: f.match_all })}>Clear</button>
     {/if}
+    {#if filterActive(f)}<small class="muted nowrap">{f.tags.length + (f.untagged ? 1 : 0)} picked</small>{/if}
   </div>
 {/snippet}
-
 {#snippet tagChips(ts, target, rowKey)}
   <div class="chips">
     {#each ts?.tags ?? [] as t (t)}
@@ -436,8 +444,8 @@
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
         </div>
         {@render groupsBar()}
-        {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
-        {@render showBar("apps", appsBase, filter.tags.length > 0)}
+        {@render tagFilterBar("apps", appTags, filter, (f) => (filter = f))}
+        {@render showBar("apps", appsBase, filterActive(filter))}
         {#if snap.apps.length === 0}
           <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub, GitLab or Codeberg URL above.</p>
         {:else}
@@ -529,10 +537,10 @@
           </div>
         {/if}
         {@render groupsBar()}
-        {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
-        {@render showBar("installed", installedBase, filter.tags.length > 0 || !!installedQuery)}
+        {@render tagFilterBar("installed", installedTags, filter, (f) => (filter = f))}
+        {@render showBar("installed", installedBase, filterActive(filter) || !!installedQuery)}
         {#if shownInstalled.length === 0}
-          {#if installed.length && (showOn("installed").length || filter.tags.length || installedQuery)}
+          {#if installed.length && (showOn("installed").length || filterActive(filter) || installedQuery)}
             {@render nothingMatches("installed")}
           {:else}
             <p class="muted">No installed programs found{installedQuery ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
@@ -706,8 +714,8 @@
           <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
         </div>
-        {@render tagFilterBar(searchCounts, searchFilter, (f) => (searchFilter = f))}
-        {@render showBar("search", resultsBase, searchFilter.tags.length > 0)}
+        {@render tagFilterBar("search", searchTags, searchFilter, (f) => (searchFilter = f))}
+        {@render showBar("search", resultsBase, filterActive(searchFilter))}
         {#if results.length && !shownResults.length}{@render nothingMatches("search")}{/if}
         <div class="selbar">
           <span class="muted">Select</span>
@@ -875,6 +883,7 @@
   th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
   .card.picked { border-color: var(--accent); }
   .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+  .tag.untagged { font-style: italic; }
   .empty { padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; margin: 8px 0; }
   .empty p { margin: 0 0 8px; color: var(--muted); }
   .groups { padding: 4px 8px; border-bottom: 1px solid var(--line); }
