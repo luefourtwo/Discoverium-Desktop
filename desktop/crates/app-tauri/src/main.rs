@@ -46,6 +46,8 @@ struct SnapshotView {
     /// Version lists and last downloads, by "url|Os".
     versions: BTreeMap<String, VersionList>,
     downloads: BTreeMap<String, DownloadedFile>,
+    /// Which tokens are set (never the tokens) and the request proxy.
+    sources: discoverium_core::sources::config::SourceConfigView,
 }
 
 #[derive(Serialize)]
@@ -100,6 +102,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         ui: s.ui,
         versions: s.versions,
         downloads: s.downloads,
+        sources: s.sources,
     }
 }
 
@@ -158,6 +161,27 @@ fn open_download(b: State<'_, Backend>, url: String, os: Os) -> Result<(), Strin
 }
 
 /// Holds an app at its version (no update badge) or releases it.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    discoverium_platform::files::open_url(&url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_source_token(b: State<'_, Backend>, key: String, value: Option<String>) -> Result<(), String> {
+    b.set_source_token(&key, value.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_github_proxy(b: State<'_, Backend>, value: String) -> Result<(), String> {
+    b.set_github_proxy(&value).map_err(|e| e.to_string())
+}
+
+/// Remaining GitHub allowance with the typed token (or the saved one).
+#[tauri::command]
+async fn test_github_token(b: State<'_, Backend>, token: Option<String>) -> Result<discoverium_core::sources::config::RateLimit, String> {
+    b.test_github_token(token).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_hold(b: State<'_, Backend>, url: String, os: Os, hold: bool) {
     b.set_hold(&url, os, hold);
@@ -328,6 +352,7 @@ fn main() {
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
     backend.set_launcher(discoverium_platform::files::launcher());
+    backend.set_secret_store(discoverium_platform::secrets::store());
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
@@ -362,6 +387,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             log_ui_error,
+            open_link,
+            set_source_token,
+            set_github_proxy,
+            test_github_token,
             set_ui,
             load_versions,
             download_version,

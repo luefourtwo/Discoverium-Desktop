@@ -38,8 +38,11 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
 }
 
 mod library;
+mod source_settings;
 mod versions;
 pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
+use crate::sources::config::{self, Secrets, SourceConfigView};
+use source_settings::proxy_config;
 pub use versions::{app_key, choices, kind_of_name, save_verified, verify_digest, DownloadedFile, LaunchKind, Launcher, VersionChoice, VersionList};
 
 pub fn http_client() -> reqwest::Client {
@@ -68,13 +71,22 @@ pub struct Store {
     /// Front-end preferences (theme, accent, layout), as the front end saves them.
     #[serde(default)]
     pub ui: BTreeMap<String, serde_json::Value>,
+    /// Source-specific settings that aren't secret, by upstream key (e.g.
+    /// `GHReqPrefix`). Tokens are never stored here.
+    #[serde(default)]
+    pub source_settings: BTreeMap<String, serde_json::Value>,
     /// File format version (see [`STORE_SCHEMA`]); 0 for files from before it.
     #[serde(default)]
     pub schema: u32,
 }
 
 impl Store {
+    /// `%APPDATA%\Discoverium\apps.json` (or the platform's data folder);
+    /// `DISCOVERIUM_DATA` overrides it, e.g. to try a build on a copy.
     pub fn default_path() -> PathBuf {
+        if let Some(p) = std::env::var_os("DISCOVERIUM_DATA").filter(|p| !p.is_empty()) {
+            return PathBuf::from(p);
+        }
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("Discoverium")
@@ -247,6 +259,10 @@ pub struct Snapshot {
     pub versions: BTreeMap<String, VersionList>,
     /// The last file downloaded per app, by [`app_key`].
     pub downloads: BTreeMap<String, DownloadedFile>,
+    /// Source-specific settings that aren't secret (see [`Store::source_settings`]).
+    pub source_settings: BTreeMap<String, serde_json::Value>,
+    /// Which tokens are set (never the tokens).
+    pub sources: SourceConfigView,
 }
 
 /// A tracked app linked to an installed program.
@@ -282,9 +298,6 @@ pub struct InstalledRow {
 type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
 type FileVersion = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
-/// Unauthenticated GitHub search allows 10 requests a minute.
-const GITHUB_SEARCH_SPACING: Duration = Duration::from_millis(6500);
-
 /// Thread-backed wrapper for immediate-mode and callback UIs.
 #[derive(Clone)]
 pub struct Backend {
@@ -308,11 +321,17 @@ pub struct Backend {
     file_version: Arc<Mutex<Option<FileVersion>>>,
     /// Opens downloaded files (from `discoverium-platform`).
     launcher: Arc<Mutex<Option<Launcher>>>,
+    /// Where tokens are kept (from `discoverium-platform`).
+    secrets: Arc<Mutex<Option<Secrets>>>,
 }
 
 impl Backend {
     pub fn new(path: PathBuf) -> Backend {
         let store = Store::load(&path);
+        // Tokens come later, from the credential store (`set_secret_store`).
+        let mut cfg = config::current();
+        cfg.gh_req_prefix = proxy_config(&store.source_settings).gh_req_prefix;
+        config::set(cfg);
         let catalog = builtin_catalog();
         let catalog_icons = catalog
             .iter()
@@ -334,6 +353,8 @@ impl Backend {
                 groups: store.groups,
                 manual: store.manual,
                 ui: store.ui,
+                sources: proxy_config(&store.source_settings).view(),
+                source_settings: store.source_settings,
                 ..Default::default()
             })),
             path,
@@ -345,6 +366,7 @@ impl Backend {
             stop_finding: Arc::new(AtomicBool::new(false)),
             file_version: Arc::new(Mutex::new(None)),
             launcher: Arc::new(Mutex::new(None)),
+            secrets: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -579,7 +601,7 @@ impl Backend {
                 let mut next = self.next_search.lock().unwrap();
                 let now = Instant::now();
                 let start = (*next).max(now);
-                *next = start + GITHUB_SEARCH_SPACING;
+                *next = start + crate::sources::config::github_search_spacing();
                 start - now
             };
             tokio::time::sleep(wait).await;
@@ -669,7 +691,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), schema: STORE_SCHEMA };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), schema: STORE_SCHEMA };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));

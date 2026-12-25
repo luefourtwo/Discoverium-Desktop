@@ -384,8 +384,9 @@ pub async fn scrape_homepage(client: &reqwest::Client, p: &InstalledProgram) -> 
         .collect())
 }
 
-/// GitHub repository search by the program's name. Unauthenticated search
-/// allows 10 requests a minute; callers must space them out.
+/// GitHub repository search by the program's name. Search allows 10 requests
+/// a minute without a token and 30 with one; callers space them out
+/// ([`crate::sources::config::github_search_spacing`]).
 pub async fn search_github(client: &reqwest::Client, p: &InstalledProgram) -> anyhow::Result<Vec<RepoSuggestion>> {
     let term = display_base(&p.name);
     if squash(&term).len() < 2 {
@@ -395,17 +396,11 @@ pub async fn search_github(client: &reqwest::Client, p: &InstalledProgram) -> an
     url.query_pairs_mut()
         .append_pair("q", &format!("{term} in:name"))
         .append_pair("per_page", "6");
-    let res = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .context("GitHub search failed")?;
-    if matches!(res.status().as_u16(), 403 | 429) {
+    let res = crate::sources::config::github_get(client, url.as_str()).await.context("GitHub search failed")?;
+    if matches!(res.status, 403 | 429) {
         bail!("GitHub search is rate limited; try again in a minute");
     }
-    let found: SearchResult = res.error_for_status()?.json().await?;
+    let found: SearchResult = res.json("GitHub search")?;
     let home = homepage(p).and_then(host_of);
     let pn = base_name(&p.name);
     Ok(found

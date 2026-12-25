@@ -5,3 +5,5 @@
 pub mod installed;
 
 pub mod files;
+
+pub mod secrets;

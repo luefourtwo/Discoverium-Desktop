@@ -165,6 +165,56 @@
   // before downloading an older version, and what was downloaded.
   const coreKey = (url, os) => `${url}|${os[0].toUpperCase()}${os.slice(1)}`;
   let versionsOpen = $state(false);
+  // Settings › Source-specific. Typed tokens stay in this page until saved;
+  // the backend only ever reports whether each one is set.
+  const TOKENS = [
+    ["github-creds", "GitHub access token", "github_token_set",
+      "Raises GitHub's limits from 60 to 5,000 requests an hour, and searches from 10 to 30 a minute, so Find repo runs about 3× faster. For public repos, a fine-grained token with no permissions is enough.",
+      "https://github.com/settings/personal-access-tokens/new"],
+    ["gitlab-creds", "GitLab access token", "gitlab_token_set",
+      "For gitlab.com apps (the GitLab source is coming next). A read_api scope is enough.",
+      "https://docs.gitlab.com/user/profile/personal_access_tokens/#create-a-personal-access-token"],
+    ["forgejo-creds", "Codeberg access token", "forgejo_token_set",
+      "For codeberg.org apps only; other Forgejo sites never get it (the source is coming next).",
+      "https://forgejo.org/docs/latest/user/api-usage/#authentication"],
+  ];
+  let tokenDraft = $state({});
+  let tokenShow = $state({});
+  let tokenMsg = $state({});
+  let tokenTesting = $state(false);
+  let proxyDraft = $state(null);
+  const say = (key, ok, text) => (tokenMsg = { ...tokenMsg, [key]: { ok, text } });
+  async function saveToken(key) {
+    const value = (tokenDraft[key] ?? "").trim();
+    if (!value) return;
+    try {
+      await invoke("set_source_token", { key, value });
+      tokenDraft = { ...tokenDraft, [key]: "" };
+      tokenShow = { ...tokenShow, [key]: false };
+      say(key, true, "Saved in Credential Manager.");
+    } catch (e) { say(key, false, String(e)); }
+  }
+  async function removeToken(key) {
+    try { await invoke("set_source_token", { key, value: null }); say(key, true, "Removed."); }
+    catch (e) { say(key, false, String(e)); }
+  }
+  async function testGithub() {
+    tokenTesting = true;
+    const typed = (tokenDraft["github-creds"] ?? "").trim();
+    try {
+      const r = await invoke("test_github_token", { token: typed || null });
+      const reset = new Date(r.core_reset * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      say("github-creds", true, `${r.authenticated ? "Works" : "No token"}: ${r.core_remaining.toLocaleString()} of ${r.core_limit.toLocaleString()} requests left this hour (refills ${reset}), searches ${r.search_remaining}/${r.search_limit} a minute.${typed ? " Not saved yet." : ""}`);
+    } catch (e) { say("github-creds", false, String(e)); }
+    tokenTesting = false;
+  }
+  async function saveProxy() {
+    try {
+      await invoke("set_github_proxy", { value: proxyDraft ?? "" });
+      say("proxy", true, (proxyDraft ?? "").trim() ? "Saved. GitHub requests go through the proxy." : "Saved. No proxy.");
+      proxyDraft = null;
+    } catch (e) { say("proxy", false, String(e)); }
+  }
   let confirmVersion = $state(null); // the older version awaiting "Download anyway"
   let openNotes = $state(null); // version whose notes are shown
   let openError = $state("");
@@ -536,6 +586,40 @@
           <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
           <h3>Versions</h3>
           <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
+          <h3>Source-specific</h3>
+          <p class="muted">Tokens are kept in Windows Credential Manager, not in your apps file, and each is only sent to its own site.</p>
+          {#if snap.sources?.secrets_error}<p class="err">{snap.sources.secrets_error}</p>{/if}
+          {#each TOKENS as [key, name, setKey, note, help] (key)}
+            {@const isSet = !!snap.sources?.[setKey]}
+            <div class="token">
+              <div class="tokenhead"><b>{name}</b> <span class="badge" class:held={!isSet}>{isSet ? "set" : "not set"}</span></div>
+              <div class="tokenrow">
+                <input type={tokenShow[key] ? "text" : "password"} autocomplete="off" spellcheck="false"
+                  placeholder={isSet ? "Saved. Type a new one to replace it" : "Paste a token"}
+                  value={tokenDraft[key] ?? ""} oninput={(e) => (tokenDraft = { ...tokenDraft, [key]: e.currentTarget.value })}
+                  onkeydown={(e) => e.key === "Enter" && saveToken(key)} />
+                <button title={tokenShow[key] ? "Hide what you typed" : "Show what you typed"} onclick={() => (tokenShow = { ...tokenShow, [key]: !tokenShow[key] })}>{tokenShow[key] ? "Hide" : "Show"}</button>
+                <button class="primary" disabled={!(tokenDraft[key] ?? "").trim()} onclick={() => saveToken(key)}>Save</button>
+                {#if key === "github-creds"}
+                  <button disabled={tokenTesting} title="Ask GitHub how many requests are left with this token (the typed one, or the saved one)" onclick={testGithub}>{tokenTesting ? "Testing…" : "Test"}</button>
+                {/if}
+                <button class="danger" disabled={!isSet} onclick={() => removeToken(key)}>Remove</button>
+              </div>
+              <small class="muted">{note} <button class="link" onclick={() => invoke("open_link", { url: help })}>How to create one</button></small>
+              {#if tokenMsg[key]}<small class={tokenMsg[key].ok ? "ok" : "err"}>{tokenMsg[key].text}</small>{/if}
+            </div>
+          {/each}
+          <div class="token">
+            <div class="tokenhead"><b>GitHub request proxy</b></div>
+            <div class="tokenrow">
+              <input placeholder="gh-proxy.com (leave empty for none)" spellcheck="false"
+                value={proxyDraft ?? snap.sources?.gh_req_prefix ?? ""} oninput={(e) => (proxyDraft = e.currentTarget.value)}
+                onkeydown={(e) => e.key === "Enter" && saveProxy()} />
+              <button class="primary" disabled={proxyDraft === null} onclick={saveProxy}>Save</button>
+            </div>
+            <small class="muted">Sends GitHub requests through a mirror, for networks that block GitHub. While it is set, the GitHub token isn't sent, since the proxy would see it.</small>
+            {#if tokenMsg.proxy}<small class={tokenMsg.proxy.ok ? "ok" : "err"}>{tokenMsg.proxy.text}</small>{/if}
+          </div>
           <p class="muted">Settings are saved with your apps and apply right away.</p>
         </div>
       {:else}
@@ -758,6 +842,12 @@
   .dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
   input[type="color"] { flex: none; width: 44px; height: 30px; padding: 2px; }
   .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  .token { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 14px; }
+  .token .ok { color: var(--text); } .err { color: var(--danger-text); }
+  .tokenhead { display: flex; gap: 8px; align-items: center; }
+  .tokenrow { display: flex; gap: 6px; align-items: center; }
+  .tokenrow input { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; }
+  button.link { background: none; border: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
   /* Versions */
   .versions { list-style: none; margin: 0; padding: 0; }
   .versions li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }

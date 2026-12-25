@@ -411,16 +411,7 @@ async fn github_topics(client: &reqwest::Client, repo: &str) -> anyhow::Result<B
         topics: Vec<String>,
         description: Option<String>,
     }
-    let resp = client
-        .get(format!("https://api.github.com/repos/{repo}"))
-        .header("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await?;
-    if matches!(resp.status().as_u16(), 403 | 429) {
-        return Err(anyhow!("GitHub rate limited; try again later"));
-    }
-    let r: Repo = resp.error_for_status()?.json().await?;
+    let r: Repo = crate::sources::config::github_get(client, &format!("https://api.github.com/repos/{repo}")).await?.json("Repo topics")?;
     let mut out = tags::guess_from_labels(r.topics.iter().map(String::as_str));
     out.extend(tags::guess_from_text(r.description.as_deref()));
     Ok(out)

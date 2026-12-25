@@ -62,6 +62,22 @@ fn open_path(path: &Path, run: bool) -> anyhow::Result<()> {
     child.map(|_| ()).map_err(|e| anyhow::anyhow!("couldn't open {}: {e}", path.display()))
 }
 
+/// Opens a web page in the default browser. Only https links are opened.
+pub fn open_url(url: &str) -> anyhow::Result<()> {
+    let u = url::Url::parse(url)?;
+    if u.scheme() != "https" {
+        anyhow::bail!("only https links are opened");
+    }
+    let url = u.as_str();
+    #[cfg(windows)]
+    let child = std::process::Command::new("explorer.exe").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let child = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let child = std::process::Command::new("xdg-open").arg(url).spawn();
+    child.map(|_| ()).map_err(|e| anyhow::anyhow!("couldn't open the link: {e}"))
+}
+
 /// Reads an .exe's version resource. Empty on other systems or files.
 pub fn exe_info(path: &Path) -> ExeInfo {
     imp::exe_info(path).unwrap_or_default()

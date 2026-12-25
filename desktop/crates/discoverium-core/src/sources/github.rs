@@ -1,31 +1,19 @@
 //! GitHub releases (port of upstream `app_sources/github.dart`, core path).
 
-use anyhow::{anyhow, bail, Context};
+use anyhow::{anyhow, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use url::Url;
 
-use super::{title_passes, CommonSettings, ReleasePage, Source};
+use super::{config, title_passes, CommonSettings, ReleasePage, Source};
 use crate::model::{AppNames, Asset, Release};
 use crate::version::extract_version;
 
-#[derive(Debug, Clone)]
-pub struct GitHub {
-    /// API base, overridable for GitHub Enterprise.
-    pub api_base: String,
-    /// Optional personal access token to raise the rate limit.
-    pub token: Option<String>,
-}
-
-impl Default for GitHub {
-    fn default() -> Self {
-        GitHub {
-            api_base: "https://api.github.com".into(),
-            token: None,
-        }
-    }
-}
+/// GitHub releases. Requests go through [`config::github_get`], which adds
+/// the token from Settings › Source-specific (or the request proxy).
+#[derive(Debug, Clone, Default)]
+pub struct GitHub;
 
 #[derive(Debug, Deserialize)]
 struct GhAsset {
@@ -138,22 +126,8 @@ impl GitHub {
 
     async fn fetch(&self, client: &reqwest::Client, standard_url: &Url, per_page: u32, page: u32) -> anyhow::Result<Vec<GhRelease>> {
         let (o, r) = Self::owner_repo(standard_url)?;
-        let mut req = client
-            .get(format!("{}/repos/{o}/{r}/releases?per_page={per_page}&page={page}", self.api_base))
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "discoverium-desktop");
-        if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
-        }
-        let res = req.send().await.context("GitHub request failed")?;
-        let status = res.status();
-        if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            bail!("GitHub rate limit reached (60 requests an hour without a token); try again later");
-        }
-        if !status.is_success() {
-            bail!("GitHub returned HTTP {status}");
-        }
-        Ok(res.json().await?)
+        let url = format!("https://api.github.com/repos/{o}/{r}/releases?per_page={per_page}&page={page}");
+        config::github_get(client, &url).await?.json("Releases")
     }
 }
 

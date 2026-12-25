@@ -10,6 +10,7 @@ use url::Url;
 use crate::model::{AppNames, Release};
 use crate::target::Os;
 
+pub mod config;
 pub mod github;
 
 /// Per-app source settings that every source understands.
