@@ -11,7 +11,9 @@ use crate::model::{AppNames, Release};
 use crate::target::Os;
 
 pub mod config;
+pub mod forgejo;
 pub mod github;
+pub mod gitlab;
 
 /// Per-app source settings that every source understands.
 #[derive(Debug, Clone, Default)]
@@ -85,7 +87,11 @@ pub struct ReleasePage {
 
 /// All built-in sources, in matching order.
 pub fn all() -> Vec<Box<dyn Source>> {
-    vec![Box::new(github::GitHub::default())]
+    vec![
+        Box::new(github::GitHub),
+        Box::new(gitlab::GitLab),
+        Box::new(forgejo::Codeberg),
+    ]
 }
 
 /// The source that handles `url`, if any.

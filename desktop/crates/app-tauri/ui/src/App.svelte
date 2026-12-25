@@ -219,10 +219,10 @@
       "Raises GitHub's limits from 60 to 5,000 requests an hour, and searches from 10 to 30 a minute, so Find repo runs about 3× faster. For public repos, a fine-grained token with no permissions is enough.",
       "https://github.com/settings/personal-access-tokens/new"],
     ["gitlab-creds", "GitLab access token", "gitlab_token_set",
-      "For gitlab.com apps (the GitLab source is coming next). A read_api scope is enough.",
+      "For gitlab.com apps (only needed for private projects or heavy use). A read_api scope is enough.",
       "https://docs.gitlab.com/user/profile/personal_access_tokens/#create-a-personal-access-token"],
     ["forgejo-creds", "Codeberg access token", "forgejo_token_set",
-      "For codeberg.org apps only; other Forgejo sites never get it (the source is coming next).",
+      "For codeberg.org apps only; other Forgejo sites never get it. Only needed for private repos or heavy use.",
       "https://forgejo.org/docs/latest/user/api-usage/#authentication"],
   ];
   let tokenDraft = $state({});
@@ -431,7 +431,7 @@
       {#if tab === "apps"}
         <div class="toolbar">
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
-          <input placeholder="https://github.com/owner/repo" bind:value={addUrl}
+          <input placeholder="A GitHub, GitLab or Codeberg project URL" bind:value={addUrl}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
         </div>
@@ -439,7 +439,7 @@
         {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
         {@render showBar("apps", appsBase, filter.tags.length > 0)}
         {#if snap.apps.length === 0}
-          <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub URL above.</p>
+          <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub, GitLab or Codeberg URL above.</p>
         {:else}
           <div class="selbar">
             {#if confirmRemove}
