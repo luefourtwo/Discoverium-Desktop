@@ -6,7 +6,7 @@
 //! polls each frame.
 
 use std::path::{Path, PathBuf};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,7 +53,7 @@ pub fn http_client() -> reqwest::Client {
 }
 
 /// Current [`Store::schema`].
-pub const STORE_SCHEMA: u32 = 2;
+pub const STORE_SCHEMA: u32 = 3;
 
 /// Tracked apps, persisted as JSON.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,6 +75,10 @@ pub struct Store {
     /// doesn't lose a long run).
     #[serde(default)]
     pub found: BTreeMap<String, Vec<RepoSuggestion>>,
+    /// Programs whose lookup completed (by key). A failed or stopped one
+    /// isn't here, so "Find repos for all" tries it again.
+    #[serde(default)]
+    pub searched: BTreeSet<String>,
     /// Source-specific settings that aren't secret, by upstream key (e.g.
     /// `GHReqPrefix`). Tokens are never stored here.
     #[serde(default)]
@@ -122,6 +126,13 @@ impl Store {
                     app.pinned = false;
                 }
             }
+        }
+        if self.schema < 3 {
+            // v2 (build 1013fd6f) saved a failed search as an empty result,
+            // which can't be told from a real miss: search those once more.
+            // A non-empty result came from a lookup that worked.
+            self.found.retain(|_, f| !f.is_empty());
+            self.searched = self.found.keys().cloned().collect();
         }
         self.schema = STORE_SCHEMA;
     }
@@ -251,6 +262,8 @@ pub struct Snapshot {
     pub installed: Vec<InstalledProgram>,
     /// Repo candidates found online ("Find repo"), by program key.
     pub found: BTreeMap<String, Vec<RepoSuggestion>>,
+    /// See [`Store::searched`].
+    pub searched: BTreeSet<String>,
     /// Progress of "Find repos for all": (done, total).
     pub finding: Option<(usize, usize)>,
     /// Bumped on every change, so UIs can cache what they derive from it.
@@ -301,6 +314,29 @@ pub struct InstalledRow {
     pub tags: TagSet,
 }
 
+/// How a "Find repo" lookup went.
+#[derive(Debug, Default)]
+struct FindOutcome {
+    /// Candidates saved for the program now.
+    found: usize,
+    errors: Vec<String>,
+    /// The lookup finished (it counts as searched).
+    complete: bool,
+    rate_limited: bool,
+    stopped: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct FindTally {
+    done: usize,
+    found: usize,
+    with: usize,
+    failed: usize,
+}
+
+/// Searches tried per program when GitHub rate-limits them.
+const SEARCH_TRIES: usize = 3;
+
 /// Homepages "Find repo" reads at once.
 pub const FIND_PARALLEL: usize = 6;
 
@@ -320,6 +356,8 @@ pub struct Backend {
     provider: Arc<Mutex<Option<Provider>>>,
     /// When the next GitHub search may start.
     next_search: Arc<Mutex<Instant>>,
+    /// No GitHub search starts before this (set after a rate limit).
+    search_pause: Arc<Mutex<Instant>>,
     stop_finding: Arc<AtomicBool>,
     icons: IconCache,
     /// Catalog `icon:` URLs by standardized repo URL.
@@ -365,6 +403,7 @@ impl Backend {
                 sources: proxy_config(&store.source_settings).view(),
                 source_settings: store.source_settings,
                 found: store.found,
+                searched: store.searched,
                 ..Default::default()
             })),
             path,
@@ -373,6 +412,7 @@ impl Backend {
             on_change: Arc::new(Mutex::new(None)),
             provider: Arc::new(Mutex::new(None)),
             next_search: Arc::new(Mutex::new(Instant::now())),
+            search_pause: Arc::new(Mutex::new(Instant::now())),
             stop_finding: Arc::new(AtomicBool::new(false)),
             file_version: Arc::new(Mutex::new(None)),
             launcher: Arc::new(Mutex::new(None)),
@@ -440,7 +480,7 @@ impl Backend {
                 InstalledRow {
                     suggestion: suggestions.first().cloned(),
                     suggestions,
-                    searched: found.is_some(),
+                    searched: s.searched.contains(&p.key),
                     tracked_url: tracked.first().map(|t| t.url.clone()),
                     tracked,
                     manual: library::is_manual(&p.key),
@@ -502,11 +542,14 @@ impl Backend {
     /// Looks online for the repo of one installed program.
     pub fn find_repos(&self, key: &str) {
         let Some(program) = self.snapshot().installed.into_iter().find(|p| p.key == key) else { return };
+        if self.snapshot().finding.is_none() {
+            self.stop_finding.store(false, Ordering::SeqCst);
+        }
         let me = self.clone();
         self.job(async move {
             me.set_status(format!("Looking for {}'s repo…", program.name));
-            let (n, errors) = me.find_for(&program, true).await;
-            me.set_status(finding_status(&program.name, n, &errors));
+            let o = me.find_for(&program, true).await;
+            me.set_status(finding_status(&program.name, o.found, &o.errors));
         });
     }
 
@@ -575,7 +618,7 @@ impl Backend {
         self.job(async move {
             let total = todo.len();
             let sem = Arc::new(tokio::sync::Semaphore::new(FIND_PARALLEL));
-            let tally = Arc::new(Mutex::new((0usize, 0usize, 0usize))); // done, found, programs with some
+            let tally = Arc::new(Mutex::new(FindTally::default()));
             me.state.lock().unwrap().finding = Some((0, total));
             me.notify();
             let mut set = tokio::task::JoinSet::new();
@@ -586,17 +629,17 @@ impl Backend {
                     if me.stop_finding.load(Ordering::SeqCst) {
                         return;
                     }
-                    let (n, errors) = me.find_for(&p, true).await;
-                    if errors.iter().any(|e| e.contains("rate limited")) {
-                        // Wait out the window, then go on.
-                        *me.next_search.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+                    let o = me.find_for(&p, true).await;
+                    if o.stopped {
+                        return;
                     }
                     let done = {
                         let mut t = tally.lock().unwrap();
-                        t.0 += 1;
-                        t.1 += n;
-                        t.2 += usize::from(n > 0);
-                        t.0
+                        t.done += 1;
+                        t.found += o.found;
+                        t.with += usize::from(o.found > 0);
+                        t.failed += usize::from(!o.complete);
+                        t.done
                     };
                     {
                         let mut s = me.state.lock().unwrap();
@@ -607,10 +650,15 @@ impl Backend {
                 });
             }
             while set.join_next().await.is_some() {}
-            let (done, found, with) = *tally.lock().unwrap();
+            let t = *tally.lock().unwrap();
             me.state.lock().unwrap().finding = None;
-            let stopped = if done < total { format!(" (stopped after {done})") } else { String::new() };
-            me.set_status(format!("Found {found} possible repos for {with} of {total} programs{stopped}{skipped}"));
+            let stopped = if t.done < total { format!(" (stopped after {})", t.done) } else { String::new() };
+            let failed = if t.failed > 0 {
+                format!("; {} couldn't be checked (they'll be tried again next time)", t.failed)
+            } else {
+                String::new()
+            };
+            me.set_status(format!("Found {} possible repos for {} of {total} programs{stopped}{failed}{skipped}", t.found, t.with));
         });
     }
 
@@ -648,17 +696,26 @@ impl Backend {
         self.stop_finding.store(true, Ordering::SeqCst);
     }
 
-    /// Scrapes the program's homepage for repo links and, unless that found a
-    /// likely official repo, searches GitHub. Stores the candidates. Returns
-    /// how many there are and any errors.
-    async fn find_for(&self, p: &InstalledProgram, search: bool) -> (usize, Vec<String>) {
-        let mut found = Vec::new();
-        let mut errors = Vec::new();
-        match inst::scrape_homepage(&self.client, p).await {
-            Ok(s) => inst::merge(&mut found, s),
-            Err(e) => errors.push(format!("homepage: {e}")),
+    /// Sleeps `d`, waking early (false) if "Stop" is pressed.
+    async fn sleep_unless_stopped(&self, d: Duration) -> bool {
+        let end = Instant::now() + d;
+        loop {
+            if self.stop_finding.load(Ordering::SeqCst) {
+                return false;
+            }
+            let now = Instant::now();
+            if now >= end {
+                return true;
+            }
+            tokio::time::sleep((end - now).min(Duration::from_millis(250))).await;
         }
-        if search && !found.iter().any(|s| s.likely_official) {
+    }
+
+    /// Waits for this program's turn to search GitHub: searches are spaced
+    /// by the rate limit, and a pause set after a rate limit holds back
+    /// searches that had already reserved a slot. False if stopped.
+    async fn wait_for_search_slot(&self) -> bool {
+        loop {
             let wait = {
                 let mut next = self.next_search.lock().unwrap();
                 let now = Instant::now();
@@ -666,17 +723,81 @@ impl Backend {
                 *next = start + crate::sources::config::github_search_spacing();
                 start - now
             };
-            tokio::time::sleep(wait).await;
-            match inst::search_github(&self.client, p).await {
-                Ok(s) => inst::merge(&mut found, s),
-                Err(e) => errors.push(e.to_string()),
+            if !self.sleep_unless_stopped(wait).await {
+                return false;
+            }
+            let pause = *self.search_pause.lock().unwrap();
+            let now = Instant::now();
+            if now >= pause {
+                return true;
+            }
+            // Paused after we reserved: wait it out, then take a new slot.
+            if !self.sleep_unless_stopped(pause - now).await {
+                return false;
             }
         }
-        let n = found.len();
-        self.state.lock().unwrap().found.insert(p.key.clone(), found);
+    }
+
+    /// Scrapes the program's homepage for repo links and, unless that found a
+    /// likely official repo, searches GitHub (retrying after a rate limit,
+    /// up to [`SEARCH_TRIES`] times). Only a lookup that completed marks the
+    /// program as searched and replaces what was saved; after a failure the
+    /// earlier results stay, with any homepage hits merged in.
+    async fn find_for(&self, p: &InstalledProgram, search: bool) -> FindOutcome {
+        let mut found = Vec::new();
+        let mut out = FindOutcome::default();
+        match inst::scrape_homepage(&self.client, p).await {
+            Ok(s) => inst::merge(&mut found, s),
+            // A homepage that can't be read is common and doesn't make the
+            // lookup incomplete: GitHub search still decides.
+            Err(e) => out.errors.push(format!("homepage: {e}")),
+        }
+        let mut complete = true;
+        if search && !found.iter().any(|s| s.likely_official) {
+            complete = false;
+            for _ in 0..SEARCH_TRIES {
+                if !self.wait_for_search_slot().await {
+                    out.stopped = true;
+                    break;
+                }
+                match inst::search_github(&self.client, p).await {
+                    Ok(s) => {
+                        inst::merge(&mut found, s);
+                        complete = true;
+                        break;
+                    }
+                    Err(e) => match e.downcast_ref::<inst::RateLimited>() {
+                        Some(rl) => {
+                            let wait = rl.wait.unwrap_or(Duration::from_secs(60));
+                            let mut pause = self.search_pause.lock().unwrap();
+                            *pause = (*pause).max(Instant::now() + wait);
+                            out.rate_limited = true;
+                        }
+                        None => {
+                            out.errors.push(e.to_string());
+                            break;
+                        }
+                    },
+                }
+            }
+            if !complete && out.rate_limited && !out.stopped {
+                out.errors.push("GitHub search is rate limited".into());
+            }
+        }
+        out.complete = complete;
+        {
+            let mut s = self.state.lock().unwrap();
+            if complete {
+                s.searched.insert(p.key.clone());
+                s.found.insert(p.key.clone(), found);
+            } else if !found.is_empty() {
+                inst::merge(s.found.entry(p.key.clone()).or_default(), found);
+            }
+            out.found = s.found.get(&p.key).map_or(0, Vec::len);
+        }
         self.persist();
         self.notify();
-        (n, errors)
+        out
     }
 
     /// Called from the worker thread after every change (e.g. to request a
@@ -754,7 +875,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), found: s.found.clone(), schema: STORE_SCHEMA };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), found: s.found.clone(), searched: s.searched.clone(), schema: STORE_SCHEMA };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));
@@ -1147,6 +1268,92 @@ mod tests {
         assert!(Store::load(&path).found.contains_key("Some Tool"));
         let again = Backend::new(path);
         assert!(again.snapshot().found.contains_key("Some Tool"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A local stand-in for api.github.com that gives the scripted replies
+    /// in order (the last one repeats) and counts requests.
+    fn scripted_github(replies: Vec<String>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut s = stream;
+                let mut buf = [0u8; 8192];
+                let _ = s.read(&mut buf);
+                let i = h.fetch_add(1, Ordering::SeqCst);
+                let reply = &replies[i.min(replies.len() - 1)];
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        (base, hits)
+    }
+
+    fn http(status: &str, headers: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
+    #[test]
+    fn failed_searches_are_not_saved_as_searched_and_rate_limits_are_retried() {
+        let _api = crate::sources::config::TEST_API_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tool = InstalledProgram { name: "Sometool".into(), key: "Sometool".into(), ..Default::default() };
+        let hit = r#"{"items":[{"html_url":"https://github.com/someone/sometool","name":"sometool","fork":false,"archived":false,"stargazers_count":500,"owner":{"login":"someone"}}]}"#;
+        let (b, dir) = backend_with(vec![tool.clone()]);
+
+        // 1. GitHub fails (500): not searched, and the earlier result stays.
+        let earlier = inst::RepoSuggestion::new("https://github.com/someone/earlier".into(), inst::SuggestionOrigin::Search, false);
+        b.state.lock().unwrap().found.insert("Sometool".into(), vec![earlier.clone()]);
+        let (base, _) = scripted_github(vec![http("500 Internal Server Error", "", "{}")]);
+        crate::sources::config::set_test_api(Some(base));
+        let o = b.rt.block_on(b.find_for(&tool, true));
+        assert!(!o.complete && !o.errors.is_empty(), "{o:?}");
+        let s = b.snapshot();
+        assert!(!s.searched.contains("Sometool"), "a failed search isn't a search");
+        assert_eq!(s.found["Sometool"], vec![earlier.clone()], "earlier results survive");
+        assert!(!b.installed_rows("")[0].searched);
+
+        // 2. Rate limited once (with Retry-After), then found: retried after
+        // the pause, and saved as searched.
+        let (base, hits) = scripted_github(vec![
+            http("403 Forbidden", "Retry-After: 1\r\nX-RateLimit-Remaining: 0\r\n", r#"{"message":"API rate limit exceeded"}"#),
+            http("200 OK", "", hit),
+        ]);
+        crate::sources::config::set_test_api(Some(base));
+        let started = Instant::now();
+        let o = b.rt.block_on(b.find_for(&tool, true));
+        assert!(o.complete && o.rate_limited, "{o:?}");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "one retry");
+        assert!(started.elapsed() >= Duration::from_millis(900), "waited for Retry-After");
+        let s = b.snapshot();
+        assert!(s.searched.contains("Sometool"));
+        assert!(s.found["Sometool"].iter().any(|f| f.url == "https://github.com/someone/sometool"));
+        crate::sources::config::set_test_api(None);
+
+        // 3. Saved, so a restart keeps both the result and "searched".
+        let again = Backend::new(dir.join("apps.json"));
+        assert!(again.snapshot().searched.contains("Sometool"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_results_from_the_v2_build_are_searched_again() {
+        let dir = std::env::temp_dir().join(format!("discoverium-v2found-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("apps.json");
+        let real = inst::RepoSuggestion::new("https://github.com/a/b".into(), inst::SuggestionOrigin::Search, false);
+        let mut v2 = serde_json::to_value(Store::default()).unwrap();
+        v2["schema"] = 2.into();
+        v2["found"] = serde_json::json!({ "Empty": [], "Real": [real] });
+        v2.as_object_mut().unwrap().remove("searched");
+        std::fs::write(&path, v2.to_string()).unwrap();
+        let s = Store::load(&path);
+        assert!(!s.found.contains_key("Empty") && !s.searched.contains("Empty"), "looked up again");
+        assert!(s.searched.contains("Real") && s.found.contains_key("Real"));
+        assert!(dir.join("apps.json.bak-v2").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

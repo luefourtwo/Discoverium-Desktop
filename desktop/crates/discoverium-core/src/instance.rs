@@ -92,8 +92,8 @@ impl InstanceLock {
                 let mut s = stream;
                 let n = s.read(&mut buf).unwrap_or(0);
                 if buf[..n] == *ASK {
-                    let _ = s.write_all(format!("{REPLY}\n").as_bytes());
                     show();
+                    let _ = s.write_all(format!("{REPLY}\n").as_bytes());
                 }
             }
         });

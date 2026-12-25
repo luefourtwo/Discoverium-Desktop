@@ -130,6 +130,9 @@ pub fn validate_proxy(value: &str) -> anyhow::Result<String> {
 
 /// Spacing between GitHub searches: 30 a minute with a token, 10 without.
 pub fn github_search_spacing() -> Duration {
+    if cfg!(test) {
+        return Duration::from_millis(30);
+    }
     if current().github_token_for_api().is_some() {
         Duration::from_millis(2100)
     } else {
@@ -138,6 +141,20 @@ pub fn github_search_spacing() -> Duration {
 }
 
 const GITHUB_API: &str = "https://api.github.com";
+
+/// Only set by tests (see [`set_test_api`]).
+static TEST_API: RwLock<Option<String>> = RwLock::new(None);
+
+/// Held by tests that depend on [`TEST_API`] (set or unset).
+#[cfg(test)]
+pub(crate) static TEST_API_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Sends GitHub API calls to `base` (e.g. `http://127.0.0.1:1234`) instead;
+/// for tests only.
+#[cfg(test)]
+pub(crate) fn set_test_api(base: Option<String>) {
+    *TEST_API.write().unwrap() = base;
+}
 
 /// Whether a 401/403 says the token is the problem (upstream's
 /// `_isAuthRejection`): then the request is retried without it, so a token
@@ -156,41 +173,118 @@ fn is_auth_rejection(status: u16, body: &str) -> bool {
 /// The URL actually requested: through the proxy when one is set
 /// (`https://{prefix}/api.github.com/...`, as upstream).
 pub fn github_request_url(api_url: &str, cfg: &SourceConfig) -> String {
+    if let Some(base) = TEST_API.read().unwrap().as_deref() {
+        // Tests point GitHub calls at a local server.
+        return api_url.replacen(GITHUB_API, base, 1);
+    }
     match cfg.gh_req_prefix.as_deref().filter(|p| !p.is_empty()) {
         Some(p) => format!("https://{p}/{}", api_url.strip_prefix("https://").unwrap_or(api_url)),
         None => api_url.to_string(),
     }
 }
 
-/// A finished GitHub API response.
+/// A finished API response.
 pub struct GhResponse {
     pub status: u16,
     pub body: String,
-    /// `x-ratelimit-remaining`, when GitHub sent it.
+    /// `x-ratelimit-remaining`, when the host sent it.
     pub remaining: Option<u64>,
+    /// "GitHub", "GitLab", "Codeberg" (for messages).
+    pub source: &'static str,
+    /// How long the host asks us to wait (`Retry-After`, or until
+    /// `X-RateLimit-Reset`), when it said.
+    pub retry_after: Option<Duration>,
+    /// Whether a token was configured for this host (for messages).
+    pub had_token: bool,
 }
 
 impl GhResponse {
     /// The body as JSON, or a readable error (rate limit, missing repo).
     pub fn json<T: serde::de::DeserializeOwned>(&self, what: &str) -> anyhow::Result<T> {
         self.check(what)?;
-        serde_json::from_str(&self.body).with_context(|| format!("{what}: unexpected reply from GitHub"))
+        serde_json::from_str(&self.body).with_context(|| format!("{what}: unexpected reply from {}", self.source))
     }
 
     pub fn check(&self, what: &str) -> anyhow::Result<()> {
+        let src = self.source;
         match self.status {
             200..=299 => Ok(()),
             403 | 429 if self.remaining == Some(0) || self.status == 429 || self.body.contains("rate limit") => {
-                if current().github_token_for_api().is_some() {
-                    bail!("{what}: GitHub rate limit reached; try again later")
+                if self.had_token || src != "GitHub" {
+                    bail!("{what}: {src} rate limit reached; try again later")
                 } else {
                     bail!("{what}: GitHub rate limit reached (60 requests an hour without a token; add one in Settings › Source-specific)")
                 }
             }
-            404 => bail!("{what}: not found on GitHub"),
-            s => bail!("{what}: GitHub returned HTTP {s}"),
+            401 | 403 if !self.had_token => bail!("{what}: {src} wants a token for this (add one in Settings › Source-specific)"),
+            404 => bail!("{what}: not found on {src}"),
+            s => bail!("{what}: {src} returned HTTP {s}"),
         }
     }
+}
+
+/// The wait a host asked for: `Retry-After` seconds, else until the
+/// `X-RateLimit-Reset` time (unix seconds), capped at an hour.
+pub fn retry_after(retry_after_secs: Option<i64>, reset_unix: Option<i64>) -> Option<Duration> {
+    let secs = retry_after_secs.or_else(|| reset_unix.map(|r| r - chrono::Utc::now().timestamp() + 1))?;
+    Some(Duration::from_secs(secs.clamp(1, 3600) as u64))
+}
+
+/// How a token is sent to a host.
+#[derive(Clone, Copy)]
+pub enum Auth {
+    /// `Authorization: token …` (Forgejo, Gitea).
+    TokenHeader,
+    /// `PRIVATE-TOKEN: …` (GitLab; upstream puts it in the query, which
+    /// would leave it in URLs and logs).
+    PrivateToken,
+}
+
+/// GETs an API URL on `host`, adding `token` only when the URL's host is
+/// exactly `host`. Like [`github_get`], a request the host rejects because
+/// of the token is retried without it.
+pub async fn api_get(
+    client: &reqwest::Client,
+    url: &str,
+    host: &str,
+    token: Option<&str>,
+    auth: Auth,
+    source: &'static str,
+) -> anyhow::Result<GhResponse> {
+    let parsed = url::Url::parse(url)?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some(host) {
+        bail!("not a {source} API URL");
+    }
+    let token = token.map(str::trim).filter(|t| !t.is_empty());
+    let send = |with_token: bool| {
+        let mut req = client.get(url).header("Accept", "application/json").timeout(Duration::from_secs(20));
+        if let (true, Some(t)) = (with_token, token) {
+            req = match auth {
+                Auth::TokenHeader => req.header("Authorization", format!("token {t}")),
+                Auth::PrivateToken => req.header("PRIVATE-TOKEN", t),
+            };
+        }
+        async move {
+            let res = req.send().await.with_context(|| format!("{source} request failed"))?;
+            let status = res.status().as_u16();
+            let header = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
+            let (res_headers_retry, res_headers_reset) = (header("retry-after"), header("x-ratelimit-reset"));
+            let remaining = ["x-ratelimit-remaining", "ratelimit-remaining"]
+                .iter()
+                .find_map(|h| res.headers().get(*h).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()));
+            let body = res.text().await.unwrap_or_default();
+            let retry_after = retry_after(res_headers_retry, res_headers_reset);
+            anyhow::Ok(GhResponse { status, body, remaining, retry_after, source, had_token: token.is_some() })
+        }
+    };
+    let res = send(true).await?;
+    if token.is_some() && matches!(res.status, 401 | 403) && !res.body.to_lowercase().contains("rate limit") {
+        let retry = send(false).await?;
+        if retry.status < 400 {
+            return Ok(retry);
+        }
+    }
+    Ok(res)
 }
 
 /// GETs a GitHub API URL (`https://api.github.com/...`). The token is sent
@@ -214,13 +308,16 @@ pub async fn github_get(client: &reqwest::Client, api_url: &str) -> anyhow::Resu
         async move {
             let res = req.send().await.context("GitHub request failed")?;
             let status = res.status().as_u16();
+            let header = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
+            let (res_headers_retry, res_headers_reset) = (header("retry-after"), header("x-ratelimit-reset"));
             let remaining = res
                 .headers()
                 .get("x-ratelimit-remaining")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse().ok());
             let body = res.text().await.unwrap_or_default();
-            anyhow::Ok(GhResponse { status, body, remaining })
+            let retry_after = retry_after(res_headers_retry, res_headers_reset);
+            anyhow::Ok(GhResponse { status, body, remaining, retry_after, source: "GitHub", had_token: with_token && token.is_some() })
         }
     };
     let res = send(true).await?;
@@ -298,6 +395,7 @@ mod tests {
 
     #[test]
     fn a_proxy_never_gets_the_token() {
+        let _api = TEST_API_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(cfg(Some("ghp_x"), None).github_token_for_api(), Some("ghp_x"));
         assert_eq!(cfg(Some("ghp_x"), Some("gh-proxy.com")).github_token_for_api(), None);
         assert_eq!(cfg(Some("me:ghp_x"), None).github_token_for_api(), Some("ghp_x"), "old user:token input");

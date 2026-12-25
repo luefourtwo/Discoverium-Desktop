@@ -14,7 +14,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use anyhow::{bail, Context};
+use anyhow::Context;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -220,7 +220,7 @@ pub struct RepoSuggestion {
 }
 
 impl RepoSuggestion {
-    fn new(url: String, origin: SuggestionOrigin, likely_official: bool) -> Self {
+    pub(crate) fn new(url: String, origin: SuggestionOrigin, likely_official: bool) -> Self {
         RepoSuggestion { url, origin, name: None, likely_official, stars: None, description: None }
     }
 }
@@ -406,6 +406,13 @@ pub async fn scrape_homepage(client: &reqwest::Client, p: &InstalledProgram) -> 
         .collect())
 }
 
+/// GitHub said to slow down; `wait` is how long, when it said.
+#[derive(Debug, thiserror::Error)]
+#[error("GitHub search is rate limited; try again in a minute")]
+pub struct RateLimited {
+    pub wait: Option<Duration>,
+}
+
 /// GitHub repository search by the program's name. Search allows 10 requests
 /// a minute without a token and 30 with one; callers space them out
 /// ([`crate::sources::config::github_search_spacing`]).
@@ -419,8 +426,8 @@ pub async fn search_github(client: &reqwest::Client, p: &InstalledProgram) -> an
         .append_pair("q", &format!("{term} in:name"))
         .append_pair("per_page", "6");
     let res = crate::sources::config::github_get(client, url.as_str()).await.context("GitHub search failed")?;
-    if matches!(res.status, 403 | 429) {
-        bail!("GitHub search is rate limited; try again in a minute");
+    if matches!(res.status, 403 | 429) && (res.status == 429 || res.remaining == Some(0) || res.body.contains("rate limit")) {
+        return Err(RateLimited { wait: res.retry_after }.into());
     }
     let found: SearchResult = res.json("GitHub search")?;
     let home = homepage(p).and_then(host_of);

@@ -16,28 +16,28 @@ use crate::version::extract_version;
 pub struct GitHub;
 
 #[derive(Debug, Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
-    size: Option<u64>,
+pub(crate) struct GhAsset {
+    pub(crate) name: String,
+    pub(crate) browser_download_url: String,
+    pub(crate) size: Option<u64>,
     /// "sha256:…", when GitHub has computed it.
     #[serde(default)]
-    digest: Option<String>,
+    pub(crate) digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GhRelease {
-    tag_name: String,
-    name: Option<String>,
-    body: Option<String>,
-    html_url: Option<String>,
+pub(crate) struct GhRelease {
+    pub(crate) tag_name: String,
+    pub(crate) name: Option<String>,
+    pub(crate) body: Option<String>,
+    pub(crate) html_url: Option<String>,
     #[serde(default)]
-    prerelease: bool,
+    pub(crate) prerelease: bool,
     #[serde(default)]
-    draft: bool,
-    published_at: Option<DateTime<Utc>>,
+    pub(crate) draft: bool,
+    pub(crate) published_at: Option<DateTime<Utc>>,
     #[serde(default)]
-    assets: Vec<GhAsset>,
+    pub(crate) assets: Vec<GhAsset>,
 }
 
 impl GitHub {
@@ -52,7 +52,7 @@ impl GitHub {
     }
 
     /// Picks the release to use from a newest-first list.
-    fn pick(releases: Vec<GhRelease>, settings: &CommonSettings) -> anyhow::Result<Release> {
+    pub(crate) fn pick(releases: Vec<GhRelease>, settings: &CommonSettings) -> anyhow::Result<Release> {
         let mut first_considered = true;
         for r in releases {
             if r.draft || (r.prerelease && !settings.include_prereleases) {
@@ -105,7 +105,7 @@ impl GitHub {
     /// Every published release of a page, for choosing a version: drafts
     /// are left out; pre-releases stay (marked). A tag the version pattern
     /// doesn't match keeps the tag as its version.
-    fn list(releases: Vec<GhRelease>, settings: &CommonSettings) -> Vec<Release> {
+    pub(crate) fn list(releases: Vec<GhRelease>, settings: &CommonSettings) -> Vec<Release> {
         releases
             .into_iter()
             .filter(|r| !r.draft)
