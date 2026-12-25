@@ -320,7 +320,7 @@ impl Backend {
     pub fn set_hold(&self, url: &str, os: Os, hold: bool) {
         self.update_apps(|apps| {
             if let Some(a) = apps.iter_mut().find(|a| a.url == url && a.platform == os) {
-                a.pinned = hold;
+                a.held = hold;
             }
         });
     }
@@ -419,9 +419,9 @@ mod tests {
         assert!(has_update(&b.snapshot().apps[0]));
         b.set_hold(&a.url, a.platform, true);
         let held = b.snapshot().apps[0].clone();
-        assert!(held.pinned && !has_update(&held));
+        assert!(held.held && !has_update(&held));
         // Saved: a restart keeps the hold.
-        assert!(Backend::new(path.clone()).snapshot().apps[0].pinned);
+        assert!(Backend::new(path.clone()).snapshot().apps[0].held);
         b.set_hold(&a.url, a.platform, false);
         assert!(has_update(&b.snapshot().apps[0]));
         let _ = std::fs::remove_dir_all(&dir);

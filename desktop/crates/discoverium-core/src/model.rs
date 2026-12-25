@@ -58,7 +58,12 @@ pub struct App {
     pub changelog: Option<String>,
     pub release_url: Option<String>,
     pub last_update_check: Option<DateTime<Utc>>,
+    /// Pinned to the top of the list (upstream `pinned`).
     pub pinned: bool,
+    /// Held at the installed version ("Stay on this version"): no update
+    /// badge, left out of bulk updates. Desktop-only, so it has its own key.
+    #[serde(default)]
+    pub held: bool,
     pub disabled: bool,
     pub categories: Vec<String>,
     /// Source-specific and common settings (upstream `additionalSettings`).
@@ -69,6 +74,12 @@ impl App {
     pub fn setting_bool(&self, key: &str) -> bool {
         matches!(self.settings.get(key), Some(serde_json::Value::Bool(true)))
             || matches!(self.settings.get(key), Some(serde_json::Value::String(s)) if s == "true")
+    }
+
+    /// Like [`App::setting_bool`], but `default` when the key is missing (as
+    /// upstream's form defaults do for apps added without the form).
+    pub fn setting_bool_or(&self, key: &str, default: bool) -> bool {
+        if self.settings.contains_key(key) { self.setting_bool(key) } else { default }
     }
 
     pub fn setting_str(&self, key: &str) -> Option<&str> {

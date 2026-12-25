@@ -49,6 +49,9 @@ pub fn http_client() -> reqwest::Client {
         .expect("http client")
 }
 
+/// Current [`Store::schema`].
+pub const STORE_SCHEMA: u32 = 2;
+
 /// Tracked apps, persisted as JSON.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Store {
@@ -65,6 +68,9 @@ pub struct Store {
     /// Front-end preferences (theme, accent, layout), as the front end saves them.
     #[serde(default)]
     pub ui: BTreeMap<String, serde_json::Value>,
+    /// File format version (see [`STORE_SCHEMA`]); 0 for files from before it.
+    #[serde(default)]
+    pub schema: u32,
 }
 
 impl Store {
@@ -75,11 +81,33 @@ impl Store {
             .join("apps.json")
     }
 
+    /// Loads the store, upgrading older files. The first time a newer build
+    /// reads an older file it copies it to `apps.json.bak-v{old}` first.
     pub fn load(path: &Path) -> Store {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(path) else { return Store::default() };
+        let Ok(mut store) = serde_json::from_str::<Store>(&text) else { return Store::default() };
+        if store.schema < STORE_SCHEMA {
+            let backup = path.with_extension(format!("json.bak-v{}", store.schema));
+            if !backup.exists() {
+                let _ = std::fs::write(&backup, &text);
+            }
+            store.migrate();
+        }
+        store
+    }
+
+    /// v0/v1 → v2: "Stay on this version" was stored in `pinned`, which
+    /// upstream uses for pin-to-top; it moves to `held`.
+    fn migrate(&mut self) {
+        if self.schema < 2 {
+            for app in &mut self.apps {
+                if app.pinned {
+                    app.held = true;
+                    app.pinned = false;
+                }
+            }
+        }
+        self.schema = STORE_SCHEMA;
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -98,9 +126,10 @@ impl Store {
 fn settings_for(app: &App) -> CommonSettings {
     CommonSettings {
         include_prereleases: app.setting_bool("includePrereleases"),
-        fallback_to_older_releases: app.setting_bool("fallbackToOlderReleases"),
+        // Upstream's form defaults this to on.
+        fallback_to_older_releases: app.setting_bool_or("fallbackToOlderReleases", true),
         release_title_filter: app.setting_str("filterReleaseTitlesByRegEx").map(String::from),
-        invert_release_title_filter: app.setting_bool("invertReleaseTitleFilter"),
+        invert_release_title_filter: app.setting_bool("invertReleaseTitlesFilter"),
         version_extraction_regex: app.setting_str("versionExtractionRegEx").map(String::from),
         match_group: app.setting_str("matchGroupToUse").map(String::from),
     }
@@ -148,6 +177,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         release_url: None,
         last_update_check: None,
         pinned: false,
+        held: false,
         disabled: false,
         categories: vec![],
         settings: Default::default(),
@@ -639,7 +669,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone() };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), schema: STORE_SCHEMA };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));
@@ -914,7 +944,7 @@ pub fn same_release(installed: &str, latest: &str) -> bool {
 
 /// Whether `app` shows an update badge.
 pub fn has_update(app: &App) -> bool {
-    !app.pinned
+    !app.held
         && !app.latest_version.is_empty()
         && !app.installed_version.as_deref().is_some_and(|i| same_release(i, &app.latest_version))
         && crate::version::is_updateable(
@@ -952,6 +982,42 @@ mod tests {
         assert!(!has_update(&a));
         a.latest_version = "v0.103.0".into();
         assert!(has_update(&a));
+    }
+
+    #[test]
+    fn old_hold_moves_out_of_pinned_with_a_backup() {
+        let dir = std::env::temp_dir().join(format!("discoverium-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("apps.json");
+        let mut a = app_from_url("https://github.com/foo/bar", Os::Windows).unwrap();
+        a.pinned = true; // how the first desktop builds stored "Stay on this version"
+        let mut old = serde_json::to_value(Store { apps: vec![a], ..Default::default() }).unwrap();
+        old.as_object_mut().unwrap().remove("schema");
+        old["apps"][0].as_object_mut().unwrap().remove("held");
+        let text = serde_json::to_string(&old).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let s = Store::load(&path);
+        assert_eq!(s.schema, STORE_SCHEMA);
+        assert!(s.apps[0].held && !s.apps[0].pinned);
+        assert_eq!(std::fs::read_to_string(dir.join("apps.json.bak-v0")).unwrap(), text, "backed up as it was");
+        // Once saved as v2, pin-to-top is left alone.
+        let mut s2 = s.clone();
+        s2.apps[0].pinned = true;
+        s2.save(&path).unwrap();
+        let s3 = Store::load(&path);
+        assert!(s3.apps[0].pinned && s3.apps[0].held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upstream_setting_keys_and_defaults() {
+        let mut a = app_from_url("https://github.com/foo/bar", Os::Windows).unwrap();
+        assert!(settings_for(&a).fallback_to_older_releases, "upstream's form defaults it to on");
+        a.settings.insert("fallbackToOlderReleases".into(), false.into());
+        a.settings.insert("invertReleaseTitlesFilter".into(), true.into());
+        let s = settings_for(&a);
+        assert!(!s.fallback_to_older_releases && s.invert_release_title_filter);
     }
 
     fn backend_with(programs: Vec<InstalledProgram>) -> (Backend, PathBuf) {

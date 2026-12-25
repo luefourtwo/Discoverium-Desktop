@@ -359,7 +359,7 @@
                   </td>
                   <td><div class="who">{@render icon(app.icon_url, app.name, iconSize)}<div><b>{app.name}</b><br /><small class="muted">{app.author}</small>{@render tagChips(app.tags, appTarget(app), appKey(app))}</div></div></td>
                   <td>{label(app.platform)}</td>
-                  <td>{app.installed_version ?? "—"}{#if app.pinned}<span class="badge held" title="Held at this version: updates are hidden until you release it">held</span>{/if}</td>
+                  <td>{app.installed_version ?? "—"}{#if app.held}<span class="badge held" title="Held at this version: updates are hidden until you release it">held</span>{/if}</td>
                   <td>
                     {#if app.has_update}<span class="accent">{app.latest_version} <span class="badge">update</span></span>
                     {:else}{app.latest_version || "…"}{/if}
@@ -599,7 +599,7 @@
           <button class:active={versionsOpen} onclick={() => (versionsOpen ? (versionsOpen = false) : showVersions(detail))}>Versions</button>
           <button class="danger" onclick={() => { invoke("remove", { url: detail.url, os: detail.platform }); selected = null; }}>Remove</button>
         </div>
-        {#if detail.pinned}
+        {#if detail.held}
           <div class="warn">Held at {detail.installed_version ?? "this version"}: no update badge, and "With updates" / "Update selected" skip it.
             <button class="mini" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: false })}>Release hold</button></div>
         {/if}
@@ -614,7 +614,7 @@
                 <button onclick={() => openDownload(detail)}>Show in folder</button>
                 <small class="muted">{dl.kind === "archive" ? "Portable: unpack it where you like; nothing to install." : ""}</small>
               {/if}
-              {#if !detail.pinned && dl.version !== detail.latest_version}
+              {#if !detail.held && dl.version !== detail.latest_version}
                 <button title="Hide the update badge for this app until you release it" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: true })}>Stay on this version</button>
               {/if}
             </div>
