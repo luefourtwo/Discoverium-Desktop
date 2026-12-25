@@ -1248,6 +1248,8 @@ fn subscription(_: &State) -> Subscription<Message> {
 }
 
 fn main() -> iced::Result {
+    // One running copy per data folder; held until the app exits.
+    let _instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     iced::application(boot, update, view)
         .title("Discoverium (iced)")
         .subscription(subscription)

@@ -1168,6 +1168,8 @@ struct State {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // One running copy per data folder; held until the app exits.
+    let _instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     let ui = MainWindow::new()?;
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());

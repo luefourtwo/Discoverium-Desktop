@@ -50,6 +50,7 @@
   let results = $state([]);
   let selected = $state(null); // [url, os]
   let installedQuery = $state("");
+  let findAll = $state(false); // Find repo: include programs with a repo and components
   let installed = $state([]);
   let altFor = $state(null); // key of the row whose "other repo" box is open
   let altUrl = $state("");
@@ -64,7 +65,6 @@
   }
   let hostOs = $state("windows"); // installed programs are always this machine's
   let openFor = $state(null); // key of the row whose candidate list is open
-  let onlyWithRepo = $state(false);
   let brokenIcons = $state({}); // icon URLs that failed to load
   const ORIGINS = {
     installer: "from the installer's links",
@@ -124,13 +124,53 @@
     if (m) manualForm = { key: m.key, name: m.name, version: m.version ?? "", publisher: m.publisher ?? "", path: m.path ?? "" };
   }
 
-  let shownApps = $derived(snap.apps.filter((a) => matches(a.tags?.tags ?? [], filter)));
-  let shownInstalled = $derived(
-    installed
-      .filter((p) => !onlyWithRepo || p.suggestions.length || p.tracked.length)
-      .filter((p) => matches(p.tags?.tags ?? [], filter)),
-  );
-  let shownResults = $derived(results.filter((e) => matches(e.tags ?? [], searchFilter)));
+  // "Show" filters, per tab, saved with the look (ui.show_apps, …). Picked
+  // chips combine with "or"; the row combines with the text and tag filters.
+  const SHOW = {
+    apps: [
+      ["update", "Update available", (a) => a.has_update],
+      ["current", "Up to date", (a) => !!a.installed_version && !!a.latest_version && !a.has_update],
+      ["notinstalled", "Not installed", (a) => !a.installed_version],
+      ["held", "Held", (a) => !!a.held],
+      ["failed", "Check failed", (a) => (a.consecutive_failed_checks ?? 0) > 0],
+    ],
+    installed: [
+      ["tracked", "Tracked", (p) => p.tracked.length > 0],
+      ["untracked", "Not tracked", (p) => !p.tracked.length],
+      ["found", "Repo found", (p) => !p.tracked.length && p.suggestions.length > 0],
+      ["norepo", "No repo found", (p) => !p.tracked.length && !p.suggestions.length && p.searched],
+      ["manual", "Added by hand", (p) => !!p.manual],
+    ],
+    search: [
+      ["added", "Already added", (e) => !!e.tracked],
+      ["notadded", "Not added", (e) => !e.tracked],
+    ],
+  };
+  const SHOW_TIPS = {
+    found: "Not tracked yet, but a possible repo is known",
+    norepo: "Find repo ran and found nothing, and it isn't tracked",
+    failed: "The last update check failed",
+  };
+  const showOn = (t) => ui[`show_${t}`] ?? [];
+  const passes = (t, x) => { const on = showOn(t); return !on.length || SHOW[t].some(([k, , test]) => on.includes(k) && test(x)); };
+  function toggleShow(t, k) {
+    const on = showOn(t);
+    const next = on.includes(k) ? on.filter((x) => x !== k) : [...on, k];
+    setUi({ [`show_${t}`]: next.length ? next : null });
+  }
+  // Text and tag filters first ("base"), then Show.
+  let appsBase = $derived(snap.apps.filter((a) => matches(a.tags?.tags ?? [], filter)));
+  let installedBase = $derived(installed.filter((p) => matches(p.tags?.tags ?? [], filter)));
+  let resultsBase = $derived(results.filter((e) => matches(e.tags ?? [], searchFilter)));
+  let shownApps = $derived(appsBase.filter((a) => passes("apps", a)));
+  let shownInstalled = $derived(installedBase.filter((p) => passes("installed", p)));
+  let shownResults = $derived(resultsBase.filter((e) => passes("search", e)));
+  function clearFilters(t) {
+    setUi({ [`show_${t}`]: null });
+    if (t === "search") { searchFilter = { tags: [], match_all: searchFilter.match_all }; }
+    else filter = { tags: [], match_all: filter.match_all };
+    if (t === "installed" && installedQuery) { installedQuery = ""; loadInstalled(); }
+  }
   let searchCounts = $derived.by(() => {
     const c = {};
     for (const e of results) for (const t of e.tags ?? []) c[t] = (c[t] ?? 0) + 1;
@@ -155,10 +195,17 @@
   $effect(() => { const n = prune(selProgs, installed.map((p) => p.key)); if (n !== selProgs) selProgs = n; });
   const pick = (list, keyOf, test = () => true) => Object.fromEntries(list.filter(test).map((x) => [keyOf(x), true]));
   const toggle = (sel, k) => { const n = { ...sel }; if (n[k]) delete n[k]; else n[k] = true; return n; };
-  let selectedApps = $derived(snap.apps.filter((a) => selApps[appKey(a)]));
+  // Bulk actions act only on selected rows that are shown; selected rows a
+  // filter hides stay selected but are left out (and counted as hidden).
+  let selectedApps = $derived(shownApps.filter((a) => selApps[appKey(a)]));
+  let hiddenApps = $derived(count(selApps) - selectedApps.length);
+  let selProgKeys = $derived(shownInstalled.filter((p) => selProgs[p.key]).map((p) => p.key));
+  let hiddenProgs = $derived(count(selProgs) - selProgKeys.length);
+  let selEntryNames = $derived(shownResults.filter((e) => selEntries[e.name]).map((e) => e.name));
+  let hiddenEntries = $derived(count(selEntries) - selEntryNames.length);
+  const selText = (n, hidden) => `${n} selected${hidden ? `, ${hidden} hidden` : ""}`;
   let selectedIds = $derived(selectedApps.map((a) => ({ url: a.url, os: a.platform })));
   let selectedUpdates = $derived(selectedApps.filter((a) => a.has_update && a.latest_asset).length);
-  let shownProgSel = $derived(shownInstalled.filter((p) => selProgs[p.key]).length);
   function bulk(cmd, args) { invoke(cmd, args); }
 
   // Versions: the list for the app in the details panel, a rollback warning
@@ -314,6 +361,26 @@
   </div>
 {/snippet}
 
+{#snippet showBar(t, base, otherFilters)}
+  <div class="tagbar showbar">
+    <span class="muted">Show</span>
+    <button class="tag" class:on={!showOn(t).length} onclick={() => setUi({ [`show_${t}`]: null })}>All <small>{base.length}</small></button>
+    {#each SHOW[t] as [k, name, test] (k)}
+      <button class="tag" class:on={showOn(t).includes(k)} title={SHOW_TIPS[k] ?? ""} onclick={() => toggleShow(t, k)}>{name} <small>{base.filter(test).length}</small></button>
+    {/each}
+    {#if showOn(t).length || otherFilters}
+      <button class="mini" title="Show everything: clears Show, tag and text filters" onclick={() => clearFilters(t)}>Clear filters</button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet nothingMatches(t)}
+  <div class="empty">
+    <p>Nothing matches these filters.</p>
+    <button onclick={() => clearFilters(t)}>Clear filters</button>
+  </div>
+{/snippet}
+
 {#snippet tagFilterBar(counts, f, set)}
   <div class="tagbar">
     <span class="muted">Tags</span>
@@ -370,12 +437,13 @@
         </div>
         {@render groupsBar()}
         {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
+        {@render showBar("apps", appsBase, filter.tags.length > 0)}
         {#if snap.apps.length === 0}
           <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub URL above.</p>
         {:else}
           <div class="selbar">
             {#if confirmRemove}
-              <span>Remove {count(selApps)} apps from the list? Their files and installs stay.</span>
+              <span>Remove {selectedApps.length} apps from the list? Their files and installs stay.</span>
               <button class="danger" onclick={() => { bulk("remove_many", { apps: selectedIds }); selApps = {}; confirmRemove = false; }}>Remove</button>
               <button onclick={() => (confirmRemove = false)}>Cancel</button>
             {:else}
@@ -383,21 +451,22 @@
               <button class="mini" onclick={() => (selApps = pick(shownApps, appKey))}>All</button>
               <button class="mini" onclick={() => (selApps = {})}>None</button>
               <button class="mini" onclick={() => (selApps = pick(shownApps, appKey, (a) => a.has_update))}>With updates</button>
-              <span class="muted nowrap">{count(selApps)} selected</span>
+              <span class="muted nowrap" title={hiddenApps ? "Hidden rows stay selected, but actions only act on the ones shown" : ""}>{selText(selectedApps.length, hiddenApps)}</span>
               <span class="grow"></span>
-              <button disabled={!count(selApps)} onclick={() => bulk("check_many", { apps: selectedIds })}>Check selected</button>
+              <button disabled={!selectedApps.length} onclick={() => bulk("check_many", { apps: selectedIds })}>Check selected</button>
               <button disabled={!selectedUpdates} onclick={() => bulk("update_many", { apps: selectedIds })}>Update selected ({selectedUpdates})</button>
-              <button disabled={!count(selApps)} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
-              <button class="danger" disabled={!count(selApps)} onclick={() => (confirmRemove = true)}>Remove selected</button>
+              <button disabled={!selectedApps.length} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
+              <button class="danger" disabled={!selectedApps.length} onclick={() => (confirmRemove = true)}>Remove selected</button>
               <span class="break"></span>
               <span class="muted">Tags</span>
               <input class="small" placeholder="tag" bind:value={bulkTag} />
-              <button class="mini" disabled={!count(selApps) || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
-              <button class="mini" disabled={!count(selApps) || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
-              <button class="mini" disabled={!count(selApps)} title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
+              <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
+              <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
+              <button class="mini" disabled={!selectedApps.length} title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
                 onclick={() => invoke("guess_tags", { targets: selectedApps.map(appTarget) })}>Guess tags for selected</button>
             {/if}
           </div>
+          {#if !shownApps.length}{@render nothingMatches("apps")}{/if}
           <table>
             <thead><tr><th class="ck"></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
             <tbody>
@@ -436,7 +505,6 @@
               onclick={() => invoke("find_repos_all")}>Find repos for all</button>
           {/if}
           <input placeholder="Filter installed programs…" bind:value={installedQuery} oninput={loadInstalled} />
-          <label class="muted nowrap"><input type="checkbox" bind:checked={onlyWithRepo} /> With a repo</label>
           <span class="muted nowrap">{shownInstalled.length} programs</span>
           <button onclick={() => (manualForm = { name: "", version: "", publisher: "", path: "" })}
             title="Add a program the scan missed (portable apps, programs without an uninstall entry)">+ Add program</button>
@@ -462,32 +530,38 @@
         {/if}
         {@render groupsBar()}
         {@render tagFilterBar(snap.tag_counts ?? [], filter, (f) => (filter = f))}
+        {@render showBar("installed", installedBase, filter.tags.length > 0 || !!installedQuery)}
         {#if shownInstalled.length === 0}
-          <p class="muted">No installed programs found{installedQuery || onlyWithRepo ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
+          {#if installed.length && (showOn("installed").length || filter.tags.length || installedQuery)}
+            {@render nothingMatches("installed")}
+          {:else}
+            <p class="muted">No installed programs found{installedQuery ? " for that filter" : ""}. (Detection works on Windows; macOS and Linux are coming.)</p>
+          {/if}
         {/if}
         <div class="selbar">
           <span class="muted">Select</span>
-          <button class="mini" onclick={() => (selProgs = { ...selProgs, ...pick(shownInstalled, (p) => p.key) })}>All</button>
+          <button class="mini" onclick={() => (selProgs = pick(shownInstalled, (p) => p.key))}>All</button>
           <button class="mini" onclick={() => (selProgs = {})}>None</button>
           <button class="mini" onclick={() => (selProgs = pick(shownInstalled, (p) => p.key, (p) => p.suggestions.length || p.tracked.length))}>With a repo</button>
           <button class="mini" onclick={() => (selProgs = pick(shownInstalled, (p) => p.key, (p) => !p.tracked.length))}>Untracked</button>
-          <span class="muted nowrap">{count(selProgs)} selected{shownProgSel !== count(selProgs) ? ` (${shownProgSel} shown)` : ""}</span>
+          <span class="muted nowrap" title={hiddenProgs ? "Hidden rows stay selected, but actions only act on the ones shown" : ""}>{selText(selProgKeys.length, hiddenProgs)}</span>
           <span class="grow"></span>
-          <button disabled={!count(selProgs) || !!snap.finding}
+          <button disabled={!selProgKeys.length || !!snap.finding}
             title="Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above."
-            onclick={() => bulk("find_repos_many", { keys: Object.keys(selProgs) })}>Find repo for selected</button>
-          <button disabled={!count(selProgs)}
+            onclick={() => bulk("find_repos_many", { keys: selProgKeys, includeAll: findAll })}>Find repo for selected</button>
+          <label class="muted nowrap" title="Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"><input type="checkbox" bind:checked={findAll} /> Include all</label>
+          <button disabled={!selProgKeys.length}
             title="Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped"
-            onclick={() => bulk("track_official_many", { keys: Object.keys(selProgs) })}>Track official repo for selected</button>
+            onclick={() => bulk("track_official_many", { keys: selProgKeys })}>Track official repo for selected</button>
           <span class="break"></span>
           <span class="muted">Tags</span>
           <input class="small" placeholder="tag" bind:value={bulkTag} />
-          <button class="mini" disabled={!count(selProgs) || !bulkTag.trim()}
-            onclick={() => addTag(Object.keys(selProgs).map((key) => ({ kind: "program", key })), bulkTag)}>Add tag to selected</button>
-          <button class="mini" disabled={!count(selProgs) || !bulkTag.trim()}
-            onclick={() => invoke("remove_tag", { targets: Object.keys(selProgs).map((key) => ({ kind: "program", key })), tag: bulkTag.trim() })}>Remove tag from selected</button>
-          <button class="mini" disabled={!count(selProgs)}
-            onclick={() => invoke("guess_tags", { targets: Object.keys(selProgs).map((key) => ({ kind: "program", key })) })}>Guess tags for selected</button>
+          <button class="mini" disabled={!selProgKeys.length || !bulkTag.trim()}
+            onclick={() => addTag(selProgKeys.map((key) => ({ kind: "program", key })), bulkTag)}>Add tag to selected</button>
+          <button class="mini" disabled={!selProgKeys.length || !bulkTag.trim()}
+            onclick={() => invoke("remove_tag", { targets: selProgKeys.map((key) => ({ kind: "program", key })), tag: bulkTag.trim() })}>Remove tag from selected</button>
+          <button class="mini" disabled={!selProgKeys.length}
+            onclick={() => invoke("guess_tags", { targets: selProgKeys.map((key) => ({ kind: "program", key })) })}>Guess tags for selected</button>
         </div>
         <table class="progs">
           <colgroup><col style="width: 30px" /><col /><col style="width: 120px" /><col style="width: 30%" /><col style="width: 220px" /></colgroup>
@@ -632,15 +706,17 @@
           <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
         </div>
-        {@render tagFilterBar(searchCounts, searchFilter, (f) => { searchFilter = f; selEntries = {}; })}
+        {@render tagFilterBar(searchCounts, searchFilter, (f) => (searchFilter = f))}
+        {@render showBar("search", resultsBase, searchFilter.tags.length > 0)}
+        {#if results.length && !shownResults.length}{@render nothingMatches("search")}{/if}
         <div class="selbar">
           <span class="muted">Select</span>
           <button class="mini" onclick={() => (selEntries = pick(shownResults, (e) => e.name, (e) => !e.tracked))}>All</button>
           <button class="mini" onclick={() => (selEntries = {})}>None</button>
-          <span class="muted nowrap">{count(selEntries)} selected</span>
+          <span class="muted nowrap" title={hiddenEntries ? "Hidden results stay selected, but Add selected only adds the ones shown" : ""}>{selText(selEntryNames.length, hiddenEntries)}</span>
           <span class="grow"></span>
-          <button class="primary" disabled={!count(selEntries)}
-            onclick={() => { bulk("add_entries", { os: platform, names: Object.keys(selEntries) }); selEntries = {}; }}>Add selected</button>
+          <button class="primary" disabled={!selEntryNames.length}
+            onclick={() => { bulk("add_entries", { os: platform, names: selEntryNames }); selEntries = {}; }}>Add selected</button>
         </div>
         <div class="cards">
           {#each shownResults as e (e.name)}
@@ -799,6 +875,8 @@
   th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
   .card.picked { border-color: var(--accent); }
   .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+  .empty { padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; margin: 8px 0; }
+  .empty p { margin: 0 0 8px; color: var(--muted); }
   .groups { padding: 4px 8px; border-bottom: 1px solid var(--line); }
   .group { display: inline-flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
   .group.on { border-color: var(--accent); background: var(--accent-soft); }

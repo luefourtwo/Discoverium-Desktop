@@ -960,6 +960,8 @@ impl eframe::App for DiscoveriumApp {
 }
 
 fn main() -> eframe::Result {
+    // One running copy per data folder; held until the app exits.
+    let _instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Discoverium (egui)")

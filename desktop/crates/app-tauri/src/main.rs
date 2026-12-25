@@ -271,8 +271,8 @@ fn add_entries(b: State<'_, Backend>, os: Os, names: Vec<String>) -> usize {
 }
 
 #[tauri::command]
-fn find_repos_many(b: State<'_, Backend>, keys: Vec<String>) {
-    b.find_repos_many(Some(keys));
+fn find_repos_many(b: State<'_, Backend>, keys: Vec<String>, include_all: Option<bool>) {
+    b.find_repos_with(Some(keys), include_all.unwrap_or(false));
 }
 
 #[tauri::command]
@@ -348,6 +348,9 @@ async fn pick_program(folder: bool) -> Option<Picked> {
 }
 
 fn main() {
+    // One running copy per data folder. A second launch asks this one to
+    // show its window (see the listener in setup) and exits.
+    let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
@@ -356,6 +359,20 @@ fn main() {
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
+            if let Some(lock) = instance {
+                let handle = app.handle().clone();
+                let _ = lock.listen(move || {
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        if let Some(w) = h.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    });
+                });
+                app.manage(lock);
+            }
             let handle = app.handle().clone();
             backend.set_on_change(move || {
                 let _ = handle.emit("changed", ());

@@ -255,6 +255,28 @@ pub fn repo_root(link: &str) -> Option<String> {
     Some(format!("https://{host}/{a}/{b}"))
 }
 
+/// Whether a program is part of Windows, a driver or a runtime: things
+/// with no releases of their own to track, which "Find repo" skips unless
+/// asked to include them.
+pub fn is_component(p: &InstalledProgram) -> bool {
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    let name = re(
+        &NAME,
+        r"(?ix)
+        redistributable | \bvc_?redist | \bruntime\b | \bdrivers?(\s*$ | \s+package | \s*[-(0-9])
+        | \bsdk\b | software\s+development\s+kit | \bhotfix\b | \(kb\d{6,}\) | \bupdate\s+for\b | security\s+update
+        | \bwebview2\b | visual\s+c\+\+ | \.net\s+(framework|desktop|host|core|runtime|sdk)
+        | microsoft\s+(edge\s+update|update\s+health|windows\s+desktop\s+runtime|gameinput)
+        | windows\s+(app\s+certification|subsystem|driver|software\s+development|pc\s+health|setup\s+remediations)
+        | \bdirectx\b | \bphysx\b | \bchipset\b | \bfirmware\b | management\s+engine
+        | \bvulkan\s+runtime | openal | \bbonjour\b",
+    );
+    static VENDOR: OnceLock<Regex> = OnceLock::new();
+    // Hardware makers' Windows software has no public releases to track.
+    let vendor = re(&VENDOR, r"(?i)^(intel|realtek|nvidia|advanced micro devices|amd|synaptics|elan|conexant|qualcomm|broadcom|dolby)\b");
+    name.is_match(&p.name) || p.publisher.as_deref().is_some_and(|x| vendor.is_match(x.trim()))
+}
+
 /// Suggestions that need no network: installer links first, then catalog
 /// entries with the same name. Best first.
 pub fn local_suggestions(p: &InstalledProgram, catalog: &[CatalogEntry], os: Os) -> Vec<RepoSuggestion> {
@@ -461,6 +483,30 @@ pub fn merge(into: &mut Vec<RepoSuggestion>, more: Vec<RepoSuggestion>) {
 mod tests {
     use super::*;
     use crate::service::app_from_url;
+
+    #[test]
+    fn components_are_told_apart_from_apps() {
+        let with = |name: &str, publisher: Option<&str>| InstalledProgram { publisher: publisher.map(String::from), ..prog(name, "1", "k", &[]) };
+        for c in [
+            "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135",
+            "Microsoft .NET Desktop Runtime - 8.0.1 (x64)",
+            "Microsoft Edge WebView2 Runtime",
+            "Windows Software Development Kit - Windows 10.0.22621.755",
+            "Microsoft Update Health Tools",
+            "Update for Windows 10 for x64-based Systems (KB5001716)",
+            "Java(TM) SE Runtime Environment 8",
+            "NVIDIA PhysX System Software 9.23.1019",
+            "Realtek High Definition Audio Driver",
+            "Vulkan Runtime Libraries",
+        ] {
+            assert!(is_component(&with(c, None)), "{c}");
+        }
+        assert!(is_component(&with("Intel(R) Chipset Device Software", Some("Intel Corporation"))));
+        assert!(is_component(&with("NVIDIA app", Some("NVIDIA Corporation"))));
+        for a in ["OBS Studio", "Windows Terminal", "PowerToys (Preview) x64", "Visual Studio Code", "MKVToolNix 89.0 (64-bit)", "Rufus", "Node.js", "7-Zip 24.08 (x64)", "Driver Booster"] {
+            assert!(!is_component(&with(a, Some("Microsoft Corporation"))), "{a}");
+        }
+    }
 
     fn prog(name: &str, v: &str, key: &str, links: &[&str]) -> InstalledProgram {
         InstalledProgram {

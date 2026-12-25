@@ -11,6 +11,7 @@
 //! | [`catalog`]       | `providers/discoverium_repo.dart`                      |
 //! | [`sources`]       | `app_sources/*.dart`, `providers/source_provider.dart` |
 
+pub mod instance;
 pub mod catalog;
 pub mod icons;
 pub mod tags;

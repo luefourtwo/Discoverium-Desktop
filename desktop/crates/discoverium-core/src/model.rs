@@ -64,6 +64,12 @@ pub struct App {
     /// badge, left out of bulk updates. Desktop-only, so it has its own key.
     #[serde(default)]
     pub held: bool,
+    /// Update checks that failed in a row (upstream `consecutiveFailedChecks`).
+    #[serde(default)]
+    pub consecutive_failed_checks: u32,
+    /// Why the last check failed, if it did.
+    #[serde(default)]
+    pub last_check_error: Option<String>,
     pub disabled: bool,
     pub categories: Vec<String>,
     /// Source-specific and common settings (upstream `additionalSettings`).

@@ -71,6 +71,10 @@ pub struct Store {
     /// Front-end preferences (theme, accent, layout), as the front end saves them.
     #[serde(default)]
     pub ui: BTreeMap<String, serde_json::Value>,
+    /// What "Find repo" found, by program key (kept so closing the app
+    /// doesn't lose a long run).
+    #[serde(default)]
+    pub found: BTreeMap<String, Vec<RepoSuggestion>>,
     /// Source-specific settings that aren't secret, by upstream key (e.g.
     /// `GHReqPrefix`). Tokens are never stored here.
     #[serde(default)]
@@ -190,6 +194,8 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         last_update_check: None,
         pinned: false,
         held: false,
+        consecutive_failed_checks: 0,
+        last_check_error: None,
         disabled: false,
         categories: vec![],
         settings: Default::default(),
@@ -295,6 +301,9 @@ pub struct InstalledRow {
     pub tags: TagSet,
 }
 
+/// Homepages "Find repo" reads at once.
+pub const FIND_PARALLEL: usize = 6;
+
 type Provider = Arc<dyn Fn() -> Vec<InstalledProgram> + Send + Sync>;
 type FileVersion = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
@@ -355,6 +364,7 @@ impl Backend {
                 ui: store.ui,
                 sources: proxy_config(&store.source_settings).view(),
                 source_settings: store.source_settings,
+                found: store.found,
                 ..Default::default()
             })),
             path,
@@ -508,47 +518,99 @@ impl Backend {
         self.find_repos_many(None);
     }
 
-    /// Looks online for repos of the given installed programs (by key), one
-    /// at a time like [`Backend::find_repos_all`], searching again even if
-    /// they were searched before. `None` means every program without a repo.
+    /// Looks online for repos of the given installed programs (by key),
+    /// searching again even if they were searched before. `None` means every
+    /// program not searched yet. Skips programs that already have a repo
+    /// and Windows/driver/runtime components (see [`find_repos_with`]).
+    ///
+    /// [`find_repos_with`]: Backend::find_repos_with
     pub fn find_repos_many(&self, keys: Option<Vec<String>>) {
+        self.find_repos_with(keys, false);
+    }
+
+    /// Like [`Backend::find_repos_many`]; `include_all` also searches
+    /// programs that have a repo and components. Homepages are read
+    /// [`FIND_PARALLEL`] at a time while GitHub searches stay spaced out,
+    /// and what is found is saved as it comes in.
+    pub fn find_repos_with(&self, keys: Option<Vec<String>>, include_all: bool) {
         if self.snapshot().finding.is_some() {
             return;
         }
         self.stop_finding.store(false, Ordering::SeqCst);
+        let (mut has_repo, mut components) = (0, 0);
         let todo: Vec<InstalledProgram> = self
             .installed_rows("")
             .into_iter()
             .filter(|r| match &keys {
                 Some(k) => k.contains(&r.program.key),
-                None => r.suggestions.is_empty() && r.tracked.is_empty() && !r.searched,
+                None => !r.searched,
+            })
+            .filter(|r| {
+                if include_all {
+                    return true;
+                }
+                if !r.tracked.is_empty() || !r.suggestions.is_empty() {
+                    has_repo += 1;
+                    false
+                } else if inst::is_component(&r.program) {
+                    components += 1;
+                    false
+                } else {
+                    true
+                }
             })
             .map(|r| r.program)
             .collect();
+        let skipped = match (has_repo, components) {
+            (0, 0) => String::new(),
+            (r, 0) => format!("; skipped {r} that already have a repo"),
+            (0, c) => format!("; skipped {c} Windows, driver and runtime components"),
+            (r, c) => format!("; skipped {r} that already have a repo and {c} Windows, driver and runtime components"),
+        };
+        if todo.is_empty() {
+            self.set_status(format!("Nothing to look up{skipped}"));
+            return;
+        }
         let me = self.clone();
         self.job(async move {
             let total = todo.len();
-            let (mut found, mut with) = (0, 0);
-            for (i, p) in todo.iter().enumerate() {
-                if me.stop_finding.load(Ordering::SeqCst) {
-                    break;
-                }
-                {
-                    let mut s = me.state.lock().unwrap();
-                    s.finding = Some((i, total));
-                    s.status = format!("Finding repos {}/{total}: {}", i + 1, p.name);
-                }
-                me.notify();
-                let (n, errors) = me.find_for(p, true).await;
-                if errors.iter().any(|e| e.contains("rate limited")) {
-                    // Wait out the window, then go on.
-                    *me.next_search.lock().unwrap() = Instant::now() + Duration::from_secs(60);
-                }
-                found += n;
-                with += usize::from(n > 0);
+            let sem = Arc::new(tokio::sync::Semaphore::new(FIND_PARALLEL));
+            let tally = Arc::new(Mutex::new((0usize, 0usize, 0usize))); // done, found, programs with some
+            me.state.lock().unwrap().finding = Some((0, total));
+            me.notify();
+            let mut set = tokio::task::JoinSet::new();
+            for p in todo {
+                let (me, sem, tally) = (me.clone(), sem.clone(), tally.clone());
+                set.spawn(async move {
+                    let Ok(_permit) = sem.acquire_owned().await else { return };
+                    if me.stop_finding.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let (n, errors) = me.find_for(&p, true).await;
+                    if errors.iter().any(|e| e.contains("rate limited")) {
+                        // Wait out the window, then go on.
+                        *me.next_search.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+                    }
+                    let done = {
+                        let mut t = tally.lock().unwrap();
+                        t.0 += 1;
+                        t.1 += n;
+                        t.2 += usize::from(n > 0);
+                        t.0
+                    };
+                    {
+                        let mut s = me.state.lock().unwrap();
+                        s.finding = Some((done, total));
+                        s.status = format!("Finding repos {done}/{total}: {}", p.name);
+                    }
+                    me.notify();
+                });
             }
+            while set.join_next().await.is_some() {}
+            let (done, found, with) = *tally.lock().unwrap();
             me.state.lock().unwrap().finding = None;
-            me.set_status(format!("Found {found} possible repos for {with} of {total} programs"));
+            let stopped = if done < total { format!(" (stopped after {done})") } else { String::new() };
+            me.set_status(format!("Found {found} possible repos for {with} of {total} programs{stopped}{skipped}"));
         });
     }
 
@@ -612,6 +674,7 @@ impl Backend {
         }
         let n = found.len();
         self.state.lock().unwrap().found.insert(p.key.clone(), found);
+        self.persist();
         self.notify();
         (n, errors)
     }
@@ -691,7 +754,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), schema: STORE_SCHEMA };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), found: s.found.clone(), schema: STORE_SCHEMA };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));
@@ -816,16 +879,21 @@ impl Backend {
             for mut app in apps {
                 match check_app(&me.client, &mut app, me.target).await {
                     Ok(()) => {
+                        app.consecutive_failed_checks = 0;
+                        app.last_check_error = None;
                         let mut s = me.state.lock().unwrap();
-                        if let Some(slot) = s
-                            .apps
-                            .iter_mut()
-                            .find(|a| a.url == app.url && a.platform == app.platform)
-                        {
+                        if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
                             *slot = app;
                         }
                     }
-                    Err(e) => errors.push(format!("{}: {e}", app.name)),
+                    Err(e) => {
+                        let mut s = me.state.lock().unwrap();
+                        if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
+                            slot.consecutive_failed_checks += 1;
+                            slot.last_check_error = Some(e.to_string());
+                        }
+                        errors.push(format!("{}: {e}", app.name));
+                    }
                 }
                 me.notify();
             }
@@ -1050,6 +1118,36 @@ mod tests {
         b.set_auto_check(false);
         b.set_installed_provider(Arc::new(move || programs.clone()));
         (b, dir)
+    }
+
+    #[test]
+    fn find_repo_skips_components_and_programs_with_a_repo_and_saves_results() {
+        let prog = |name: &str, publisher: Option<&str>| InstalledProgram {
+            name: name.into(),
+            key: name.into(),
+            publisher: publisher.map(String::from),
+            ..Default::default()
+        };
+        let (b, dir) = backend_with(vec![
+            prog("Microsoft Visual C++ 2015-2022 Redistributable (x64)", Some("Microsoft Corporation")),
+            prog("Realtek Audio Console", Some("Realtek Semiconductor Corp.")),
+            prog("OBS Studio", None), // the catalog knows its repo
+        ]);
+        b.find_repos_with(None, false);
+        let status = b.snapshot().status;
+        assert!(status.contains("Nothing to look up"), "{status}");
+        assert!(status.contains("skipped 1 that already have a repo and 2 Windows, driver and runtime components"), "{status}");
+        assert!(b.snapshot().finding.is_none());
+
+        // What a lookup finds is saved, so it survives a restart. (No
+        // homepage and no search: stays offline.)
+        let p = prog("Some Tool", None);
+        b.rt.block_on(b.find_for(&p, false));
+        let path = dir.join("apps.json");
+        assert!(Store::load(&path).found.contains_key("Some Tool"));
+        let again = Backend::new(path);
+        assert!(again.snapshot().found.contains_key("Some Tool"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
