@@ -11,7 +11,7 @@ use discoverium_core::view;
 use eframe::egui::{self, RichText};
 
 use crate::look;
-use crate::{cell, header_cell, table_row, wrap_cell, DiscoveriumApp, Tab};
+use crate::{cell, header_cell, right_group, table_row, wrap_cell, DiscoveriumApp, Tab};
 
 const APP_GUESS_TIP: &str = "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed";
 
@@ -56,6 +56,7 @@ impl DiscoveriumApp {
         let hidden = self.sel_apps.len() - chosen.len();
         let n = chosen.len();
         let updates = shown.iter().map(|&i| &snap.apps[i]).filter(|a| self.sel_apps.contains(&id_of(a)) && has_update(a) && a.latest_asset.is_some()).count();
+        look::form_box(ui, &c, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if self.confirm_remove {
@@ -84,24 +85,26 @@ impl DiscoveriumApp {
             if hidden > 0 {
                 r.on_hover_text("Hidden rows stay selected, but actions only act on the ones shown");
             }
-            ui.add_space(12.0);
-            if look::button(ui, n > 0, "Check selected").clicked() {
-                self.backend.check_many(Some(chosen.clone()));
-            }
-            if look::button(ui, updates > 0, &format!("Update selected ({updates})")).clicked() {
-                self.backend.update_many(&chosen);
-            }
-            if look::button(ui, n > 0, "Download selected").clicked() {
-                self.backend.download_many(&chosen);
-            }
-            if look::danger(ui, &c, n > 0, "Remove selected").clicked() {
-                self.confirm_remove = true;
-            }
+            right_group(ui, "apps-bulk", |ui| {
+                if look::button(ui, n > 0, "Check selected").clicked() {
+                    self.backend.check_many(Some(chosen.clone()));
+                }
+                if look::button(ui, updates > 0, &format!("Update selected ({updates})")).clicked() {
+                    self.backend.update_many(&chosen);
+                }
+                if look::button(ui, n > 0, "Download selected").clicked() {
+                    self.backend.download_many(&chosen);
+                }
+                if look::danger(ui, &c, n > 0, "Remove selected").clicked() {
+                    self.confirm_remove = true;
+                }
+            });
         });
         if !self.confirm_remove {
             let targets: Vec<TagTarget> = chosen.iter().map(|(url, os)| TagTarget::App { url: url.clone(), os: *os }).collect();
             self.bulk_tags(ui, &targets, "Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed");
         }
+        });
         if shown.is_empty() {
             self.nothing_matches(ui, Tab::Apps);
             return;
@@ -385,6 +388,7 @@ impl DiscoveriumApp {
         let chosen: Vec<String> = shown.iter().map(|&i| all[i].program.key.clone()).filter(|k| self.sel_progs.contains(k)).collect();
         let hidden = self.sel_progs.len() - chosen.len();
         let n = chosen.len();
+        look::form_box(ui, &c, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(look::muted(&c, "Select"));
@@ -404,15 +408,17 @@ impl DiscoveriumApp {
             if hidden > 0 {
                 r.on_hover_text("Hidden rows stay selected, but actions only act on the ones shown");
             }
-            ui.add_space(12.0);
-            if look::button(ui, n > 0 && snap.finding.is_none(), "Find repo for selected")
-                .on_hover_text("Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above.")
-                .clicked()
-            {
-                self.backend.find_repos_with(Some(chosen.clone()), self.find_all);
-            }
-            ui.checkbox(&mut self.find_all, "Include all")
-                .on_hover_text("Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)");
+            right_group(ui, "installed-find", |ui| {
+                if look::button(ui, n > 0 && snap.finding.is_none(), "Find repo for selected")
+                    .on_hover_text("Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above.")
+                    .clicked()
+                {
+                    self.backend.find_repos_with(Some(chosen.clone()), self.find_all);
+                }
+                ui.checkbox(&mut self.find_all, "Include all")
+                    .on_hover_text("Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)");
+            });
+            ui.end_row();
             if look::button(ui, n > 0, "Track official repo for selected")
                 .on_hover_text("Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped")
                 .clicked()
@@ -422,6 +428,7 @@ impl DiscoveriumApp {
         });
         let targets: Vec<TagTarget> = chosen.iter().map(|k| TagTarget::Program { key: k.clone() }).collect();
         self.bulk_tags(ui, &targets, "Guess again from the catalog and the name; tags you removed stay removed");
+        });
         ui.add_space(6.0);
         let outer_w = ui.available_width() - 14.0;
         let icon = c.icon;

@@ -205,7 +205,10 @@ pub fn chip(ui: &mut egui::Ui, c: &Colors, on: bool, label: &str, count: Option<
     let mut job = egui::text::LayoutJob::default();
     let font = egui::FontId::proportional(12.0);
     let fg = if on { c.on_accent } else { c.text };
-    job.append(label, 0.0, egui::TextFormat::simple(font.clone(), fg));
+    // "Untagged" is the odd one out: italic, like Tauri.
+    let mut fmt = egui::TextFormat::simple(font.clone(), fg);
+    fmt.italics = label == "Untagged";
+    job.append(label, 0.0, fmt);
     if let Some(n) = count {
         let muted = if on { fg.gamma_multiply(0.8) } else { c.muted };
         job.append(&n.to_string(), 4.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), muted));

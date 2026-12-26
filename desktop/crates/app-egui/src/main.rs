@@ -663,6 +663,34 @@ pub fn push_right(ui: &mut egui::Ui, w: f32, labels: &[&str]) {
     ui.add_space((w - total - gap - 2.0).max(0.0));
 }
 
+/// A group of widgets pushed to the right end of a wrapping row, using its
+/// width from the last frame; when it doesn't fit it starts the next line.
+pub fn right_group(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let key = ui.scope_id().with(id);
+    let prev: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+    let gap = ui.spacing().item_spacing.x;
+    // In a wrapping row available_width() is the whole row, not what is
+    // left of this line.
+    let left = |ui: &egui::Ui| ui.max_rect().right() - ui.cursor().min.x;
+    if prev + gap > left(ui) {
+        ui.end_row();
+    }
+    let avail = left(ui);
+    if prev > 0.0 {
+        ui.add_space((avail - prev - gap - 1.0).max(0.0));
+    }
+    // The content width, which can be more than the room it was given.
+    let w = ui.horizontal(|ui| {
+        add(ui);
+        ui.min_rect().width()
+    })
+    .inner;
+    ui.data_mut(|d| d.insert_temp(key, w));
+    if prev == 0.0 {
+        ui.ctx().request_repaint();
+    }
+}
+
 thread_local! {
     /// Block heights from the last frame (for [`vcenter`]), and the tallest
     /// block in the row being drawn.
