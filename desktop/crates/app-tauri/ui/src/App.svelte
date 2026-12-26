@@ -120,14 +120,33 @@
     if (m) manualForm = { key: m.key, name: m.name, version: m.version ?? "", publisher: m.publisher ?? "", path: m.path ?? "" };
   }
 
-  // Settings sections, as upstream's settings page groups them.
-  const SETTINGS_SECTIONS = [["updates", "Updates"], ["health", "Update health"], ["sources", "Source-specific"], ["appearance", "Appearance"]];
-  let settingsSection = $state("updates");
-  async function goSettings(id) {
+  // Settings: categories on the left (upstream's sections and icons), the
+  // chosen one on the right. Empty categories aren't listed; upstream's
+  // import, export, repo apps and categories icons wait for those features.
+  const SETTINGS_SECTIONS = [
+    ["updates", "Updates", "update"],
+    ["health", "Update health", "health"],
+    ["sources", "Source-specific", "source"],
+    ["appearance", "Appearance", "palette"],
+    ["about", "About", "info"],
+  ];
+  let settingsSection = $derived(SETTINGS_SECTIONS.some(([id]) => id === ui.settings_section) ? ui.settings_section : "updates");
+  let winWidth = $state(window.innerWidth);
+  // Narrow windows show icons only, without changing the saved choice.
+  let paneNarrow = $derived(winWidth < 820);
+  let paneCollapsed = $derived(!!ui.settings_collapsed || paneNarrow);
+  const pickSection = (id) => id !== settingsSection && setUi({ settings_section: id === "updates" ? null : id });
+  function goSettings(id) {
     tab = "settings";
-    settingsSection = id;
-    await tick();
-    document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    pickSection(id);
+  }
+  function paneKeys(e) {
+    const btns = [...e.currentTarget.querySelectorAll("button.setitem")];
+    const i = btns.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (to === undefined || i < 0) return;
+    e.preventDefault();
+    btns[(to + btns.length) % btns.length].focus();
   }
   let BUILD = $state("");
   invoke("build_info").then((b) => (BUILD = b)).catch(() => {});
@@ -413,6 +432,21 @@
   </div>
 {/snippet}
 
+<!-- Material Icons by Google (Apache License 2.0), the ones upstream's
+     settings use; inline so nothing loads from the network. -->
+{#snippet matIcon(name)}
+  <svg class="matic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
+    {#if name === "update"}<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z" />
+    {:else if name === "health"}<path d="M12 5.99 19.53 19H4.47L12 5.99M2.74 18c-.77 1.33.19 3 1.73 3h15.06c1.54 0 2.5-1.67 1.73-3L13.73 4.99c-.77-1.33-2.69-1.33-3.46 0L2.74 18zM11 11v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zm0 5h2v2h-2z" />
+    {:else if name === "source"}<path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V6h5.17l2 2H20v10zm-2-6H6v-2h12v2zm-4 4H6v-2h8v2z" />
+    {:else if name === "palette"}<path d="M12 22C6.49 22 2 17.51 2 12S6.49 2 12 2s10 4.04 10 9c0 3.31-2.69 6-6 6h-1.77c-.28 0-.5.22-.5.5 0 .12.05.23.13.33.41.47.64 1.06.64 1.67 0 1.38-1.12 2.5-2.5 2.5zm0-18c-4.41 0-8 3.59-8 8s3.59 8 8 8c.28 0 .5-.22.5-.5 0-.16-.08-.28-.14-.35-.41-.46-.63-1.05-.63-1.65 0-1.38 1.12-2.5 2.5-2.5H16c2.21 0 4-1.79 4-4 0-3.86-3.59-7-8-7z" /><circle cx="6.5" cy="11.5" r="1.5" /><circle cx="9.5" cy="7.5" r="1.5" /><circle cx="14.5" cy="7.5" r="1.5" /><circle cx="17.5" cy="11.5" r="1.5" />
+    {:else if name === "info"}<path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
+    {:else if name === "collapse"}<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+    {:else if name === "expand"}<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+    {/if}
+  </svg>
+{/snippet}
+
 {#snippet tagFilterBar(tab, info, f, set)}
   {@const limit = 24}
   {@const shownTags = visibleTags(info.counts, f, limit, tagsExpanded[tab])}
@@ -461,6 +495,8 @@
       onclick={(e) => { e.stopPropagation(); invoke("guess_tags", { targets: [target] }); }}>Guess tags</button>
   </div>
 {/snippet}
+
+<svelte:window bind:innerWidth={winWidth} />
 
 <main>
   <header>
@@ -680,18 +716,33 @@
           </tbody>
         </table>
       {:else if tab === "settings"}
-        <div class="settings">
-          <h2>Settings</h2>
-          <nav class="setnav">
-            {#each SETTINGS_SECTIONS as [id, name] (id)}
-              <button class:active={settingsSection === id} onclick={() => goSettings(id)}>{name}{#if id === "health" && healthFlagged.length} <span class="badge warnbadge">{healthFlagged.length}</span>{/if}</button>
+        <div class="setlayout">
+          <nav class="setpane" class:collapsed={paneCollapsed} aria-label="Settings categories" onkeydown={paneKeys}>
+            {#each SETTINGS_SECTIONS as [id, name, ic] (id)}
+              <button class="setitem" class:active={settingsSection === id} aria-current={settingsSection === id ? "page" : undefined}
+                aria-label={id === "health" && healthFlagged.length ? `${name}, ${healthFlagged.length} flagged` : name}
+                title={paneCollapsed ? name : ""} onclick={() => pickSection(id)}>
+                <span class="seticon">{@render matIcon(ic)}{#if id === "health" && healthFlagged.length}<span class="iconbadge">{healthFlagged.length}</span>{/if}</span>
+                {#if !paneCollapsed}<span class="setname">{name}</span>{/if}
+              </button>
             {/each}
+            <span class="grow"></span>
+            <button class="setitem settoggle" disabled={paneNarrow} title={paneNarrow ? "The window is too narrow for names" : paneCollapsed ? "Show names" : "Icons only"}
+              aria-label={paneCollapsed ? "Show category names" : "Show icons only"} aria-expanded={!paneCollapsed}
+              onclick={() => setUi({ settings_collapsed: ui.settings_collapsed ? null : true })}>
+              <span class="seticon">{@render matIcon(paneCollapsed ? "expand" : "collapse")}</span>
+              {#if !paneCollapsed}<span class="setname">Icons only</span>{/if}
+            </button>
           </nav>
+          <div class="settings setbody">
+          {#if settingsSection === "updates"}
           <section class="setsec" id="set-updates">
             <h3>Updates</h3>
           <h4>Versions</h4>
           <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
           </section>
+          {/if}
+          {#if settingsSection === "health"}
           <section class="setsec" id="set-health">
             <h3>Update health</h3>
           <p class="muted">Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.</p>
@@ -739,6 +790,8 @@
             {/each}
           {/if}
           </section>
+          {/if}
+          {#if settingsSection === "sources"}
           <section class="setsec" id="set-sources">
             <h3>Source-specific</h3>
           <p class="muted">Tokens are kept in Windows Credential Manager, not in your apps file, and each is only sent to its own site.</p>
@@ -775,6 +828,8 @@
             {#if tokenMsg.proxy}<small class={tokenMsg.proxy.ok ? "ok" : "err"}>{tokenMsg.proxy.text}</small>{/if}
           </div>
           </section>
+          {/if}
+          {#if settingsSection === "appearance"}
           <section class="setsec" id="set-appearance">
             <h3>Appearance</h3>
           <h4>Theme</h4>
@@ -800,8 +855,17 @@
           <h4>Layout</h4>
           <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
           </section>
-          <p class="muted">Settings are saved with your apps and apply right away.</p>
-          {#if BUILD}<small class="muted build">Build {BUILD}</small>{/if}
+          {/if}
+          {#if settingsSection === "about"}
+          <section class="setsec" id="set-about">
+            <h3>About</h3>
+            <p>Discoverium for desktop: tracks apps' releases on GitHub, GitLab and Codeberg, from Discoverium and Obtainium.</p>
+            <p class="muted">Settings are saved with your apps and apply right away.</p>
+            {#if BUILD}<p class="build">Build {BUILD}</p>{/if}
+            <p class="muted small">Icons: Material Icons by Google, Apache License 2.0.</p>
+          </section>
+          {/if}
+          </div>
         </div>
       {:else}
         <div class="toolbar">
@@ -1012,9 +1076,22 @@
   .tag.untagged { font-style: italic; }
   .warnbadge { background: #c77d10; color: #fff; }
   .linkbadge { border: 0; cursor: pointer; font: inherit; font-size: 0.8em; }
-  .setnav { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: -12px; z-index: 2; padding: 12px 0 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
-  .setsec { scroll-margin-top: 60px; padding-top: 4px; }
-  .setsec > h3 { margin-top: 22px; font-size: 1.15em; }
+  .setlayout { display: flex; gap: 20px; align-items: flex-start; min-height: 100%; }
+  .setpane { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; width: 210px; flex: none; padding: 4px; border-right: 1px solid var(--line); min-height: calc(100vh - 130px); }
+  .setpane.collapsed { width: 52px; }
+  .setitem { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 9px 10px; border-radius: 8px; }
+  .setitem:hover:not(:disabled) { background: var(--btn-hover); }
+  .setitem.active { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); font-weight: 600; }
+  .setitem.active .seticon { color: var(--accent); }
+  .setitem:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .setitem:disabled { opacity: 0.5; cursor: default; }
+  .setpane.collapsed .setitem { justify-content: center; padding: 9px 0; }
+  .settoggle { color: var(--muted); }
+  .seticon { position: relative; display: inline-flex; flex: none; }
+  .iconbadge { position: absolute; top: -6px; right: -9px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #c77d10; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-sizing: border-box; }
+  .setbody { flex: 1; min-width: 0; }
+  .setsec > h3 { margin-top: 4px; font-size: 1.25em; }
+  .small { font-size: 0.85em; }
   .build { display: block; margin-top: 8px; }
   .healthset { display: grid; gap: 6px; max-width: 640px; }
   .healthset label, .healthover label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
