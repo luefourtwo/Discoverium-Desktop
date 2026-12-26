@@ -1,6 +1,6 @@
 [package]
 name = "app-slint"
-description = "Discoverium Desktop front-end prototype: Slint"
+description = "Discoverium Desktop front end using Slint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,7 +13,7 @@ path = "src/main.rs"
 discoverium-core = { path = "../discoverium-core" }
 discoverium-platform = { path = "../discoverium-platform" }
 discoverium-tray = { path = "../discoverium-tray" }
-slint = "1.9"
+slint = { version = "1.19", features = ["unstable-winit-030"] }
 
 # Another prototype in the workspace turns on yeslogic-fontconfig-sys's
 # `dlopen` feature; fontique must then be told too, or a whole-workspace
