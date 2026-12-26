@@ -235,14 +235,25 @@ pub fn retry_after(retry_after_secs: Option<i64>, reset_unix: Option<i64>) -> Op
 pub enum Auth {
     /// `Authorization: token …` (Forgejo, Gitea).
     TokenHeader,
-    /// `PRIVATE-TOKEN: …` (GitLab; upstream puts it in the query, which
-    /// would leave it in URLs and logs).
-    PrivateToken,
+    /// `Authorization: Bearer …` (GitLab accepts a personal access token
+    /// this way). Upstream puts it in the query, which would leave it in
+    /// URLs and logs; a custom PRIVATE-TOKEN header would follow a redirect
+    /// to another host, while reqwest drops Authorization there.
+    Bearer,
 }
 
 /// GETs an API URL on `host`, adding `token` only when the URL's host is
 /// exactly `host`. Like [`github_get`], a request the host rejects because
 /// of the token is retried without it.
+/// The header a token goes in. Always Authorization, which reqwest drops
+/// when a redirect leaves the host.
+fn auth_header(auth: Auth, token: &str) -> (&'static str, String) {
+    match auth {
+        Auth::TokenHeader => ("Authorization", format!("token {token}")),
+        Auth::Bearer => ("Authorization", format!("Bearer {token}")),
+    }
+}
+
 pub async fn api_get(
     client: &reqwest::Client,
     url: &str,
@@ -259,10 +270,8 @@ pub async fn api_get(
     let send = |with_token: bool| {
         let mut req = client.get(url).header("Accept", "application/json").timeout(Duration::from_secs(20));
         if let (true, Some(t)) = (with_token, token) {
-            req = match auth {
-                Auth::TokenHeader => req.header("Authorization", format!("token {t}")),
-                Auth::PrivateToken => req.header("PRIVATE-TOKEN", t),
-            };
+            let (name, value) = auth_header(auth, t);
+            req = req.header(name, value);
         }
         async move {
             let res = req.send().await.with_context(|| format!("{source} request failed"))?;
@@ -431,6 +440,13 @@ mod tests {
     /// (e.g. an asset host). Guards the reqwest behaviour `github_get` relies on.
     #[tokio::test]
     async fn authorization_is_dropped_on_cross_host_redirects() {
+        // GitHub/Codeberg style and GitLab style.
+        for auth in [Auth::TokenHeader, Auth::Bearer] {
+            token_dropped_on_redirect(auth).await;
+        }
+    }
+
+    async fn token_dropped_on_redirect(auth: Auth) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let other_port = other.local_addr().unwrap().port();
@@ -451,14 +467,16 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).to_lowercase()
         });
         let client = reqwest::Client::new();
+        let (name, value) = auth_header(auth, "secret");
         let res = client
             .get(format!("http://127.0.0.1:{first_port}/repo"))
-            .header("Authorization", "Token secret")
+            .header(name, value)
             .send()
             .await
             .unwrap();
         assert_eq!(res.status(), 200);
         let request = seen.await.unwrap();
         assert!(!request.contains("authorization"), "token followed the redirect: {request}");
+        assert!(!request.contains("secret"), "token followed the redirect: {request}");
     }
 }

@@ -3,7 +3,8 @@
 //! Projects can sit in nested groups (`gitlab.com/group/sub/project`), so
 //! the path up to GitLab's `/-/` marker is the project. A release's files are
 //! its asset links plus files uploaded into its description. The token
-//! (`gitlab-creds`) is sent as a `PRIVATE-TOKEN` header to gitlab.com only.
+//! (`gitlab-creds`) is sent as `Authorization: Bearer` to gitlab.com only (dropped on any
+//! redirect to another host).
 
 use anyhow::bail;
 use async_trait::async_trait;
@@ -131,7 +132,7 @@ impl GitLab {
         let path = Self::project_path(standard_url)?;
         let url = format!("https://{GITLAB}/api/v4/projects/{}/releases?per_page={per_page}&page={page}", urlencode(&path));
         let token = config::current().gitlab_token;
-        let raw: Vec<GlRelease> = config::api_get(client, &url, GITLAB, token.as_deref(), Auth::PrivateToken, "GitLab")
+        let raw: Vec<GlRelease> = config::api_get(client, &url, GITLAB, token.as_deref(), Auth::Bearer, "GitLab")
             .await?
             .json("Releases")?;
         let base = standard_url.as_str().trim_end_matches('/');
@@ -181,7 +182,7 @@ impl Source for GitLab {
         }
         let url = format!("https://{GITLAB}/api/v4/projects/{}", urlencode(&Self::project_path(standard_url)?));
         let token = config::current().gitlab_token;
-        let p: Project = config::api_get(client, &url, GITLAB, token.as_deref(), Auth::PrivateToken, "GitLab").await?.json("Project")?;
+        let p: Project = config::api_get(client, &url, GITLAB, token.as_deref(), Auth::Bearer, "GitLab").await?.json("Project")?;
         Ok(Some(p.archived))
     }
 
