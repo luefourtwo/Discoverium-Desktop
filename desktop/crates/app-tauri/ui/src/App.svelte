@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { emptyFilter, filterActive, groupFor, matches, selectAll, selectNone, tagCounts, toggleTag, toggleUntagged, visibleTags } from "./filters.js";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   // Send uncaught UI errors to the app's log (logs/ui-errors.log).
   const logError = (what, err) =>
@@ -119,6 +119,18 @@
     const m = (snap.manual ?? []).find((x) => x.key === key);
     if (m) manualForm = { key: m.key, name: m.name, version: m.version ?? "", publisher: m.publisher ?? "", path: m.path ?? "" };
   }
+
+  // Settings sections, as upstream's settings page groups them.
+  const SETTINGS_SECTIONS = [["updates", "Updates"], ["health", "Update health"], ["sources", "Source-specific"], ["appearance", "Appearance"]];
+  let settingsSection = $state("updates");
+  async function goSettings(id) {
+    tab = "settings";
+    settingsSection = id;
+    await tick();
+    document.getElementById(`set-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  let BUILD = $state("");
+  invoke("build_info").then((b) => (BUILD = b)).catch(() => {});
 
   // Update health (upstream's page). Global thresholds are saved with the
   // look under upstream's keys; the core works out each app's report.
@@ -456,7 +468,6 @@
     <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
     <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
     <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
-    <button class:active={tab === "health"} title="Apps that may have quietly stopped updating" onclick={() => (tab = "health")}>Update health{#if healthFlagged.length} <span class="badge warnbadge">{healthFlagged.length}</span>{/if}</button>
     <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => (tab = "settings")}>⚙</button>
   </header>
 
@@ -516,7 +527,7 @@
                   <td>
                     {#if app.has_update}<span class="accent">{app.latest_version} <span class="badge">update</span></span>
                     {:else}{app.latest_version || "…"}{/if}
-                    {#if (ui.showUpdateHealthIndicator ?? true) && hasHealthIssue(app)}<span class="badge warnbadge" title={app.health_report.labels.join("\n")}>health</span>{/if}
+                    {#if (ui.showUpdateHealthIndicator ?? true) && hasHealthIssue(app)}<button class="badge warnbadge linkbadge" title={app.health_report.labels.join("\n") + "\n(click for Settings › Update health)"} onclick={(e) => { e.stopPropagation(); goSettings("health"); }}>health</button>{/if}
                   </td>
                   <td class="actions wrap">
                     <button onclick={(e) => { e.stopPropagation(); invoke("check", { url: app.url, os: app.platform }); }}>Check</button>
@@ -668,9 +679,21 @@
             {/each}
           </tbody>
         </table>
-      {:else if tab === "health"}
+      {:else if tab === "settings"}
         <div class="settings">
-          <h2>Update health</h2>
+          <h2>Settings</h2>
+          <nav class="setnav">
+            {#each SETTINGS_SECTIONS as [id, name] (id)}
+              <button class:active={settingsSection === id} onclick={() => goSettings(id)}>{name}{#if id === "health" && healthFlagged.length} <span class="badge warnbadge">{healthFlagged.length}</span>{/if}</button>
+            {/each}
+          </nav>
+          <section class="setsec" id="set-updates">
+            <h3>Updates</h3>
+          <h4>Versions</h4>
+          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
+          </section>
+          <section class="setsec" id="set-health">
+            <h3>Update health</h3>
           <p class="muted">Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.</p>
           <div class="healthset">
             {#each HEALTH_CHECKS as [key, def, , text, opts, unit] (key)}
@@ -691,8 +714,8 @@
             <p class="muted">No update health issues detected.</p>
           {/if}
           {#if healthFlagged.length}
-            <h3>Detected apps ({healthFlagged.length})
-              <button class="mini" title="Hide these warnings until each app's latest version changes" onclick={() => healthIgnore(healthFlagged, "version")}>Ignore all for this version</button></h3>
+            <h4>Detected apps ({healthFlagged.length})
+              <button class="mini" title="Hide these warnings until each app's latest version changes" onclick={() => healthIgnore(healthFlagged, "version")}>Ignore all for this version</button></h4>
             {#each healthFlagged as app (app.url + app.platform)}
               <div class="healthrow">
                 <div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b> <small class="muted">{app.author} · {app.latest_version || "…"}</small>
@@ -706,7 +729,7 @@
             {/each}
           {/if}
           {#if healthIgnored.length}
-            <h3>Ignored apps ({healthIgnored.length})</h3>
+            <h4>Ignored apps ({healthIgnored.length})</h4>
             {#each healthIgnored as app (app.url + app.platform)}
               <div class="healthrow">
                 <div class="who">{@render icon(app.icon_url, app.name, 32)}<div><b>{app.name}</b><br />
@@ -715,35 +738,9 @@
               </div>
             {/each}
           {/if}
-        </div>
-      {:else if tab === "settings"}
-        <div class="settings">
-          <h2>Settings</h2>
-          <h3>Theme</h3>
-          <div class="themes">
-            {#each THEMES as [value, name, note, colours] (value)}
-              <button class="theme" class:on={(ui.theme ?? "system") === value} onclick={() => setUi({ theme: value })}>
-                <span class="swatch">{#each swatchFor(colours) as c}<span style="background:{c}"></span>{/each}</span>
-                <b>{name}</b>
-                {#if note}<small class="muted">{note}</small>{/if}
-              </button>
-            {/each}
-          </div>
-          <h3>Accent colour</h3>
-          <div class="accents">
-            {#each ACCENT_PRESETS as c (c)}
-              <button class="dot" class:on={(ui.accent ?? themeDefaultAccent) === c} style="background:{c}" title={c} aria-label={`Accent ${c}`}
-                onclick={() => setUi({ accent: c })}></button>
-            {/each}
-            <input type="color" value={ui.accent ?? themeDefaultAccent} title="Pick any colour" oninput={(e) => setUi({ accent: e.currentTarget.value })} />
-            <button disabled={!ui.accent} onclick={() => setUi({ accent: null })}>Reset to the theme's colour</button>
-          </div>
-          <p class="muted">Text on accent-coloured buttons switches between black and white, whichever is easier to read.</p>
-          <h3>Layout</h3>
-          <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
-          <h3>Versions</h3>
-          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
-          <h3>Source-specific</h3>
+          </section>
+          <section class="setsec" id="set-sources">
+            <h3>Source-specific</h3>
           <p class="muted">Tokens are kept in Windows Credential Manager, not in your apps file, and each is only sent to its own site.</p>
           {#if snap.sources?.secrets_error}<p class="err">{snap.sources.secrets_error}</p>{/if}
           {#each TOKENS as [key, name, setKey, note, help] (key)}
@@ -777,7 +774,34 @@
             <small class="muted">Sends GitHub requests through a mirror, for networks that block GitHub. While it is set, the GitHub token isn't sent, since the proxy would see it.</small>
             {#if tokenMsg.proxy}<small class={tokenMsg.proxy.ok ? "ok" : "err"}>{tokenMsg.proxy.text}</small>{/if}
           </div>
+          </section>
+          <section class="setsec" id="set-appearance">
+            <h3>Appearance</h3>
+          <h4>Theme</h4>
+          <div class="themes">
+            {#each THEMES as [value, name, note, colours] (value)}
+              <button class="theme" class:on={(ui.theme ?? "system") === value} onclick={() => setUi({ theme: value })}>
+                <span class="swatch">{#each swatchFor(colours) as c}<span style="background:{c}"></span>{/each}</span>
+                <b>{name}</b>
+                {#if note}<small class="muted">{note}</small>{/if}
+              </button>
+            {/each}
+          </div>
+          <h4>Accent colour</h4>
+          <div class="accents">
+            {#each ACCENT_PRESETS as c (c)}
+              <button class="dot" class:on={(ui.accent ?? themeDefaultAccent) === c} style="background:{c}" title={c} aria-label={`Accent ${c}`}
+                onclick={() => setUi({ accent: c })}></button>
+            {/each}
+            <input type="color" value={ui.accent ?? themeDefaultAccent} title="Pick any colour" oninput={(e) => setUi({ accent: e.currentTarget.value })} />
+            <button disabled={!ui.accent} onclick={() => setUi({ accent: null })}>Reset to the theme's colour</button>
+          </div>
+          <p class="muted">Text on accent-coloured buttons switches between black and white, whichever is easier to read.</p>
+          <h4>Layout</h4>
+          <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
+          </section>
           <p class="muted">Settings are saved with your apps and apply right away.</p>
+          {#if BUILD}<small class="muted build">Build {BUILD}</small>{/if}
         </div>
       {:else}
         <div class="toolbar">
@@ -845,7 +869,7 @@
         {#if detail.health_report}
           {@const hr = detail.health_report}
           {#if hr.reasons.length && !hr.ignored}
-            <div class="warn"><b>Update health</b>
+            <div class="warn"><b>Update health</b> <button class="link" onclick={() => goSettings("health")}>Open in Settings</button>
               <ul>{#each hr.labels as l}<li>{l}</li>{/each}</ul>
               <button class="mini" onclick={() => healthIgnore([detail], "version")}>Ignore for this version</button>
               <button class="mini" onclick={() => healthIgnore([detail], "always")}>Ignore permanently</button></div>
@@ -987,6 +1011,11 @@
   .groups, .tagbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
   .tag.untagged { font-style: italic; }
   .warnbadge { background: #c77d10; color: #fff; }
+  .linkbadge { border: 0; cursor: pointer; font: inherit; font-size: 0.8em; }
+  .setnav { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: -12px; z-index: 2; padding: 12px 0 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .setsec { scroll-margin-top: 60px; padding-top: 4px; }
+  .setsec > h3 { margin-top: 22px; font-size: 1.15em; }
+  .build { display: block; margin-top: 8px; }
   .healthset { display: grid; gap: 6px; max-width: 640px; }
   .healthset label, .healthover label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .healthrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }

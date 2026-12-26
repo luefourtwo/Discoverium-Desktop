@@ -114,6 +114,12 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
     }
 }
 
+/// "<short commit>, <commit date>" of this build (plus "with local changes").
+#[tauri::command]
+fn build_info() -> &'static str {
+    env!("DISCOVERIUM_BUILD")
+}
+
 /// Saves look settings (a null value removes one).
 #[tauri::command]
 fn set_ui(b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
@@ -449,6 +455,7 @@ fn main() {
             stop_finding,
             check_many,
             set_app_settings,
+            build_info,
             set_health_ignore,
             update_many,
             download_many,
