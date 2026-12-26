@@ -12,6 +12,7 @@
 //! | [`sources`]       | `app_sources/*.dart`, `providers/source_provider.dart` |
 
 pub mod health;
+pub mod view;
 pub mod instance;
 pub mod catalog;
 pub mod icons;

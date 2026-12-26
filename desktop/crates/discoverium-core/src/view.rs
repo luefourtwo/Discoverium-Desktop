@@ -1,0 +1,621 @@
+//! What every front end shows the same way: themes and colours, Show
+//! filters, the tag row, selection text, Settings categories and their
+//! icons. One implementation, used by egui, Slint, iced and Tauri (Tauri
+//! gets these through commands and the snapshot), so the four can't drift.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use crate::model::App;
+use crate::tags::TagFilter;
+
+// ---------------------------------------------------------------- look ---
+
+/// One theme's colours, as "#rrggbb".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Palette {
+    pub dark: bool,
+    pub bg: &'static str,
+    pub surface: &'static str,
+    pub raised: &'static str,
+    pub btn: &'static str,
+    pub btn_hover: &'static str,
+    pub input: &'static str,
+    pub border: &'static str,
+    pub line: &'static str,
+    pub line_strong: &'static str,
+    pub text: &'static str,
+    pub muted: &'static str,
+    pub heading: &'static str,
+    pub danger_border: &'static str,
+    pub danger_text: &'static str,
+    pub warn_bg: &'static str,
+    pub warn_text: &'static str,
+    /// The theme's own accent, used until the user picks one.
+    pub accent: &'static str,
+}
+
+/// A theme as Settings › Appearance lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ThemeInfo {
+    /// Saved as `theme` in the look settings.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub note: &'static str,
+}
+
+pub const THEMES: [ThemeInfo; 6] = [
+    ThemeInfo { key: "system", name: "Follow Windows", note: "Dark or Light, as Windows is set" },
+    ThemeInfo { key: "dark", name: "Dark", note: "" },
+    ThemeInfo { key: "light", name: "Light", note: "" },
+    ThemeInfo { key: "oled", name: "OLED black", note: "True black background" },
+    ThemeInfo { key: "contrast", name: "High contrast", note: "White on black, strong outlines" },
+    ThemeInfo { key: "warm", name: "Warm", note: "Brown and amber, easier at night" },
+];
+
+pub const ACCENT_PRESETS: [&str; 9] = ["#1fa19a", "#3b82f6", "#8b5cf6", "#e0457b", "#e5484d", "#f08c2e", "#d08a3c", "#3fae5a", "#ffd400"];
+
+const DARK: Palette = Palette {
+    dark: true,
+    bg: "#1c1d21",
+    surface: "#202227",
+    raised: "#24262b",
+    btn: "#2b2d33",
+    btn_hover: "#34373e",
+    input: "#15161a",
+    border: "#3a3d45",
+    line: "#2a2c31",
+    line_strong: "#2e3036",
+    text: "#e6e6e6",
+    muted: "#8b9096",
+    heading: "#9aa0a6",
+    danger_border: "#8a3b3b",
+    danger_text: "#f19b9b",
+    warn_bg: "#3a3220",
+    warn_text: "#f2d48a",
+    accent: "#1fa19a",
+};
+const LIGHT: Palette = Palette {
+    dark: false,
+    bg: "#f6f7f9",
+    surface: "#ffffff",
+    raised: "#eef0f3",
+    btn: "#ffffff",
+    btn_hover: "#e6e9ee",
+    input: "#ffffff",
+    border: "#c3c9d2",
+    line: "#e1e4e8",
+    line_strong: "#d3d8df",
+    text: "#1d2025",
+    muted: "#5b626c",
+    heading: "#4a515b",
+    danger_border: "#c24848",
+    danger_text: "#a82424",
+    warn_bg: "#fff4d6",
+    warn_text: "#6b4e00",
+    accent: "#0f7f79",
+};
+const OLED: Palette = Palette {
+    dark: true,
+    bg: "#000000",
+    surface: "#070707",
+    raised: "#101010",
+    btn: "#141414",
+    btn_hover: "#222222",
+    input: "#000000",
+    border: "#2e2e2e",
+    line: "#191919",
+    line_strong: "#222222",
+    text: "#e8e8e8",
+    muted: "#8c8c8c",
+    heading: "#9c9c9c",
+    danger_border: "#8a3b3b",
+    danger_text: "#f19b9b",
+    warn_bg: "#2a2410",
+    warn_text: "#f2d48a",
+    accent: "#1fa19a",
+};
+const CONTRAST: Palette = Palette {
+    dark: true,
+    bg: "#000000",
+    surface: "#000000",
+    raised: "#1c1c1c",
+    btn: "#000000",
+    btn_hover: "#333333",
+    input: "#000000",
+    border: "#ffffff",
+    line: "#8a8a8a",
+    line_strong: "#ffffff",
+    text: "#ffffff",
+    muted: "#d6d6d6",
+    heading: "#ffffff",
+    danger_border: "#ff6b6b",
+    danger_text: "#ff9a9a",
+    warn_bg: "#000000",
+    warn_text: "#ffd400",
+    accent: "#ffd400",
+};
+const WARM: Palette = Palette {
+    dark: true,
+    bg: "#221d18",
+    surface: "#28221c",
+    raised: "#2f2821",
+    btn: "#352d25",
+    btn_hover: "#40362c",
+    input: "#1a1612",
+    border: "#4d4236",
+    line: "#352d25",
+    line_strong: "#3d342b",
+    text: "#efe4d6",
+    muted: "#a8998a",
+    heading: "#b9a995",
+    danger_border: "#9a4a3a",
+    danger_text: "#f0a08a",
+    warn_bg: "#3d2f1c",
+    warn_text: "#f3cf93",
+    accent: "#d08a3c",
+};
+
+/// The theme actually shown: "system" (or none) follows Windows.
+pub fn resolve_theme(theme: Option<&str>, windows_dark: bool) -> &'static str {
+    match theme.unwrap_or("system") {
+        "dark" => "dark",
+        "light" => "light",
+        "oled" => "oled",
+        "contrast" => "contrast",
+        "warm" => "warm",
+        _ if windows_dark => "dark",
+        _ => "light",
+    }
+}
+
+pub fn palette(resolved: &str) -> &'static Palette {
+    match resolved {
+        "light" => &LIGHT,
+        "oled" => &OLED,
+        "contrast" => &CONTRAST,
+        "warm" => &WARM,
+        _ => &DARK,
+    }
+}
+
+/// Everything a front end needs to paint, from the saved look settings.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Look {
+    /// The resolved theme key ("dark", "light", …).
+    pub theme: &'static str,
+    pub palette: Palette,
+    pub accent: String,
+    /// Black or white, whichever reads better on the accent.
+    pub on_accent: &'static str,
+    /// Accent for text on the background (darkened on Light).
+    pub accent_text: String,
+    pub compact: bool,
+    pub density: Density,
+}
+
+/// Spacing in logical pixels, normal or compact.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Density {
+    pub gap: f32,
+    pub btn_pad_x: f32,
+    pub btn_pad_y: f32,
+    pub cell_pad: f32,
+    pub main_pad_x: f32,
+    pub main_pad_y: f32,
+    pub font: f32,
+    pub icon: f32,
+}
+
+pub const NORMAL: Density = Density { gap: 8.0, btn_pad_x: 12.0, btn_pad_y: 6.0, cell_pad: 8.0, main_pad_x: 16.0, main_pad_y: 12.0, font: 14.0, icon: 32.0 };
+pub const COMPACT: Density = Density { gap: 5.0, btn_pad_x: 8.0, btn_pad_y: 3.0, cell_pad: 5.0, main_pad_x: 10.0, main_pad_y: 8.0, font: 13.0, icon: 24.0 };
+
+pub fn look(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool) -> Look {
+    let theme = resolve_theme(ui.get("theme").and_then(|v| v.as_str()), windows_dark);
+    let palette = palette(theme).clone();
+    let accent = ui
+        .get("accent")
+        .and_then(|v| v.as_str())
+        .filter(|a| parse_hex(a).is_some())
+        .map(str::to_lowercase)
+        .unwrap_or_else(|| palette.accent.to_string());
+    let compact = ui.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
+    let accent_text = if theme == "light" { mix(&accent, "#000000", 0.30) } else { accent.clone() };
+    Look { theme, on_accent: on_accent(&accent), accent_text, palette, accent, compact, density: if compact { COMPACT } else { NORMAL } }
+}
+
+/// "#rrggbb" to (r, g, b).
+pub fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
+    let h = hex.strip_prefix('#').unwrap_or(hex);
+    if h.len() != 6 {
+        return None;
+    }
+    let n = u32::from_str_radix(h, 16).ok()?;
+    Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
+fn luminance(hex: &str) -> f64 {
+    let Some((r, g, b)) = parse_hex(hex) else { return 0.0 };
+    let lin = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/// Black or white text on `hex`, whichever has more contrast (WCAG).
+pub fn on_accent(hex: &str) -> &'static str {
+    let l = luminance(hex);
+    if (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) { "#000000" } else { "#ffffff" }
+}
+
+/// `a` mixed with `b`; `t` = share of `b`.
+pub fn mix(a: &str, b: &str, t: f64) -> String {
+    let (Some(x), Some(y)) = (parse_hex(a), parse_hex(b)) else { return a.to_string() };
+    let m = |p: u8, q: u8| (f64::from(p) * (1.0 - t) + f64::from(q) * t).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", m(x.0, y.0), m(x.1, y.1), m(x.2, y.2))
+}
+
+// ------------------------------------------------------- show filters ---
+
+/// A Show chip: key (saved in `show_<tab>`), label, tooltip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ShowChip {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub tip: &'static str,
+}
+
+pub const SHOW_APPS: [ShowChip; 6] = [
+    ShowChip { key: "update", label: "Update available", tip: "" },
+    ShowChip { key: "current", label: "Up to date", tip: "" },
+    ShowChip { key: "notinstalled", label: "Not installed", tip: "" },
+    ShowChip { key: "held", label: "Held", tip: "" },
+    ShowChip { key: "failed", label: "Check failed", tip: "The last update check failed" },
+    ShowChip { key: "health", label: "Health issue", tip: "Update health flagged it: it may have quietly stopped updating" },
+];
+pub const SHOW_INSTALLED: [ShowChip; 5] = [
+    ShowChip { key: "tracked", label: "Tracked", tip: "" },
+    ShowChip { key: "untracked", label: "Not tracked", tip: "" },
+    ShowChip { key: "found", label: "Repo found", tip: "Not tracked yet, but a possible repo is known" },
+    ShowChip { key: "norepo", label: "No repo found", tip: "Find repo ran and found nothing, and it isn't tracked" },
+    ShowChip { key: "manual", label: "Added by hand", tip: "" },
+];
+pub const SHOW_SEARCH: [ShowChip; 2] = [
+    ShowChip { key: "added", label: "Already added", tip: "" },
+    ShowChip { key: "notadded", label: "Not added", tip: "" },
+];
+
+/// The Show chips an app matches.
+pub fn app_show_keys(app: &App, has_update: bool, health_issue: bool) -> Vec<&'static str> {
+    let mut k = Vec::new();
+    if has_update {
+        k.push("update");
+    }
+    if app.installed_version.is_some() && !app.latest_version.is_empty() && !has_update {
+        k.push("current");
+    }
+    if app.installed_version.is_none() {
+        k.push("notinstalled");
+    }
+    if app.held {
+        k.push("held");
+    }
+    if app.consecutive_failed_checks > 0 {
+        k.push("failed");
+    }
+    if health_issue {
+        k.push("health");
+    }
+    k
+}
+
+/// The Show chips an installed program matches.
+pub fn installed_show_keys(row: &crate::service::InstalledRow) -> Vec<&'static str> {
+    let tracked = !row.tracked.is_empty();
+    let mut k = vec![if tracked { "tracked" } else { "untracked" }];
+    if !tracked && !row.suggestions.is_empty() {
+        k.push("found");
+    }
+    if !tracked && row.suggestions.is_empty() && row.searched {
+        k.push("norepo");
+    }
+    if row.manual {
+        k.push("manual");
+    }
+    k
+}
+
+pub fn search_show_keys(tracked: bool) -> Vec<&'static str> {
+    vec![if tracked { "added" } else { "notadded" }]
+}
+
+/// Picked chips combine with "or"; none picked shows everything.
+pub fn show_passes(picked: &[String], keys: &[&str]) -> bool {
+    picked.is_empty() || picked.iter().any(|p| keys.contains(&p.as_str()))
+}
+
+/// The chips saved for a tab (`show_apps`, `show_installed`, `show_search`).
+pub fn show_picked(ui: &BTreeMap<String, serde_json::Value>, tab: &str) -> Vec<String> {
+    ui.get(&format!("show_{tab}"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
+/// Toggles one chip; returns the new list (empty = remove the setting).
+pub fn show_toggle(picked: &[String], key: &str) -> Vec<String> {
+    if picked.iter().any(|p| p == key) {
+        picked.iter().filter(|p| *p != key).cloned().collect()
+    } else {
+        let mut v = picked.to_vec();
+        v.push(key.to_string());
+        v
+    }
+}
+
+/// How many of `items` each chip matches.
+pub fn show_counts<'a>(chips: &[ShowChip], keys: impl Iterator<Item = &'a [&'static str]>) -> Vec<usize> {
+    let mut n = vec![0; chips.len()];
+    for ks in keys {
+        for (i, c) in chips.iter().enumerate() {
+            if ks.contains(&c.key) {
+                n[i] += 1;
+            }
+        }
+    }
+    n
+}
+
+// ------------------------------------------------------------ tag row ---
+
+/// Tag counts for one tab, most used first, and how many items have no tag.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TagCounts {
+    pub counts: Vec<(String, usize)>,
+    pub untagged: usize,
+}
+
+pub fn tag_counts<'a>(items: impl Iterator<Item = &'a BTreeSet<String>>) -> TagCounts {
+    let mut c: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut untagged = 0;
+    for ts in items {
+        if ts.is_empty() {
+            untagged += 1;
+        }
+        for t in ts {
+            *c.entry(t.as_str()).or_default() += 1;
+        }
+    }
+    let mut counts: Vec<(String, usize)> = c.into_iter().map(|(t, n)| (t.to_string(), n)).collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    TagCounts { counts, untagged }
+}
+
+/// "All": every tag on the tab, plus Untagged when some items have none.
+/// "All of these" would then match nothing, so it switches to "Any".
+pub fn tags_select_all(info: &TagCounts) -> TagFilter {
+    TagFilter { tags: info.counts.iter().map(|(t, _)| t.clone()).collect(), match_all: false, untagged: info.untagged > 0 }
+}
+
+/// "None": clears the tags; the all/any choice stays.
+pub fn tags_select_none(f: &TagFilter) -> TagFilter {
+    TagFilter { match_all: f.match_all, ..Default::default() }
+}
+
+pub fn tag_filter_active(f: &TagFilter) -> bool {
+    !f.tags.is_empty() || f.untagged
+}
+
+/// How many tags a row shows before "+N more".
+pub const TAG_ROW_LIMIT: usize = 24;
+
+/// Tags shown in a collapsed row: the first `limit`, plus any picked ones
+/// beyond it, so a picked tag never disappears.
+pub fn visible_tags<'a>(info: &'a TagCounts, f: &TagFilter, limit: usize, expanded: bool) -> Vec<&'a (String, usize)> {
+    info.counts
+        .iter()
+        .enumerate()
+        .filter(|(i, (t, _))| expanded || *i < limit || f.tags.contains(t))
+        .map(|(_, c)| c)
+        .collect()
+}
+
+/// "N selected" or "N selected, M hidden" (hidden: selected rows a filter
+/// hides; bulk actions leave them out).
+pub fn selection_text(shown_selected: usize, hidden_selected: usize) -> String {
+    if hidden_selected > 0 {
+        format!("{shown_selected} selected, {hidden_selected} hidden")
+    } else {
+        format!("{shown_selected} selected")
+    }
+}
+
+// ----------------------------------------------------------- settings ---
+
+/// A Settings category: key (saved as `settings_section`), name, icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SettingsSection {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+}
+
+/// Upstream's settings sections that have something in them yet, in its
+/// order, with its Material icons (`_sectionIcon`).
+pub const SETTINGS_SECTIONS: [SettingsSection; 5] = [
+    SettingsSection { key: "updates", name: "Updates", icon: "update" },
+    SettingsSection { key: "health", name: "Update health", icon: "health" },
+    SettingsSection { key: "sources", name: "Source-specific", icon: "source" },
+    SettingsSection { key: "appearance", name: "Appearance", icon: "palette" },
+    SettingsSection { key: "about", name: "About", icon: "info" },
+];
+
+/// The category to show: the saved one, or Updates.
+pub fn settings_section(ui: &BTreeMap<String, serde_json::Value>) -> &'static str {
+    let saved = ui.get("settings_section").and_then(|v| v.as_str()).unwrap_or("");
+    SETTINGS_SECTIONS.iter().find(|s| s.key == saved).map_or("updates", |s| s.key)
+}
+
+/// Narrower than this, the category pane shows icons only.
+pub const SETTINGS_NARROW_PX: f32 = 820.0;
+
+pub fn settings_collapsed(ui: &BTreeMap<String, serde_json::Value>, width_px: f32) -> bool {
+    ui.get("settings_collapsed").and_then(|v| v.as_bool()).unwrap_or(false) || width_px < SETTINGS_NARROW_PX
+}
+
+/// Material Icons by Google (Apache License 2.0), 24×24 path data: the
+/// ones upstream's settings use, plus the pane's collapse chevrons.
+pub const ICON_LICENCE: &str = "Icons: Material Icons by Google, Apache License 2.0.";
+
+pub fn icon_svg_paths(name: &str) -> &'static [&'static str] {
+    match name {
+        "update" => &["M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z"],
+        "health" => &["M12 5.99 19.53 19H4.47L12 5.99M2.74 18c-.77 1.33.19 3 1.73 3h15.06c1.54 0 2.5-1.67 1.73-3L13.73 4.99c-.77-1.33-2.69-1.33-3.46 0L2.74 18zM11 11v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zm0 5h2v2h-2z"],
+        "source" => &["M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V6h5.17l2 2H20v10zm-2-6H6v-2h12v2zm-4 4H6v-2h8v2z"],
+        "palette" => &[
+            "M12 22C6.49 22 2 17.51 2 12S6.49 2 12 2s10 4.04 10 9c0 3.31-2.69 6-6 6h-1.77c-.28 0-.5.22-.5.5 0 .12.05.23.13.33.41.47.64 1.06.64 1.67 0 1.38-1.12 2.5-2.5 2.5zm0-18c-4.41 0-8 3.59-8 8s3.59 8 8 8c.28 0 .5-.22.5-.5 0-.16-.08-.28-.14-.35-.41-.46-.63-1.05-.63-1.65 0-1.38 1.12-2.5 2.5-2.5H16c2.21 0 4-1.79 4-4 0-3.86-3.59-7-8-7z",
+            "M5 11.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z",
+            "M8 7.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z",
+            "M13 7.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z",
+            "M16 11.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0z",
+        ],
+        "info" => &["M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"],
+        "collapse" => &["M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"],
+        "expand" => &["M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"],
+        _ => &[],
+    }
+}
+
+/// A whole 24×24 SVG for `name` in `color` (for toolkits that load SVG).
+pub fn icon_svg(name: &str, color: &str) -> String {
+    let paths: String = icon_svg_paths(name).iter().map(|d| format!(r#"<path d="{d}"/>"#)).collect();
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color}">{paths}</svg>"#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn set(ts: &[&str]) -> BTreeSet<String> {
+        ts.iter().map(|t| t.to_string()).collect()
+    }
+
+    #[test]
+    fn look_resolves_theme_accent_and_contrast() {
+        let mut ui = BTreeMap::new();
+        assert_eq!(look(&ui, true).theme, "dark");
+        assert_eq!(look(&ui, false).theme, "light");
+        ui.insert("theme".into(), json!("contrast"));
+        let l = look(&ui, false);
+        assert_eq!((l.theme, l.accent.as_str(), l.on_accent), ("contrast", "#ffd400", "#000000"));
+        ui.insert("accent".into(), json!("#3B82F6"));
+        ui.insert("compact".into(), json!(true));
+        let l = look(&ui, false);
+        assert_eq!(l.accent, "#3b82f6");
+        assert_eq!(l.on_accent, "#000000");
+        assert_eq!(on_accent("#1f3a93"), "#ffffff");
+        assert_eq!(l.density, COMPACT);
+        ui.insert("theme".into(), json!("light"));
+        assert_eq!(look(&ui, true).accent_text, mix("#3b82f6", "#000000", 0.3));
+    }
+
+    #[test]
+    fn show_chips() {
+        let mut a = crate::service::app_from_url("https://github.com/a/b", crate::target::Os::Windows).unwrap();
+        assert_eq!(app_show_keys(&a, false, false), vec!["notinstalled"]);
+        a.installed_version = Some("1".into());
+        a.latest_version = "2".into();
+        a.consecutive_failed_checks = 1;
+        assert_eq!(app_show_keys(&a, true, true), vec!["update", "failed", "health"]);
+        let picked = show_toggle(&[], "update");
+        assert!(show_passes(&picked, &["update"]));
+        assert!(!show_passes(&picked, &["current"]));
+        assert!(show_passes(&show_toggle(&picked, "update"), &["current"]), "none picked shows all");
+        let keys = [vec!["update"], vec!["current", "held"], vec!["update"]];
+        assert_eq!(show_counts(&SHOW_APPS, keys.iter().map(|k| k.as_slice())), vec![2, 1, 0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn tag_row() {
+        let items = [set(&["media", "streaming"]), set(&["game"]), set(&[]), set(&["media"])];
+        let info = tag_counts(items.iter());
+        assert_eq!(info.untagged, 1);
+        assert_eq!(info.counts[0], ("media".to_string(), 2));
+        let all = tags_select_all(&info);
+        assert!(!all.match_all && all.untagged);
+        assert!(items.iter().all(|t| all.matches(t)), "All shows everything");
+        let none = tags_select_none(&TagFilter { match_all: true, ..all.clone() });
+        assert!(none.match_all && !tag_filter_active(&none));
+        let many = TagCounts { counts: (0..30).map(|i| (format!("t{i:02}"), 30 - i)).collect(), untagged: 0 };
+        let f = TagFilter { tags: set(&["t29"]), ..Default::default() };
+        assert_eq!(visible_tags(&many, &f, TAG_ROW_LIMIT, false).len(), 25, "first 24 plus the picked one");
+        assert_eq!(visible_tags(&many, &f, TAG_ROW_LIMIT, true).len(), 30);
+        assert_eq!(selection_text(2, 319), "2 selected, 319 hidden");
+        assert_eq!(selection_text(2, 0), "2 selected");
+    }
+
+    #[test]
+    fn settings_pane() {
+        let mut ui = BTreeMap::new();
+        assert_eq!(settings_section(&ui), "updates");
+        ui.insert("settings_section".into(), json!("health"));
+        assert_eq!(settings_section(&ui), "health");
+        ui.insert("settings_section".into(), json!("gone"));
+        assert_eq!(settings_section(&ui), "updates");
+        assert!(!settings_collapsed(&ui, 1200.0));
+        assert!(settings_collapsed(&ui, 700.0), "narrow windows collapse without saving");
+        for s in SETTINGS_SECTIONS {
+            assert!(!icon_svg_paths(s.icon).is_empty(), "{} has an icon", s.key);
+        }
+    }
+
+    /// Tauri paints its first frame from CSS in index.html (before any
+    /// command can answer); this keeps those colours equal to the palettes.
+    #[test]
+    fn tauri_css_matches_the_palettes() {
+        let html = include_str!("../../app-tauri/ui/index.html");
+        let full = |h: &str| {
+            let h = h.trim().to_lowercase();
+            if h.len() == 4 { format!("#{0}{0}{1}{1}{2}{2}", &h[1..2], &h[2..3], &h[3..4]) } else { h }
+        };
+        for key in ["dark", "light", "oled", "contrast", "warm"] {
+            let start = html.find(&format!("[data-theme=\"{key}\"] {{")).or_else(|| (key == "dark").then(|| html.find(":root, [data-theme=\"dark\"] {")).flatten()).unwrap_or_else(|| panic!("no CSS for {key}"));
+            let block = &html[start..start + html[start..].find('}').unwrap()];
+            let var = |name: &str| {
+                let at = block.find(&format!("--{name}:")).unwrap_or_else(|| panic!("{key}: no --{name}"));
+                full(block[at + name.len() + 3..].split(';').next().unwrap())
+            };
+            let p = palette(key);
+            let want = [
+                ("bg", p.bg), ("surface", p.surface), ("raised", p.raised), ("btn", p.btn), ("btn-hover", p.btn_hover),
+                ("input", p.input), ("border", p.border), ("line", p.line), ("line-strong", p.line_strong), ("text", p.text),
+                ("muted", p.muted), ("heading", p.heading), ("danger-border", p.danger_border), ("danger-text", p.danger_text),
+                ("warn-bg", p.warn_bg), ("warn-text", p.warn_text),
+            ];
+            for (name, value) in want {
+                assert_eq!(var(name), value, "{key} --{name}");
+            }
+            assert!(html.contains(&format!("{key}: \"{}\"", p.accent)), "{key} accent");
+        }
+    }
+
+    /// The same cases ui/tests/filters.test.mjs runs, so Tauri's tag
+    /// matching and the core's can't drift apart.
+    #[test]
+    fn shared_tag_filter_vectors() {
+        let raw = include_str!("../../app-tauri/ui/tests/tag-filter-vectors.json");
+        let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for case in v.as_array().unwrap() {
+            let f = TagFilter {
+                tags: case["filter"]["tags"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect(),
+                match_all: case["filter"]["match_all"].as_bool().unwrap(),
+                untagged: case["filter"]["untagged"].as_bool().unwrap(),
+            };
+            let tags: BTreeSet<String> = case["tags"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+            assert_eq!(f.matches(&tags), case["matches"].as_bool().unwrap(), "{case}");
+        }
+    }
+}

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager, State};
+use discoverium_core::view;
 
 #[derive(Serialize)]
 struct AppView {
@@ -23,6 +24,8 @@ struct AppView {
     tags: TagSet,
     /// Update health: reasons, labels, ignored, hidden.
     health_report: discoverium_core::health::Report,
+    /// Show chips this app matches (core `view::app_show_keys`).
+    show: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -30,6 +33,7 @@ struct InstalledView {
     #[serde(flatten)]
     row: InstalledRow,
     icon_url: Option<String>,
+    show: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -57,6 +61,8 @@ struct EntryView {
     #[serde(flatten)]
     entry: CatalogEntry,
     tracked: bool,
+    /// Show chips this result matches (core `view::search_show_keys`).
+    show: Vec<&'static str>,
     icon_url: Option<String>,
     tags: BTreeSet<String>,
 }
@@ -91,12 +97,17 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         .apps
         .iter()
         .cloned()
-        .map(|app| AppView {
-            has_update: has_update(&app),
-            icon_url: b.repo_icon_url(&app.url),
-            tags: s.app_tags(&app),
-            health_report: discoverium_core::health::report_now(&app, &s.ui),
-            app,
+        .map(|app| {
+            let has_update = has_update(&app);
+            let health_report = discoverium_core::health::report_now(&app, &s.ui);
+            AppView {
+                show: view::app_show_keys(&app, has_update, health_report.has_issues()),
+                has_update,
+                icon_url: b.repo_icon_url(&app.url),
+                tags: s.app_tags(&app),
+                health_report,
+                app,
+            }
         })
         .collect();
     SnapshotView {
@@ -120,6 +131,48 @@ fn build_info() -> &'static str {
     env!("DISCOVERIUM_BUILD")
 }
 
+/// The lists every front end shares (core `view`): themes, accent presets,
+/// Show chips, Settings categories and their icons.
+#[derive(Serialize)]
+struct ViewInfo {
+    themes: &'static [view::ThemeInfo],
+    /// Each theme's swatch: background, surface, text, accent.
+    swatches: BTreeMap<&'static str, [&'static str; 4]>,
+    theme_accents: BTreeMap<&'static str, &'static str>,
+    accent_presets: &'static [&'static str],
+    show: BTreeMap<&'static str, &'static [view::ShowChip]>,
+    settings_sections: &'static [view::SettingsSection],
+    icons: BTreeMap<&'static str, &'static [&'static str]>,
+    icon_licence: &'static str,
+    tag_row_limit: usize,
+    settings_narrow_px: f32,
+}
+
+#[tauri::command]
+fn view_info() -> ViewInfo {
+    let keys = ["dark", "light", "oled", "contrast", "warm"];
+    let sw = |k| {
+        let p = view::palette(k);
+        [p.bg, p.btn, p.text, p.accent]
+    };
+    let mut icons: BTreeMap<&'static str, &'static [&'static str]> = BTreeMap::new();
+    for n in ["update", "health", "source", "palette", "info", "collapse", "expand"] {
+        icons.insert(n, view::icon_svg_paths(n));
+    }
+    ViewInfo {
+        themes: &view::THEMES,
+        swatches: keys.iter().map(|k| (*k, sw(k))).collect(),
+        theme_accents: keys.iter().map(|k| (*k, view::palette(k).accent)).collect(),
+        accent_presets: &view::ACCENT_PRESETS,
+        show: [("apps", &view::SHOW_APPS[..]), ("installed", &view::SHOW_INSTALLED[..]), ("search", &view::SHOW_SEARCH[..])].into_iter().collect(),
+        settings_sections: &view::SETTINGS_SECTIONS,
+        icons,
+        icon_licence: view::ICON_LICENCE,
+        tag_row_limit: view::TAG_ROW_LIMIT,
+        settings_narrow_px: view::SETTINGS_NARROW_PX,
+    }
+}
+
 /// Saves look settings (a null value removes one).
 #[tauri::command]
 fn set_ui(b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
@@ -135,7 +188,10 @@ fn current_platform(b: State<'_, Backend>) -> Os {
 fn search(b: State<'_, Backend>, os: Os, query: String) -> Vec<EntryView> {
     b.search(os, &query)
         .into_iter()
-        .map(|entry| EntryView { tracked: b.is_tracked(&entry, os), icon_url: b.entry_icon_url(&entry), tags: entry_tags(&entry), entry })
+        .map(|entry| {
+            let tracked = b.is_tracked(&entry, os);
+            EntryView { show: view::search_show_keys(tracked), tracked, icon_url: b.entry_icon_url(&entry), tags: entry_tags(&entry), entry }
+        })
         .collect()
 }
 
@@ -217,7 +273,7 @@ fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledView> {
         .into_iter()
         .map(|row| {
             let repo = row.tracked.first().map(|t| t.url.clone()).or_else(|| row.suggestion.as_ref().map(|s| s.url.clone()));
-            InstalledView { icon_url: repo.and_then(|u| b.repo_icon_url(&u)), row }
+            InstalledView { icon_url: repo.and_then(|u| b.repo_icon_url(&u)), show: view::installed_show_keys(&row), row }
         })
         .collect()
 }
@@ -456,6 +512,7 @@ fn main() {
             check_many,
             set_app_settings,
             build_info,
+            view_info,
             set_health_ignore,
             update_many,
             download_many,

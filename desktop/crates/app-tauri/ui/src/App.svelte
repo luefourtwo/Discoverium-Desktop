@@ -23,17 +23,13 @@
   }
   let iconSize = $derived(ui.compact ? 24 : 32);
   // [value, name, note, preview colours: background, surface, text, accent]
-  const THEMES = [
-    ["system", "Follow Windows", "Dark or Light, as Windows is set", null],
-    ["dark", "Dark", "", ["#1c1d21", "#2b2d33", "#e6e6e6", "#1fa19a"]],
-    ["light", "Light", "", ["#f6f7f9", "#ffffff", "#1d2025", "#0f7f79"]],
-    ["oled", "OLED black", "True black background", ["#000000", "#141414", "#e8e8e8", "#1fa19a"]],
-    ["contrast", "High contrast", "White on black, strong outlines", ["#000000", "#000000", "#ffffff", "#ffd400"]],
-    ["warm", "Warm", "Brown and amber, easier at night", ["#221d18", "#352d25", "#efe4d6", "#d08a3c"]],
-  ];
-  const swatchFor = (t) => t ?? (UI?.resolve("system") === "light" ? THEMES[2][3] : THEMES[1][3]);
-  const ACCENT_PRESETS = ["#1fa19a", "#3b82f6", "#8b5cf6", "#e0457b", "#e5484d", "#f08c2e", "#d08a3c", "#3fae5a", "#ffd400"];
-  let themeDefaultAccent = $derived(UI?.accents[UI?.resolve(ui.theme)] ?? "#1fa19a");
+  // Shared lists from the core (view.rs), the same ones egui, Slint and iced use.
+  let VIEW = $state(null);
+  invoke("view_info").then((v) => (VIEW = v)).catch(() => {});
+  let THEMES = $derived((VIEW?.themes ?? []).map((th) => [th.key, th.name, th.note, th.key === "system" ? null : VIEW.swatches[th.key]]));
+  const swatchFor = (c) => c ?? VIEW?.swatches[UI?.resolve("system") === "light" ? "light" : "dark"] ?? [];
+  let ACCENT_PRESETS = $derived(VIEW?.accent_presets ?? []);
+  let themeDefaultAccent = $derived(VIEW?.theme_accents[UI?.resolve(ui.theme)] ?? UI?.accents[UI?.resolve(ui.theme)] ?? "#1fa19a");
 
   const PLATFORMS = [
     ["windows", "Windows"],
@@ -123,17 +119,11 @@
   // Settings: categories on the left (upstream's sections and icons), the
   // chosen one on the right. Empty categories aren't listed; upstream's
   // import, export, repo apps and categories icons wait for those features.
-  const SETTINGS_SECTIONS = [
-    ["updates", "Updates", "update"],
-    ["health", "Update health", "health"],
-    ["sources", "Source-specific", "source"],
-    ["appearance", "Appearance", "palette"],
-    ["about", "About", "info"],
-  ];
-  let settingsSection = $derived(SETTINGS_SECTIONS.some(([id]) => id === ui.settings_section) ? ui.settings_section : "updates");
+  let SETTINGS_SECTIONS = $derived((VIEW?.settings_sections ?? []).map((s) => [s.key, s.name, s.icon]));
+  let settingsSection = $derived(["health", "sources", "appearance", "about"].includes(ui.settings_section) && (!VIEW || SETTINGS_SECTIONS.some(([id]) => id === ui.settings_section)) ? ui.settings_section : "updates");
   let winWidth = $state(window.innerWidth);
   // Narrow windows show icons only, without changing the saved choice.
-  let paneNarrow = $derived(winWidth < 820);
+  let paneNarrow = $derived(winWidth < (VIEW?.settings_narrow_px ?? 820));
   let paneCollapsed = $derived(!!ui.settings_collapsed || paneNarrow);
   const pickSection = (id) => id !== settingsSection && setUi({ settings_section: id === "updates" ? null : id });
   function goSettings(id) {
@@ -176,35 +166,11 @@
 
   // "Show" filters, per tab, saved with the look (ui.show_apps, …). Picked
   // chips combine with "or"; the row combines with the text and tag filters.
-  const SHOW = {
-    apps: [
-      ["update", "Update available", (a) => a.has_update],
-      ["current", "Up to date", (a) => !!a.installed_version && !!a.latest_version && !a.has_update],
-      ["notinstalled", "Not installed", (a) => !a.installed_version],
-      ["held", "Held", (a) => !!a.held],
-      ["failed", "Check failed", (a) => (a.consecutive_failed_checks ?? 0) > 0],
-      ["health", "Health issue", (a) => hasHealthIssue(a)],
-    ],
-    installed: [
-      ["tracked", "Tracked", (p) => p.tracked.length > 0],
-      ["untracked", "Not tracked", (p) => !p.tracked.length],
-      ["found", "Repo found", (p) => !p.tracked.length && p.suggestions.length > 0],
-      ["norepo", "No repo found", (p) => !p.tracked.length && !p.suggestions.length && p.searched],
-      ["manual", "Added by hand", (p) => !!p.manual],
-    ],
-    search: [
-      ["added", "Already added", (e) => !!e.tracked],
-      ["notadded", "Not added", (e) => !e.tracked],
-    ],
-  };
-  const SHOW_TIPS = {
-    found: "Not tracked yet, but a possible repo is known",
-    norepo: "Find repo ran and found nothing, and it isn't tracked",
-    failed: "The last update check failed",
-    health: "Update health flagged it: it may have quietly stopped updating",
-  };
+  // Each item's `show` lists the chips it matches (core view::*_show_keys).
+  let SHOW = $derived(Object.fromEntries(Object.entries(VIEW?.show ?? {}).map(([tab, chips]) => [tab, chips.map((c) => [c.key, c.label, (x) => (x.show ?? []).includes(c.key)])])));
+  let SHOW_TIPS = $derived(Object.fromEntries(Object.values(VIEW?.show ?? {}).flat().filter((c) => c.tip).map((c) => [c.key, c.tip])));
   const showOn = (t) => ui[`show_${t}`] ?? [];
-  const passes = (t, x) => { const on = showOn(t); return !on.length || SHOW[t].some(([k, , test]) => on.includes(k) && test(x)); };
+  const passes = (t, x) => { const on = showOn(t); return !on.length || on.some((k) => (x.show ?? []).includes(k)); };
   function toggleShow(t, k) {
     const on = showOn(t);
     const next = on.includes(k) ? on.filter((x) => x !== k) : [...on, k];
@@ -416,7 +382,7 @@
   <div class="tagbar showbar">
     <span class="muted">Show</span>
     <button class="tag" class:on={!showOn(t).length} onclick={() => setUi({ [`show_${t}`]: null })}>All <small>{base.length}</small></button>
-    {#each SHOW[t] as [k, name, test] (k)}
+    {#each SHOW[t] ?? [] as [k, name, test] (k)}
       <button class="tag" class:on={showOn(t).includes(k)} title={SHOW_TIPS[k] ?? ""} onclick={() => toggleShow(t, k)}>{name} <small>{base.filter(test).length}</small></button>
     {/each}
     {#if showOn(t).length || otherFilters}
@@ -436,19 +402,12 @@
      settings use; inline so nothing loads from the network. -->
 {#snippet matIcon(name)}
   <svg class="matic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
-    {#if name === "update"}<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z" />
-    {:else if name === "health"}<path d="M12 5.99 19.53 19H4.47L12 5.99M2.74 18c-.77 1.33.19 3 1.73 3h15.06c1.54 0 2.5-1.67 1.73-3L13.73 4.99c-.77-1.33-2.69-1.33-3.46 0L2.74 18zM11 11v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zm0 5h2v2h-2z" />
-    {:else if name === "source"}<path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V6h5.17l2 2H20v10zm-2-6H6v-2h12v2zm-4 4H6v-2h8v2z" />
-    {:else if name === "palette"}<path d="M12 22C6.49 22 2 17.51 2 12S6.49 2 12 2s10 4.04 10 9c0 3.31-2.69 6-6 6h-1.77c-.28 0-.5.22-.5.5 0 .12.05.23.13.33.41.47.64 1.06.64 1.67 0 1.38-1.12 2.5-2.5 2.5zm0-18c-4.41 0-8 3.59-8 8s3.59 8 8 8c.28 0 .5-.22.5-.5 0-.16-.08-.28-.14-.35-.41-.46-.63-1.05-.63-1.65 0-1.38 1.12-2.5 2.5-2.5H16c2.21 0 4-1.79 4-4 0-3.86-3.59-7-8-7z" /><circle cx="6.5" cy="11.5" r="1.5" /><circle cx="9.5" cy="7.5" r="1.5" /><circle cx="14.5" cy="7.5" r="1.5" /><circle cx="17.5" cy="11.5" r="1.5" />
-    {:else if name === "info"}<path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
-    {:else if name === "collapse"}<path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
-    {:else if name === "expand"}<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-    {/if}
+    {#each VIEW?.icons[name] ?? [] as d}<path {d} />{/each}
   </svg>
 {/snippet}
 
 {#snippet tagFilterBar(tab, info, f, set)}
-  {@const limit = 24}
+  {@const limit = VIEW?.tag_row_limit ?? 24}
   {@const shownTags = visibleTags(info.counts, f, limit, tagsExpanded[tab])}
   <div class="tagbar">
     <span class="muted">Tags</span>
@@ -862,7 +821,7 @@
             <p>Discoverium for desktop: tracks apps' releases on GitHub, GitLab and Codeberg, from Discoverium and Obtainium.</p>
             <p class="muted">Settings are saved with your apps and apply right away.</p>
             {#if BUILD}<p class="build">Build {BUILD}</p>{/if}
-            <p class="muted small">Icons: Material Icons by Google, Apache License 2.0.</p>
+            <p class="muted small">{VIEW?.icon_licence ?? ""}</p>
           </section>
           {/if}
           </div>

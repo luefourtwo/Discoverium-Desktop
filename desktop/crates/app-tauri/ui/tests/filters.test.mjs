@@ -66,3 +66,9 @@ test("a group matches only with the same Untagged flag", () => {
   assert.equal(groupFor(groups, { tags: ["media"], match_all: false, untagged: true }), "Media+none");
   assert.equal(groupFor(groups, emptyFilter()), null);
 });
+
+test("the same cases as the core's TagFilter (tag-filter-vectors.json)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cases = JSON.parse(readFileSync(new URL("./tag-filter-vectors.json", import.meta.url), "utf8"));
+  for (const c of cases) assert.equal(matches(c.tags, c.filter), c.matches, JSON.stringify(c));
+});
