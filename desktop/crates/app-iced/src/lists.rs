@@ -1,0 +1,977 @@
+//! Apps, Search, and Installed lists and their controls.
+
+use super::*;
+use iced::widget::column;
+
+fn group_editor<'a>(s: &State, editor: &'a GroupEditor, can_save: bool) -> Element<'a, Message> {
+    let save = (can_save && !editor.name.trim().is_empty()).then_some(Message::SaveGroup);
+    row![
+        text_input(s, "Group name", &editor.name)
+            .size(12)
+            .width(135)
+            .on_input(Message::GroupNameChanged)
+            .on_submit_maybe(save.clone()),
+        button(s, text("Save").size(12)).on_press_maybe(save),
+        chip(s, "Cancel".into(), false, Message::CancelGroup),
+    ]
+    .spacing(4)
+    .align_y(iced::Center)
+    .into()
+}
+
+fn groups_bar(s: &State) -> Element<'_, Message> {
+    let mut groups = row![muted(s, "Groups")]
+        .spacing(s.look.density.gap)
+        .align_y(iced::Center);
+    if s.snap.groups.is_empty() {
+        groups = groups.push(muted(
+            s,
+            "none yet: pick tags below, then save them as a group",
+        ));
+    }
+    for g in &s.snap.groups {
+        if let Some(editor) = s
+            .group_editor
+            .as_ref()
+            .filter(|e| e.original.as_ref() == Some(&g.name))
+        {
+            groups = groups.push(group_editor(s, editor, true));
+        } else {
+            let scope = if g.match_all { "All" } else { "Any" };
+            let tags = g.tags.iter().cloned().collect::<Vec<_>>().join(", ");
+            groups = groups.push(
+                row![
+                    tip(
+                        chip(
+                            s,
+                            format!("★ {}", g.name),
+                            s.active_group.as_ref() == Some(&g.name),
+                            Message::SelectGroup(g.name.clone())
+                        ),
+                        format!("{scope} of: {tags}")
+                    ),
+                    tip(
+                        button(s, "✎")
+                            .padding([2, 5])
+                            .on_press(Message::OpenGroupEditor(Some(g.name.clone()))),
+                        "Rename"
+                    ),
+                    tip(
+                        button(s, "✕")
+                            .padding([2, 5])
+                            .on_press(Message::DeleteGroup(g.name.clone())),
+                        "Delete group"
+                    ),
+                ]
+                .spacing(2)
+                .align_y(iced::Center),
+            );
+        }
+    }
+    let can_save = shared::tag_filter_active(&s.library_filter);
+    if let Some(editor) = s.group_editor.as_ref().filter(|e| e.original.is_none()) {
+        groups = groups.push(group_editor(s, editor, can_save));
+    } else if can_save && s.active_group.is_none() {
+        groups = groups.push(chip(
+            s,
+            "+ Save filter as group".into(),
+            false,
+            Message::OpenGroupEditor(None),
+        ));
+    }
+    column![groups.padding([4, 8]).wrap(), divider(s)]
+        .width(Fill)
+        .into()
+}
+
+fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Message> {
+    let mut chips = row![].spacing(4).align_y(iced::Center);
+    let p = &s.look.palette;
+    let (fill, line, quiet) = (color(p.btn), color(p.border), color(p.muted));
+    for tag in &tags.tags {
+        let auto = tags.is_auto(tag);
+        let label = text(tag.clone()).size(12).font(if auto {
+            iced::Font {
+                style: iced::font::Style::Italic,
+                ..look::FONT
+            }
+        } else {
+            look::FONT
+        });
+        let label = if auto { label.color(quiet) } else { label };
+        chips = chips.push(
+            container(
+                row![
+                    tip(label, if auto { "guessed" } else { "added by you" }),
+                    tip(
+                        button(s, text("×").size(12).color(quiet))
+                            .padding([0, 3])
+                            .style(button_style::text)
+                            .on_press(Message::RemoveTag(target.clone(), tag.clone())),
+                        "Remove tag"
+                    ),
+                ]
+                .spacing(2)
+                .align_y(iced::Center),
+            )
+            .padding([1, 7])
+            .style(move |_| {
+                container::Style::default()
+                    .background(fill)
+                    .border(border::rounded(10).width(1).color(line))
+            }),
+        );
+    }
+    if let Some(editor) = s.tag_editor.as_ref().filter(|e| e.target == target) {
+        let save = normalize(&editor.value).map(|_| Message::AddTag);
+        chips = chips.push(
+            row![
+                text_input(s, "New tag", &editor.value)
+                    .size(12)
+                    .width(112)
+                    .on_input(Message::TagChanged)
+                    .on_submit_maybe(save.clone()),
+                button(s, "Add")
+                    .padding([3, 6])
+                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                    .on_press_maybe(save),
+                chip(s, "Cancel".into(), false, Message::CancelTag),
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        );
+    } else {
+        chips = chips.push(tip(
+            chip(s, "+".into(), false, Message::OpenTagEditor(target.clone())),
+            "Add a tag",
+        ));
+    }
+    chips.push(tip(chip(s, "Guess tags".into(), false, Message::GuessTags(target)),
+        "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed")).wrap().into()
+}
+
+fn bulk_tag_bar<'a>(
+    s: &State,
+    value: &'a str,
+    count: usize,
+    installed: bool,
+) -> Element<'a, Message> {
+    let can_edit = count > 0 && normalize(value).is_some();
+    row![
+        text("Tags"),
+        text_input(s, "tag", value)
+            .size(12).padding([2, 8]).width(164)
+            .on_input(move |v| Message::BulkTagChanged(installed, v)),
+        mini(s, "Add tag to selected")
+            .on_press_maybe(can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Add))),
+        mini(s, "Remove tag from selected").on_press_maybe(
+            can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Remove))
+        ),
+        tip(
+            mini(s, "Guess tags for selected").on_press_maybe(
+                (count > 0).then_some(Message::BulkTags(installed, BulkTagAction::Guess)),
+            ),
+            if installed { "" } else { "Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed" },
+        ),
+    ]
+    .spacing(s.look.density.gap)
+    .align_y(iced::Center)
+    .wrap()
+    .into()
+}
+
+// Match the reference column proportions while reserving room for all three actions.
+struct AppColumns {
+    identity: f32,
+    platform: f32,
+    installed: f32,
+    actions: f32,
+}
+
+fn app_columns(s: &State) -> AppColumns {
+    let width = main_width(s).max(600.0);
+    AppColumns {
+        identity: (width * 0.215).max(135.0),
+        platform: (width * 0.09).max(68.0),
+        installed: (width * 0.115).max(88.0),
+        actions: if width < 700.0 {
+            166.0
+        } else if s.look.compact {
+            220.0
+        } else {
+            258.0
+        },
+    }
+}
+
+fn right_actions<'a>(
+    actions: iced::widget::Row<'a, Message>,
+    width: impl Into<Length>,
+) -> Element<'a, Message> {
+    container(actions.wrap().align_x(iced::Right))
+        .width(width)
+        .align_x(iced::Right)
+        .into()
+}
+
+fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
+    let key = app_id(app);
+    let columns = app_columns(s);
+    let gap = s.look.density.gap;
+    let cell = s.look.density.cell_pad;
+    let picked = s.selected.as_ref() == Some(&key);
+    let accent = color(&s.look.accent_text);
+    let mut latest = row![text(if app.latest_version.is_empty() {
+        "…"
+    } else {
+        &app.latest_version
+    })
+    .size(s.look.density.font)
+    .wrapping(text::Wrapping::WordOrGlyph)
+    .color(if has_update(app) {
+        accent
+    } else {
+        color(s.look.palette.text)
+    })]
+    .spacing(4)
+    .align_y(iced::Center);
+    if has_update(app) {
+        latest = latest.push(badge(s, "update", false));
+    }
+    let report = health::report_now(app, &s.snap.ui);
+    if health::global_bool(&s.snap.ui, health::SHOW_INDICATOR) && report.has_issues() {
+        latest = latest.push(tip(
+            button(
+                s,
+                text("health")
+                    .size(11)
+                    .color(color(s.look.palette.warn_text)),
+            )
+            .padding([1, 5])
+            .on_press(Message::Settings("health")),
+            format!(
+                "{}\n(click for Settings › Update health)",
+                report.labels.join("\n")
+            ),
+        ));
+    }
+    let mut installed =
+        row![text(app.installed_version.as_deref().unwrap_or("—")).size(s.look.density.font)]
+            .spacing(4)
+            .align_y(iced::Center);
+    if app.held {
+        installed = installed.push(tip(
+            badge(s, "held", true),
+            "Held at this version: updates are hidden until you release it",
+        ));
+    }
+    let mut actions = row![
+        action(s, "Check").on_press(Message::Check(key.0.clone(), key.1)),
+        tip(
+            action(s, "Versions").on_press(Message::Versions(key.clone(), false)),
+            "Pick a version to download, older ones included"
+        ),
+    ]
+    .spacing(gap)
+    .align_y(iced::Center);
+    if app.latest_asset.is_some() {
+        actions =
+            actions.push(action(s, "Download").on_press(Message::Download(key.0.clone(), key.1)));
+    }
+    let tags = row_tags(
+        s,
+        &s.snap.app_tags(app),
+        TagTarget::App {
+            url: key.0.clone(),
+            os: key.1,
+        },
+    );
+    let center = row![
+        checkbox(s, s.app_selection.contains(&key))
+            .width(22)
+            .on_toggle({
+                let key = key.clone();
+                move |on| Message::AppToggled(key.clone(), on)
+            }),
+        row![
+            app_icon(
+                s,
+                s.backend.repo_icon_url(&app.url),
+                &app.name,
+                s.look.density.icon as u32
+            ),
+            column![
+                bold(&app.name).size(s.look.density.font),
+                muted(s, &app.author),
+                tags
+            ]
+            .spacing(3)
+            .width(Fill),
+        ]
+        .spacing(gap)
+        .align_y(iced::Center)
+        .width(columns.identity),
+        text(shared::os_label(app.platform))
+            .size(s.look.density.font)
+            .width(columns.platform),
+        installed.width(columns.installed).wrap(),
+        container(latest.wrap()).width(Fill),
+        right_actions(actions, columns.actions),
+    ]
+    .spacing(gap)
+    .align_y(iced::Center);
+    let surface = color(s.look.palette.bg);
+    let selected = color(s.look.palette.raised);
+    let body = column![
+        divider(s),
+        container(center).padding(cell).width(Fill).style(move |_| {
+            container::Style::default().background(if picked { selected } else { surface })
+        })
+    ];
+    iced::widget::mouse_area(body)
+        .on_press(Message::Select(Some(key)))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
+}
+
+fn action<'a>(s: &State, label: &'a str) -> iced::widget::Button<'a, Message> {
+    let density = s.look.density;
+    button(s, text(label).size(density.font)).padding([density.btn_pad_y, density.btn_pad_x])
+}
+
+fn app_selection_bar(s: &State) -> Element<'_, Message> {
+    let count = selected_apps(s).len();
+    if s.confirming_removal {
+        let label = format!("Remove {count} apps from the list? Their files and installs stay.");
+        return selection_box(
+            s,
+            row![
+                text(label),
+                button(s, "Remove")
+                    .style(button_skin(s, ButtonKind::Danger, 6.0))
+                    .on_press_maybe((count > 0).then_some(Message::RemoveSelected)),
+                button(s, "Cancel").on_press(Message::CancelRemoveSelected),
+            ]
+            .spacing(8)
+            .align_y(iced::Center)
+            .wrap(),
+        );
+    }
+    let updates = shown_apps(s)
+        .filter(|app| {
+            s.app_selection.contains(&app_id(app)) && has_update(app) && app.latest_asset.is_some()
+        })
+        .count();
+    let selection = row![
+        muted(s, "Select"),
+        mini(s, "All").on_press(Message::SelectApps {
+            updates_only: false
+        }),
+        mini(s, "None").on_press(Message::ClearApps),
+        mini(s, "With updates").on_press(Message::SelectApps { updates_only: true }),
+        selection_label(s, count, s.app_selection.len(), false),
+    ]
+    .spacing(6)
+    .align_y(iced::Center);
+    let actions = row![
+        button(s, "Check selected").on_press_maybe((count > 0).then_some(Message::CheckSelected)),
+        button(s, text(format!("Update selected ({updates})")))
+            .on_press_maybe((updates > 0).then_some(Message::UpdateSelected)),
+        button(s, "Download selected")
+            .on_press_maybe((count > 0).then_some(Message::DownloadSelected)),
+        button(s, "Remove selected")
+            .style(button_skin(s, ButtonKind::Danger, 6.0))
+            .on_press_maybe((count > 0).then_some(Message::ConfirmRemoveSelected)),
+    ]
+    .spacing(6)
+    .align_y(iced::Center);
+    selection_box(
+        s,
+        column![
+            selection_line(s, selection, actions),
+            bulk_tag_bar(s, &s.app_bulk_tag, count, false),
+        ]
+        .spacing(10),
+    )
+}
+
+fn selection_line<'a>(
+    s: &State,
+    left: iced::widget::Row<'a, Message>,
+    actions: iced::widget::Row<'a, Message>,
+) -> Element<'a, Message> {
+    let gap = s.look.density.gap;
+    if main_width(s) < 570.0 {
+        column![left.wrap(), right_actions(actions, Fill)]
+            .spacing(gap)
+            .into()
+    } else {
+        let top = (s.look.density.btn_pad_y - 1.0).max(2.0);
+        row![
+            container(left).padding(iced::Padding {
+                top,
+                ..iced::Padding::ZERO
+            }),
+            right_actions(actions, Fill),
+        ]
+        .spacing(gap)
+        .into()
+    }
+}
+
+fn selection_label(
+    s: &State,
+    count: usize,
+    total: usize,
+    search: bool,
+) -> Element<'static, Message> {
+    let hidden = total.saturating_sub(count);
+    let label = muted(s, shared::selection_text(count, hidden));
+    if hidden == 0 {
+        label.into()
+    } else {
+        tip(
+            label,
+            if search {
+                "Hidden results stay selected, but Add selected only adds the ones shown"
+            } else {
+                "Hidden rows stay selected, but actions only act on the ones shown"
+            },
+        )
+    }
+}
+
+pub(super) fn apps_tab(s: &State) -> Element<'_, Message> {
+    let gap = s.look.density.gap;
+    let toolbar = row![
+        action(s, "⟳ Check all").on_press(Message::CheckAll),
+        text_input(s, "A GitHub, GitLab or Codeberg project URL", &s.add_url)
+            .on_input(Message::AddUrlChanged)
+            .on_submit(Message::AddUrl),
+        action(s, "Add").on_press(Message::AddUrl),
+    ]
+    .spacing(gap)
+    .align_y(iced::Center);
+    let mut body = column![toolbar, groups_bar(s), tag_bar(s), show_bar(s)].spacing(gap);
+    if s.snap.apps.is_empty() {
+        body = body.push(muted(s, "No apps tracked yet. Find some in Search, or add a GitHub, GitLab or Codeberg URL above."));
+    } else {
+        body = body.push(app_selection_bar(s));
+        let mut shown = shown_apps(s).peekable();
+        if shown.peek().is_none() {
+            body = body.push(nothing_matches(s));
+        } else {
+            let columns = app_columns(s);
+            let headings = row![
+                space::horizontal().width(22),
+                muted(s, "App").width(columns.identity),
+                muted(s, "Platform").width(columns.platform),
+                muted(s, "Installed").width(columns.installed),
+                muted(s, "Latest").width(Fill),
+                space::horizontal().width(columns.actions),
+            ]
+            .spacing(gap)
+            .padding([0.0, s.look.density.cell_pad]);
+            let rows = column(shown.map(|app| app_row(s, app)));
+            body = body.push(table(s, column![headings, rows].spacing(6)));
+        }
+    }
+    scrollable(body).height(Fill).into()
+}
+
+pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
+    let bar = row![
+        text("Platform"),
+        pick_list(PLATFORMS, Some(s.platform), Message::PlatformSelected),
+        text_input(s, "Search apps…", &s.query).on_input(Message::QueryChanged),
+        muted(s, format!("{} apps", s.results.len())),
+    ]
+    .spacing(8)
+    .align_y(iced::Center);
+    let selected = selected_results(s).count();
+    let selection = row![
+        muted(s, "Select"),
+        mini(s, "All").on_press(Message::SelectSearchResults),
+        mini(s, "None").on_press(Message::ClearSearchResults),
+        selection_label(s, selected, s.search_selection.len(), true),
+    ]
+    .spacing(6)
+    .align_y(iced::Center);
+    let actions = row![button(s, "Add selected")
+        .style(button_skin(s, ButtonKind::Primary, 6.0))
+        .on_press_maybe((selected > 0).then_some(Message::AddSelected)),]
+    .align_y(iced::Center);
+    let selection = selection_box(s, selection_line(s, selection, actions));
+    let items = shown_results(s).map(|(i, e)| {
+        let tracked = s.backend.is_tracked(e, s.platform.0);
+        let mut title = row![bold(&e.name).size(16)].spacing(6);
+        if e.verified {
+            title = title.push(
+                text("✔ verified")
+                    .size(12)
+                    .color(color(&s.look.accent_text)),
+            );
+        }
+        let picked = s.search_selection.contains(&e.name);
+        let bg = color(s.look.palette.raised);
+        let line = color(if picked {
+            &s.look.accent
+        } else {
+            s.look.palette.line_strong
+        });
+        container(
+            row![
+                tip(
+                    checkbox(s, tracked || s.search_selection.contains(&e.name)).on_toggle_maybe(
+                        (!tracked).then(|| {
+                            let name = e.name.clone();
+                            move |checked| Message::SearchResultToggled(name.clone(), checked)
+                        })
+                    ),
+                    if tracked { "Already tracked" } else { "Select" }
+                ),
+                app_icon(s, s.backend.entry_icon_url(e), &e.name, 48),
+                column![
+                    title,
+                    text(e.author.clone().unwrap_or_default())
+                        .size(12)
+                        .color(color(s.look.palette.muted)),
+                    text(&e.description),
+                    text(e.categories.join(", "))
+                        .size(11)
+                        .color(color(s.look.palette.muted)),
+                ]
+                .spacing(2)
+                .width(Fill),
+                if tracked {
+                    button(s, "Added")
+                } else {
+                    button(s, "Add").on_press(Message::AddEntry(i))
+                },
+            ]
+            .spacing(10)
+            .align_y(iced::Center),
+        )
+        .padding(s.look.density.cell_pad + 4.0)
+        .width(Fill)
+        .style(move |_| {
+            container::Style::default()
+                .background(bg)
+                .border(border::rounded(10).width(1).color(line))
+        })
+    });
+    let mut body = column![bar, tag_bar(s), show_bar(s)].spacing(s.look.density.gap);
+    if !s.results.is_empty() && shown_results(s).next().is_none() {
+        body = body.push(nothing_matches(s));
+    }
+    let gap = s.look.density.gap;
+    let columns = ((main_width(s) + gap) / (420.0 + gap)).floor().max(1.0) as usize;
+    let mut cards = column![].spacing(gap).width(Fill);
+    let mut items = items.peekable();
+    while items.peek().is_some() {
+        let mut line = row![].spacing(gap).width(Fill);
+        for _ in 0..columns {
+            if let Some(card) = items.next() {
+                line = line.push(card);
+            } else {
+                line = line.push(space::horizontal().width(Fill));
+            }
+        }
+        cards = cards.push(line);
+    }
+    body = body.push(selection).push(cards);
+    scrollable(body).height(Fill).into()
+}
+
+const PROGRAM_WIDTH: Length = Length::FillPortion(2);
+const REPOS_WIDTH: Length = Length::FillPortion(3);
+const VERSION_WIDTH: u32 = 120;
+fn installed_actions_width(s: &State) -> u32 {
+    if main_width(s) < 760.0 {
+        140
+    } else {
+        220
+    }
+}
+const PROGRAM_CHECKBOX_WIDTH: u32 = 20;
+
+fn repo_is_tracked(p: &InstalledRow, url: &str) -> bool {
+    p.tracked.iter().any(|t| shared::same_repo(&t.url, url))
+}
+
+fn repo_candidate<'a>(
+    s: &'a State,
+    p: &InstalledRow,
+    suggestion: &'a RepoSuggestion,
+) -> Element<'a, Message> {
+    let mut heading = row![text(&suggestion.url)
+        .size(12)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .width(Fill),]
+    .spacing(6)
+    .align_y(iced::Center);
+    if suggestion.likely_official {
+        heading = heading.push(badge(s, "likely official", false));
+    }
+    if !repo_is_tracked(p, &suggestion.url) {
+        heading = heading.push(button(s, text("Track").size(12)).padding([2, 6]).on_press(
+            Message::LinkInstalled(p.program.key.clone(), suggestion.url.clone()),
+        ));
+    }
+    let origin = shared::origin_text(suggestion.origin);
+    let metadata = suggestion
+        .stars
+        .map_or_else(|| origin.into(), |stars| format!("{origin} · ★ {stars}"));
+    let mut info = column![
+        heading,
+        text(metadata).size(12).color(color(s.look.palette.muted))
+    ]
+    .spacing(2);
+    if let Some(description) = &suggestion.description {
+        info = info.push(
+            text(description)
+                .size(12)
+                .color(color(s.look.palette.muted))
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
+    column![rule::horizontal(1), info].spacing(4).into()
+}
+
+fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> {
+    let key = &p.program.key;
+    let open = s.installed.candidates_for.as_ref() == Some(key);
+    let mut repos = column![].spacing(6).width(REPOS_WIDTH);
+    for link in &p.tracked {
+        repos = repos.push(
+            row![
+                column![
+                    text(if link.picked {
+                        "Linked"
+                    } else {
+                        "Matched by name"
+                    })
+                    .size(12)
+                    .color(color(&s.look.accent_text)),
+                    text(&link.url)
+                        .size(12)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                ]
+                .width(Fill),
+                tip(
+                    button(s, text("Remove").size(12))
+                        .padding([2, 6])
+                        .style(button_skin(s, ButtonKind::Danger, 6.0))
+                        .on_press(Message::Remove(link.url.clone(), s.backend.target().os)),
+                    "Stop tracking this repo",
+                ),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        );
+    }
+    if p.tracked.is_empty() {
+        if let Some(best) = &p.suggestion {
+            repos = repos.push(column![
+                text(&best.url)
+                    .size(12)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                text(shared::origin_text(best.origin))
+                    .size(12)
+                    .color(color(s.look.palette.muted)),
+            ]);
+        } else {
+            repos = repos.push(
+                text(if p.searched {
+                    "No repo found online"
+                } else {
+                    "No repo found"
+                })
+                .size(12)
+                .color(color(s.look.palette.muted)),
+            );
+        }
+    }
+    if open {
+        if p.suggestions.is_empty() {
+            repos = repos.push(
+                text(if p.searched {
+                    "No candidates."
+                } else {
+                    "No candidates yet: try Find repo."
+                })
+                .size(12)
+                .color(color(s.look.palette.muted)),
+            );
+        } else {
+            repos = repos.push(
+                column(
+                    p.suggestions
+                        .iter()
+                        .map(|suggestion| repo_candidate(s, p, suggestion)),
+                )
+                .spacing(6),
+            );
+        }
+    }
+    if s.installed.edit_repo_for.as_ref() == Some(key) {
+        let url = s.installed.repo_url.trim();
+        let link = (!url.is_empty()).then(|| Message::LinkInstalled(key.clone(), url.into()));
+        repos = repos.push(
+            row![
+                text_input(s, "https://github.com/owner/repo", &s.installed.repo_url)
+                    .size(12)
+                    .on_input(Message::RepoUrlChanged)
+                    .on_submit_maybe(link.clone()),
+                button(s, text("Link").size(12))
+                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                    .on_press_maybe(link),
+                button(s, text("Cancel").size(12)).on_press(Message::CancelRepo),
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        );
+    }
+
+    let mut actions = row![]
+        .spacing(s.look.density.gap)
+        .align_y(iced::Center)
+        .width(installed_actions_width(s));
+    if let Some(best) = &p.suggestion {
+        if best.likely_official && !repo_is_tracked(p, &best.url) {
+            actions = actions.push(
+                button(s, text("Track official repo").size(12))
+                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                    .on_press(Message::LinkInstalled(key.clone(), best.url.clone())),
+            );
+        }
+    }
+    actions = actions.push(
+        button(
+            s,
+            text(if p.searched {
+                "Find again"
+            } else {
+                "Find repo"
+            })
+            .size(12),
+        )
+        .on_press(Message::FindRepos(key.clone())),
+    );
+    if !p.suggestions.is_empty() {
+        let label = format!(
+            "{} ({})",
+            if open { "Hide" } else { "Candidates" },
+            p.suggestions.len()
+        );
+        actions = actions
+            .push(button(s, text(label).size(12)).on_press(Message::ToggleCandidates(key.clone())));
+    }
+    let edit_label = if p.tracked.is_empty() {
+        "Use another repo"
+    } else {
+        "Add another repo"
+    };
+    actions =
+        actions.push(button(s, text(edit_label).size(12)).on_press(Message::EditRepo(key.clone())));
+    if p.manual {
+        actions = actions
+            .push(button(s, text("Edit").size(12)).on_press(Message::OpenManual(Some(key.clone()))))
+            .push(
+                button(s, text("Remove program").size(12))
+                    .style(button_skin(s, ButtonKind::Danger, 6.0))
+                    .on_press(Message::RemoveManual(key.clone())),
+            );
+    }
+
+    let repo = p
+        .tracked_url
+        .as_deref()
+        .or_else(|| p.suggestion.as_ref().map(|best| best.url.as_str()));
+    let icon_url = repo.and_then(|url| s.backend.repo_icon_url(url));
+    let mut identity = column![
+        bold(&p.program.name)
+            .size(s.look.density.font)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        text(p.program.publisher.as_deref().unwrap_or_default())
+            .size(12)
+            .color(color(s.look.palette.muted)),
+    ]
+    .width(Fill);
+    if p.manual {
+        identity = identity.push(badge(s, "manual", false));
+    }
+    let tags = row_tags(s, &p.tags, TagTarget::Program { key: key.clone() });
+    let program = row![
+        app_icon(s, icon_url, &p.program.name, s.look.density.icon as u32),
+        identity.push(tags),
+    ]
+    .spacing(s.look.density.gap)
+    .align_y(iced::Center)
+    .width(PROGRAM_WIDTH);
+    column![
+        rule::horizontal(1),
+        row![
+            checkbox(s, s.installed.selection.contains(key))
+                .width(PROGRAM_CHECKBOX_WIDTH)
+                .on_toggle(|checked| Message::ProgramToggled(key.clone(), checked)),
+            program,
+            text(p.program.version.as_deref().unwrap_or("—"))
+                .size(13)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .width(VERSION_WIDTH),
+            repos,
+            actions.wrap().align_x(iced::Right),
+        ]
+        .spacing(s.look.density.gap)
+        .align_y(iced::Center),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> {
+    let editing = editor.key.is_some();
+    let save = (!editor.name.trim().is_empty() || (!editing && !editor.path.trim().is_empty()))
+        .then_some(Message::SaveManual);
+    container(
+        column![
+            row![
+                text_input(s, "Path to the .exe or folder", &editor.path)
+                    .on_input(|v| Message::ManualChanged(ManualField::Path, v))
+                    .on_submit_maybe(save.clone()),
+                button(s, "Pick .exe…").on_press(Message::PickManualPath(true)),
+                button(s, "Pick folder…").on_press(Message::PickManualPath(false)),
+            ]
+            .spacing(s.look.density.gap),
+            row![
+                text_input(s, "Name", &editor.name)
+                    .on_input(|v| Message::ManualChanged(ManualField::Name, v))
+                    .on_submit_maybe(save.clone()),
+                text_input(
+                    s,
+                    "Version (read from the .exe when it has one)",
+                    &editor.version
+                )
+                .on_input(|v| Message::ManualChanged(ManualField::Version, v)),
+                text_input(s, "Publisher", &editor.publisher)
+                    .on_input(|v| Message::ManualChanged(ManualField::Publisher, v)),
+            ]
+            .spacing(s.look.density.gap),
+            row![
+                button(s, if editing { "Save" } else { "Add" })
+                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                    .on_press_maybe(save),
+                button(s, "Cancel").on_press(Message::CancelManual),
+            ]
+            .spacing(8),
+        ]
+        .spacing(8),
+    )
+    .padding(8)
+    .style(container::rounded_box)
+    .into()
+}
+
+pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
+    let gap = s.look.density.gap;
+    let shown = shown_programs(s);
+    let count = shown.clone().count();
+    let find: Element<_> = match s.snap.finding {
+        Some((done, total)) => button(s, text(format!("Stop finding ({done}/{total})")))
+            .style(button_skin(s, ButtonKind::Danger, 6.0)).on_press(Message::StopFinding).into(),
+        None => tip(button(s, "Find repos for all").on_press(Message::FindReposAll),
+            "Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)"),
+    };
+    let toolbar =
+        row![
+        action(s, "⟳ Rescan").on_press(Message::Rescan),
+        find,
+        text_input(s, "Filter installed programs…", &s.installed.query)
+            .on_input(Message::InstalledQueryChanged),
+        muted(s, format!("{count} programs")),
+        tip(action(s, "+ Add program").on_press(Message::OpenManual(None)),
+            "Add a program the scan missed (portable apps, programs without an uninstall entry)"),
+    ]
+        .spacing(gap)
+        .align_y(iced::Center);
+    let selected = selected_programs(s).len();
+    let selection = row![
+        muted(s, "Select"),
+        mini(s, "All").on_press(Message::SelectPrograms(InstalledSelection::All)),
+        mini(s, "None").on_press(Message::SelectPrograms(InstalledSelection::None)),
+        mini(s, "With a repo").on_press(Message::SelectPrograms(InstalledSelection::WithRepo)),
+        mini(s, "Untracked").on_press(Message::SelectPrograms(InstalledSelection::Untracked)),
+        selection_label(s, selected, s.installed.selection.len(), false),
+    ]
+    .spacing(6)
+    .align_y(iced::Center);
+    let find_actions = row![
+        tip(button(s, "Find repo for selected")
+            .on_press_maybe((selected > 0 && s.snap.finding.is_none()).then_some(Message::FindSelected)),
+            "Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above."),
+        tip(checkbox(s, s.installed.include_all).label("Include all").on_toggle(Message::IncludeAll),
+            "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"),
+    ].spacing(6).align_y(iced::Center);
+    let track = tip(button(s, "Track official repo for selected")
+            .on_press_maybe((selected > 0).then_some(Message::TrackSelected)),
+            "Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped");
+    let selection = selection_box(
+        s,
+        column![
+            selection_line(s, selection, find_actions),
+            track,
+            bulk_tag_bar(s, &s.installed.bulk_tag, selected, true),
+        ]
+        .spacing(8),
+    );
+    let mut body = column![toolbar].spacing(gap);
+    if let Some(editor) = &s.installed.manual {
+        let title = if editor.key.is_some() {
+            "Edit program"
+        } else {
+            "Add a program the scan missed"
+        };
+        body = body.push(panel(
+            s,
+            column![bold(title), manual_form(s, editor)].spacing(gap),
+            false,
+        ));
+    }
+    body = body.push(groups_bar(s)).push(tag_bar(s)).push(show_bar(s));
+    if count == 0 {
+        body = if s.installed.rows.is_empty() && s.installed.query.is_empty() {
+            body.push(muted(s, "No installed programs found. (Detection works on Windows; macOS and Linux are coming.)"))
+        } else {
+            body.push(nothing_matches(s))
+        };
+    }
+    body = body.push(selection);
+    if count > 0 {
+        let headings = row![
+            space::horizontal().width(PROGRAM_CHECKBOX_WIDTH),
+            muted(s, "Program").width(PROGRAM_WIDTH),
+            muted(s, "Version").width(VERSION_WIDTH),
+            muted(s, "Repos").width(REPOS_WIDTH),
+            space::horizontal().width(installed_actions_width(s)),
+        ]
+        .spacing(gap);
+        let rows = column(shown.map(|p| installed_row(s, p))).spacing(gap);
+        body = body.push(table(s, column![headings, rows].spacing(6)));
+    }
+    scrollable(body).height(Fill).into()
+}
+
+fn table<'a>(s: &State, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    const MIN_WIDTH: f32 = 600.0;
+    if main_width(s) < MIN_WIDTH {
+        scrollable(container(body).width(MIN_WIDTH))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new(),
+            ))
+            .width(Fill)
+            .into()
+    } else {
+        body.into()
+    }
+}
