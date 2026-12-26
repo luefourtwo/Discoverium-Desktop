@@ -494,6 +494,217 @@ pub fn icon_svg(name: &str, color: &str) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color}">{paths}</svg>"#)
 }
 
+// ---------------------------------------------------------- row texts ---
+
+pub fn os_label(os: crate::target::Os) -> &'static str {
+    use crate::target::Os;
+    match os {
+        Os::Windows => "Windows",
+        Os::Macos => "macOS",
+        Os::Linux => "Linux",
+        Os::Android => "Android",
+    }
+}
+
+pub fn origin_text(o: crate::installed::SuggestionOrigin) -> &'static str {
+    use crate::installed::SuggestionOrigin as S;
+    match o {
+        S::Installer => "from the installer's links",
+        S::Catalog => "from the catalog",
+        S::Homepage => "linked from its homepage",
+        S::Search => "GitHub search",
+    }
+}
+
+/// Same repo URL, ignoring case and a trailing slash.
+pub fn same_repo(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
+}
+
+/// "name (kind, arch)" for the detail panel, or why there's no file.
+pub fn asset_text(app: &App) -> String {
+    match (&app.latest_asset, &app.latest_asset_info) {
+        (Some(a), Some(i)) => {
+            let name = |v: serde_json::Result<serde_json::Value>| v.ok().and_then(|v| v.as_str().map(String::from));
+            let kind = name(serde_json::to_value(i.kind)).unwrap_or_default();
+            let arch = i.arch.and_then(|a| name(serde_json::to_value(a))).unwrap_or_else(|| "any".into());
+            format!("{} ({kind}, {arch})", a.name)
+        }
+        _ => "no file for this platform".into(),
+    }
+}
+
+// ------------------------------------------------------ update health ---
+
+/// One Update health check as Settings and the detail panel list it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HealthCheck {
+    /// Global setting (upstream's key) and its default.
+    pub global: &'static str,
+    pub default: HealthDefault,
+    /// Per-app override key ("" / "off" / "on" / a number).
+    pub per_app: &'static str,
+    pub label: &'static str,
+    /// Choices (0 = off) and their unit; empty for an on/off check.
+    pub options: &'static [i64],
+    pub unit: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum HealthDefault {
+    Number(i64),
+    Bool(bool),
+}
+
+use crate::health as h;
+pub const HEALTH_CHECKS: [HealthCheck; 7] = [
+    HealthCheck { global: h::STALE_RELEASE_DAYS.0, default: HealthDefault::Number(h::STALE_RELEASE_DAYS.1), per_app: h::OVERRIDE_KEYS[0], label: "Flag apps whose latest release is older than", options: &h::DAY_OPTIONS, unit: "days" },
+    HealthCheck { global: h::STALE_VERSION_DAYS.0, default: HealthDefault::Number(h::STALE_VERSION_DAYS.1), per_app: h::OVERRIDE_KEYS[1], label: "Flag apps that have not been updated in", options: &h::DAY_OPTIONS, unit: "days" },
+    HealthCheck { global: h::FAILED_CHECKS.0, default: HealthDefault::Number(h::FAILED_CHECKS.1), per_app: h::OVERRIDE_KEYS[2], label: "Flag apps after this many failed checks", options: &h::COUNT_OPTIONS, unit: "checks" },
+    HealthCheck { global: h::ARCHIVED.0, default: HealthDefault::Bool(h::ARCHIVED.1), per_app: h::OVERRIDE_KEYS[3], label: "Flag archived sources (GitHub, GitLab, Codeberg)", options: &[], unit: "" },
+    HealthCheck { global: h::FILTERED_RELEASES.0, default: HealthDefault::Number(h::FILTERED_RELEASES.1), per_app: h::OVERRIDE_KEYS[4], label: "Flag apps with this many newer releases hidden by filters", options: &h::COUNT_OPTIONS, unit: "releases" },
+    HealthCheck { global: h::MISSING_CHECKSUM.0, default: HealthDefault::Bool(h::MISSING_CHECKSUM.1), per_app: h::OVERRIDE_KEYS[5], label: "Flag apps whose file has no published checksum", options: &[], unit: "" },
+    HealthCheck { global: h::MULTIPLE_FILES.0, default: HealthDefault::Bool(h::MULTIPLE_FILES.1), per_app: h::OVERRIDE_KEYS[6], label: "Flag apps where more than one file fits equally well", options: &[], unit: "" },
+];
+
+pub const HEALTH_INTRO: &str = "Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.";
+
+/// "Off", "1 day", "30 days".
+pub fn health_unit(n: i64, unit: &str) -> String {
+    if n < 1 {
+        "Off".into()
+    } else if n == 1 {
+        format!("1 {}", unit.strip_suffix('s').unwrap_or(unit))
+    } else {
+        format!("{n} {unit}")
+    }
+}
+
+/// A numeric check's global value (its default when unset).
+pub fn health_number(ui: &BTreeMap<String, serde_json::Value>, c: &HealthCheck) -> i64 {
+    let def = match c.default {
+        HealthDefault::Number(n) => n,
+        HealthDefault::Bool(b) => i64::from(b),
+    };
+    ui.get(c.global).and_then(|v| v.as_i64()).unwrap_or(def)
+}
+
+/// An on/off check's global value (its default when unset).
+pub fn health_bool(ui: &BTreeMap<String, serde_json::Value>, c: &HealthCheck) -> bool {
+    let def = matches!(c.default, HealthDefault::Bool(true));
+    ui.get(c.global).and_then(|v| v.as_bool()).unwrap_or(def)
+}
+
+/// The per-app choices for `c`: (value saved, label); "" = use global.
+pub fn health_override_choices(ui: &BTreeMap<String, serde_json::Value>, c: &HealthCheck) -> Vec<(String, String)> {
+    let global = if c.options.is_empty() {
+        if health_bool(ui, c) { "on".to_string() } else { "off".to_string() }
+    } else {
+        health_unit(health_number(ui, c), c.unit)
+    };
+    let mut v = vec![(String::new(), format!("Use global ({global})")), ("off".into(), "Off".into())];
+    if c.options.is_empty() {
+        v.push(("on".into(), "On".into()));
+    } else {
+        v.extend(c.options.iter().filter(|n| **n > 0).map(|n| (n.to_string(), health_unit(*n, c.unit))));
+    }
+    v
+}
+
+/// The per-app override saved for `c` on `app` ("" when none).
+pub fn health_override(app: &App, c: &HealthCheck) -> String {
+    match app.settings.get(c.per_app) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(serde_json::Value::Bool(b)) => if *b { "on".into() } else { "off".into() },
+        _ => String::new(),
+    }
+}
+
+// ----------------------------------------------------- source-specific ---
+
+/// A token Settings › Source-specific offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SourceToken {
+    /// Credential Manager target (`github-creds`, …).
+    pub key: &'static str,
+    pub name: &'static str,
+    pub note: &'static str,
+    pub help: &'static str,
+    /// Only GitHub can be tested (rate-limit endpoint).
+    pub testable: bool,
+}
+
+pub const SOURCE_TOKENS: [SourceToken; 3] = [
+    SourceToken { key: "github-creds", name: "GitHub access token", testable: true,
+        note: "Raises GitHub's limits from 60 to 5,000 requests an hour, and searches from 10 to 30 a minute, so Find repo runs about 3× faster. For public repos, a fine-grained token with no permissions is enough.",
+        help: "https://github.com/settings/personal-access-tokens/new" },
+    SourceToken { key: "gitlab-creds", name: "GitLab access token", testable: false,
+        note: "For gitlab.com apps (only needed for private projects or heavy use). A read_api scope is enough.",
+        help: "https://docs.gitlab.com/user/profile/personal_access_tokens/#create-a-personal-access-token" },
+    SourceToken { key: "forgejo-creds", name: "Codeberg access token", testable: false,
+        note: "For codeberg.org apps only; other Forgejo sites never get it. Only needed for private repos or heavy use.",
+        help: "https://forgejo.org/docs/latest/user/api-usage/#authentication" },
+];
+
+pub const SOURCES_INTRO: &str = "Tokens are kept in Windows Credential Manager, not in your apps file, and each is only sent to its own site.";
+pub const PROXY_NOTE: &str = "Sends GitHub requests through a mirror, for networks that block GitHub. While it is set, the GitHub token isn't sent, since the proxy would see it.";
+
+pub fn token_is_set(s: &crate::sources::config::SourceConfigView, key: &str) -> bool {
+    match key {
+        "github-creds" => s.github_token_set,
+        "gitlab-creds" => s.gitlab_token_set,
+        "forgejo-creds" => s.forgejo_token_set,
+        _ => false,
+    }
+}
+
+/// The Test button's answer.
+pub fn rate_limit_text(r: &crate::sources::config::RateLimit, typed: bool) -> String {
+    let reset = chrono::DateTime::from_timestamp(r.core_reset, 0)
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default();
+    let n = |x: u64| {
+        let s = x.to_string();
+        let mut out = String::new();
+        for (i, ch) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(ch);
+        }
+        out
+    };
+    format!(
+        "{}: {} of {} requests left this hour (refills {reset}), searches {}/{} a minute.{}",
+        if r.authenticated { "Works" } else { "No token" },
+        n(r.core_remaining),
+        n(r.core_limit),
+        r.search_remaining,
+        r.search_limit,
+        if typed { " Not saved yet." } else { "" }
+    )
+}
+
+// ------------------------------------------------------------ versions ---
+
+pub const ROLLBACK_INSTALLER: &str = "Some installers refuse to install an older version over a newer one, so you may need to uninstall first (Discoverium never uninstalls anything).";
+pub const ROLLBACK_SETTINGS: &str = "Settings saved by the newer version may not work in the older one.";
+pub const RUN_INSTALLER_TIP: &str = "Opens the installer. Discoverium doesn't install or uninstall anything by itself.";
+pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab and Codeberg, from Discoverium and Obtainium.";
+pub const ABOUT_NOTE: &str = "Settings are saved with your apps and apply right away.";
+
+/// "Held at 1.2: no update badge, …".
+pub fn held_text(installed: Option<&str>) -> String {
+    format!("Held at {}: no update badge, and \"With updates\" / \"Update selected\" skip it.", installed.unwrap_or("this version"))
+}
+
+/// The download line under "Downloaded <version>".
+pub fn checksum_text(verified: Option<bool>) -> &'static str {
+    if verified == Some(true) { "✔ Checksum verified against the release" } else { "The release publishes no checksum, so it couldn't be verified" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

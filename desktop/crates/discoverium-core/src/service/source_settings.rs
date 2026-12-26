@@ -97,6 +97,13 @@ impl Backend {
         let job = self.rt.spawn(async move { config::github_rate_limit(&client, token.as_deref()).await });
         async move { job.await? }
     }
+
+    /// [`Self::test_github_token`] for front ends without an async runtime:
+    /// `done` runs on the backend's runtime with the answer.
+    pub fn test_github_token_then(&self, token: Option<String>, done: impl FnOnce(anyhow::Result<RateLimit>) + Send + 'static) {
+        let job = self.test_github_token(token);
+        self.rt.spawn(async move { done(job.await) });
+    }
 }
 
 #[cfg(test)]

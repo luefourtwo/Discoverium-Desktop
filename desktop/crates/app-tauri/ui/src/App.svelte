@@ -144,18 +144,8 @@
   // Update health (upstream's page). Global thresholds are saved with the
   // look under upstream's keys; the core works out each app's report.
   const hasHealthIssue = (a) => !!a.health_report && !a.health_report.ignored && a.health_report.reasons.length > 0;
-  const HEALTH_DAYS = [0, 30, 60, 90, 180, 365, 730];
-  const HEALTH_COUNTS = [0, 1, 2, 3, 5, 8, 10, 15, 20];
-  // [global key, default, per-app key, label, options (null = on/off), unit]
-  const HEALTH_CHECKS = [
-    ["updateHealthStaleReleaseDays", 180, "updateHealthStaleRelease", "Flag apps whose latest release is older than", HEALTH_DAYS, "days"],
-    ["updateHealthStaleVersionDays", 180, "updateHealthStaleVersion", "Flag apps that have not been updated in", HEALTH_DAYS, "days"],
-    ["updateHealthFailedChecksCount", 5, "updateHealthFailedChecks", "Flag apps after this many failed checks", HEALTH_COUNTS, "checks"],
-    ["updateHealthArchivedEnabled", true, "updateHealthArchived", "Flag archived sources (GitHub, GitLab, Codeberg)", null],
-    ["updateHealthFilteredReleasesCount", 5, "updateHealthFilteredReleases", "Flag apps with this many newer releases hidden by filters", HEALTH_COUNTS, "releases"],
-    ["updateHealthMissingCertHashEnabled", false, "updateHealthMissingCertHash", "Flag apps whose file has no published checksum", null],
-    ["updateHealthMultipleApksEnabled", false, "updateHealthMultipleApks", "Flag apps where more than one file fits equally well", null],
-  ];
+  // [global key, default, per-app key, label, options (null = on/off), unit], from the core.
+  let HEALTH_CHECKS = $derived((VIEW?.health_checks ?? []).map((c) => [c.global, c.default, c.per_app, c.label, c.options.length ? c.options : null, c.unit]));
   const healthGlobal = (key, def) => ui[key] ?? def;
   const healthUnit = (n, unit) => (n < 1 ? "Off" : `${n} ${n === 1 ? unit.replace(/s$/, "") : unit}`);
   let healthApps = $derived(snap.apps.filter((a) => !a.health_report?.hidden));
@@ -231,17 +221,8 @@
   let versionsOpen = $state(false);
   // Settings › Source-specific. Typed tokens stay in this page until saved;
   // the backend only ever reports whether each one is set.
-  const TOKENS = [
-    ["github-creds", "GitHub access token", "github_token_set",
-      "Raises GitHub's limits from 60 to 5,000 requests an hour, and searches from 10 to 30 a minute, so Find repo runs about 3× faster. For public repos, a fine-grained token with no permissions is enough.",
-      "https://github.com/settings/personal-access-tokens/new"],
-    ["gitlab-creds", "GitLab access token", "gitlab_token_set",
-      "For gitlab.com apps (only needed for private projects or heavy use). A read_api scope is enough.",
-      "https://docs.gitlab.com/user/profile/personal_access_tokens/#create-a-personal-access-token"],
-    ["forgejo-creds", "Codeberg access token", "forgejo_token_set",
-      "For codeberg.org apps only; other Forgejo sites never get it. Only needed for private repos or heavy use.",
-      "https://forgejo.org/docs/latest/user/api-usage/#authentication"],
-  ];
+  const TOKEN_SET = { "github-creds": "github_token_set", "gitlab-creds": "gitlab_token_set", "forgejo-creds": "forgejo_token_set" };
+  let TOKENS = $derived((VIEW?.tokens ?? []).map((k) => [k.key, k.name, TOKEN_SET[k.key], k.note, k.help]));
   let tokenDraft = $state({});
   let tokenShow = $state({});
   let tokenMsg = $state({});
@@ -704,7 +685,7 @@
           {#if settingsSection === "health"}
           <section class="setsec" id="set-health">
             <h3>Update health</h3>
-          <p class="muted">Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.</p>
+          <p class="muted">{VIEW?.health_intro ?? ""}</p>
           <div class="healthset">
             {#each HEALTH_CHECKS as [key, def, , text, opts, unit] (key)}
               <label>{text}
@@ -753,7 +734,7 @@
           {#if settingsSection === "sources"}
           <section class="setsec" id="set-sources">
             <h3>Source-specific</h3>
-          <p class="muted">Tokens are kept in Windows Credential Manager, not in your apps file, and each is only sent to its own site.</p>
+          <p class="muted">{VIEW?.sources_intro ?? ""}</p>
           {#if snap.sources?.secrets_error}<p class="err">{snap.sources.secrets_error}</p>{/if}
           {#each TOKENS as [key, name, setKey, note, help] (key)}
             {@const isSet = !!snap.sources?.[setKey]}
@@ -783,7 +764,7 @@
                 onkeydown={(e) => e.key === "Enter" && saveProxy()} />
               <button class="primary" disabled={proxyDraft === null} onclick={saveProxy}>Save</button>
             </div>
-            <small class="muted">Sends GitHub requests through a mirror, for networks that block GitHub. While it is set, the GitHub token isn't sent, since the proxy would see it.</small>
+            <small class="muted">{VIEW?.proxy_note ?? ""}</small>
             {#if tokenMsg.proxy}<small class={tokenMsg.proxy.ok ? "ok" : "err"}>{tokenMsg.proxy.text}</small>{/if}
           </div>
           </section>

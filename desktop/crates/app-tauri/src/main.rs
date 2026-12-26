@@ -128,7 +128,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
 /// "<short commit>, <commit date>" of this build (plus "with local changes").
 #[tauri::command]
 fn build_info() -> &'static str {
-    env!("DISCOVERIUM_BUILD")
+    discoverium_platform::BUILD
 }
 
 /// The lists every front end shares (core `view`): themes, accent presets,
@@ -146,6 +146,11 @@ struct ViewInfo {
     icon_licence: &'static str,
     tag_row_limit: usize,
     settings_narrow_px: f32,
+    health_checks: &'static [view::HealthCheck],
+    health_intro: &'static str,
+    tokens: &'static [view::SourceToken],
+    sources_intro: &'static str,
+    proxy_note: &'static str,
 }
 
 #[tauri::command]
@@ -170,6 +175,11 @@ fn view_info() -> ViewInfo {
         icon_licence: view::ICON_LICENCE,
         tag_row_limit: view::TAG_ROW_LIMIT,
         settings_narrow_px: view::SETTINGS_NARROW_PX,
+        health_checks: &view::HEALTH_CHECKS,
+        health_intro: view::HEALTH_INTRO,
+        tokens: &view::SOURCE_TOKENS,
+        sources_intro: view::SOURCES_INTRO,
+        proxy_note: view::PROXY_NOTE,
     }
 }
 
