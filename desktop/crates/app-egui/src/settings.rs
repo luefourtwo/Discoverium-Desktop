@@ -137,7 +137,7 @@ impl DiscoveriumApp {
     }
 
     fn heading(&self, ui: &mut egui::Ui, text: &str) {
-        ui.label(look::bold(text).size(18.0).color(self.c.heading));
+        ui.label(look::bold(text).size(15.0).color(self.c.text));
         ui.add_space(4.0);
     }
 
@@ -287,7 +287,7 @@ impl DiscoveriumApp {
         for t in &view::SOURCE_TOKENS {
             let set = view::token_is_set(&snap.sources, t.key);
             ui.add_space(8.0);
-            look::form_box(ui, &c, |ui| {
+            ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.label(look::bold(t.name));
                     look::badge(ui, &c, !set, if set { "set" } else { "not set" });
@@ -371,7 +371,7 @@ impl DiscoveriumApp {
             });
         }
         ui.add_space(8.0);
-        look::form_box(ui, &c, |ui| {
+        ui.vertical(|ui| {
             ui.label(look::bold("GitHub request proxy"));
             let mut text = self.proxy_draft.clone().unwrap_or_else(|| snap.sources.gh_req_prefix.clone());
             let mut save = false;
