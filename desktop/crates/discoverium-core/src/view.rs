@@ -1330,11 +1330,114 @@ pub const SETTING_HELP: &[(&str, &str)] = &[
     ("color_status", "Update, up-to-date and failed badges are filled, and each tag gets its own color."),
     ("color_header", "The title bar takes the accent color."),
     ("compact", "Smaller gaps, text and icons, so more fits in the window."),
+    (MIN_AGE_HOURS_KEY, "Releases younger than this are not offered yet, so a broken release has time to be replaced. Each app can set its own under Options for this app."),
+    (REPO_RENAME_KEY, "Once a day, asks GitHub, GitLab or Codeberg whether a project moved, and offers to follow it. Costs one request per app."),
 ];
 
 /// The help for a setting (see [`SETTING_HELP`]); empty when it has none.
 pub fn setting_help(key: &str) -> &'static str {
     SETTING_HELP.iter().find(|(k, _)| *k == key).map_or("", |(_, t)| t)
+}
+
+// ------------------------------------------------------ app options ---
+
+/// One per-app option (upstream "additional options"), drawn the same way
+/// by every front end. Values live in the app's `settings` under `key`,
+/// which is upstream's own key; a value equal to the default is removed.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct AppOption {
+    pub key: &'static str,
+    pub section: &'static str,
+    pub label: &'static str,
+    /// "switch", "text" or "choice".
+    pub kind: &'static str,
+    /// A switch's value when unset.
+    pub default_on: bool,
+    pub placeholder: &'static str,
+    /// A choice's (saved value, label); "" = the default (unset).
+    pub choices: &'static [(&'static str, &'static str)],
+    pub help: &'static str,
+}
+
+const fn switch(key: &'static str, section: &'static str, label: &'static str, default_on: bool, help: &'static str) -> AppOption {
+    AppOption { key, section, label, kind: "switch", default_on, placeholder: "", choices: &[], help }
+}
+const fn text(key: &'static str, section: &'static str, label: &'static str, placeholder: &'static str, help: &'static str) -> AppOption {
+    AppOption { key, section, label, kind: "text", default_on: false, placeholder, choices: &[], help }
+}
+const fn choice(key: &'static str, section: &'static str, label: &'static str, choices: &'static [(&'static str, &'static str)], help: &'static str) -> AppOption {
+    AppOption { key, section, label, kind: "choice", default_on: false, placeholder: "", choices, help }
+}
+
+pub const APP_OPTIONS_HEADING: &str = "Options for this app";
+
+pub const APP_OPTIONS: &[AppOption] = &[
+    text("appName", "App", "Name", "The source's name", "Shown instead of the name the source gives. Leave empty to use the source's."),
+    text("appAuthor", "App", "Author", "The source's author", "Shown instead of the author the source gives. Leave empty to use the source's."),
+    switch("includePrereleases", "Releases", "Include pre-releases", false, "Betas and release candidates count as updates for this app."),
+    switch("includeDrafts", "Releases", "Include drafts (GitHub)", false, "Draft releases count too. They are only visible with a token that can see them."),
+    switch("fallbackToOlderReleases", "Releases", "Fall back to older releases", true, "When the newest release has no file for this platform, use the newest one that has."),
+    switch("stayOneVersionBehind", "Releases", "Stay one version behind", false, "Offer the release before the newest one, for apps whose new versions often need a fix."),
+    choice("minimumUpdateAgeDays", "Releases", "Minimum update age",
+        &[("", "Use global"), ("0", "None"), ("1", "1 day"), ("3", "3 days"), ("7", "7 days"), ("14", "14 days"), ("30", "30 days")],
+        "Releases younger than this are not offered yet. \"Use global\" follows Settings › Updates."),
+    text("filterReleaseTitlesByRegEx", "Releases", "Release title filter", "Regular expression", "Only releases whose title matches count. Leave empty for all."),
+    switch("invertReleaseTitlesFilter", "Releases", "Invert the title filter", false, "Releases whose title matches are left out instead."),
+    text("filterReleaseNotesByRegEx", "Releases", "Release notes filter", "Regular expression", "Only releases whose notes match count. Leave empty for all."),
+    switch("invertReleaseNotesFilter", "Releases", "Invert the notes filter", false, "Releases whose notes match are left out instead."),
+    choice("sortMethodChoice", "Releases", "Order releases by",
+        &[("", "Date"), ("smartname", "Name, numbers as numbers"), ("name", "Name"), ("none", "As the source lists them")],
+        "Which release counts as the newest."),
+    text("versionExtractionRegEx", "Version", "Version from regex", "Regular expression", "Takes the version from the release tag with this expression. Leave empty to use the tag as it is."),
+    text("matchGroupToUse", "Version", "Match group", "0", "Which group of the expression is the version (0 = the whole match)."),
+    switch("releaseTitleAsVersion", "Version", "Release title is the version", false, "Uses the release's title instead of its tag."),
+    text("apkFilterRegEx", "File", "File filter", "Regular expression", "Only files whose name matches are considered. Leave empty for all."),
+    switch("invertAPKFilter", "File", "Invert the file filter", false, "Files whose name matches are left out instead."),
+    switch("rememberChosenApk", "File", "Remember the file I pick", true, "After you pick a file in Versions, later releases use the file with the same kind of name."),
+];
+
+/// The option's value for display: (switch on, text or choice value).
+pub fn app_option_value(settings: &BTreeMap<String, serde_json::Value>, o: &AppOption) -> (bool, String) {
+    let v = settings.get(o.key);
+    let on = v.and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| s == "true"))).unwrap_or(o.default_on);
+    let s = match v {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    (on, s)
+}
+
+/// What to save for a new value: `None` removes it (the default).
+pub fn app_option_save(o: &AppOption, on: bool, text: &str) -> Option<serde_json::Value> {
+    match o.kind {
+        "switch" => (on != o.default_on).then_some(serde_json::Value::Bool(on)),
+        _ => {
+            let t = text.trim();
+            if t.is_empty() {
+                None
+            } else if o.key == "minimumUpdateAgeDays" {
+                t.parse::<i64>().ok().map(serde_json::Value::from)
+            } else {
+                Some(serde_json::Value::String(t.to_string()))
+            }
+        }
+    }
+}
+
+/// Global Update options (Settings › Updates), read by the core.
+pub const MIN_AGE_HOURS_KEY: &str = "minimumUpdateAgeHours";
+pub const MIN_AGE_HOURS_LABEL: &str = "Minimum update age";
+pub const REPO_RENAME_KEY: &str = "checkRepoRename";
+pub const REPO_RENAME_LABEL: &str = "Check for moved repositories";
+
+/// "Off", "4 hours", "1 day", "2 days", "4 days".
+pub fn min_age_hours_label(h: i64) -> String {
+    match h {
+        n if n < 1 => "Off".into(),
+        n if n % 24 == 0 => health_unit(n / 24, "days"),
+        n => health_unit(n, "hours"),
+    }
 }
 
 /// "Off", "1 day", "30 days".

@@ -265,6 +265,8 @@
   let healthIgnored = $derived(healthApps.filter((a) => a.health_report?.ignored).sort((x, y) => x.name.localeCompare(y.name)));
   const healthIgnore = (apps, how) => invoke("set_health_ignore", { apps: apps.map((a) => ({ url: a.url, os: a.platform })), how });
   const setAppSetting = (app, key, value) => invoke("set_app_settings", { apps: [{ url: app.url, os: app.platform }], values: { [key]: value } });
+  const appAction = (app, action) => invoke("app_action", { apps: [{ url: app.url, os: app.platform }], action });
+  let APP_OPTION_SECTIONS = $derived([...new Set((VIEW?.app_options ?? []).map((o) => o.section))]);
 
   // "Show" filters, per tab, saved with the look (ui.show_apps, …). Picked
   // chips combine with "or"; the row combines with the text and tag filters.
@@ -845,6 +847,12 @@
             <h3>Updates</h3>
           <h4>Versions</h4>
           <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> <span>Show pre-releases (betas, release candidates) in version lists {@render help("show_prereleases")}</span></label>
+          <div class="healthset">
+            <label><span>{VIEW?.min_age_hours_label ?? "Minimum update age"} {@render help("minimumUpdateAgeHours")}</span>
+              <Select label={VIEW?.min_age_hours_label ?? "Minimum update age"} value={String(ui.minimumUpdateAgeHours ?? 0)}
+                options={(VIEW?.min_age_hours ?? []).map(([h, l]) => ({ value: String(h), label: l }))}
+                onchange={(v) => setUi({ minimumUpdateAgeHours: Number(v) || null })} /></label>
+          </div>
           <h4>Window</h4>
           <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>
@@ -923,6 +931,10 @@
               {#if tokenMsg[key]}<small class={tokenMsg[key].ok ? "ok" : "err"}>{tokenMsg[key].text}</small>{/if}
             </div>
           {/each}
+          <div class="healthset">
+            <label><span>{VIEW?.repo_rename_label ?? "Check for moved repositories"} {@render help("checkRepoRename")}</span>
+              <input type="checkbox" checked={!!ui.checkRepoRename} onchange={(e) => setUi({ checkRepoRename: e.currentTarget.checked || null })} /></label>
+          </div>
           <div class="token">
             <div class="tokenhead"><b>GitHub request proxy</b></div>
             <div class="tokenrow">
@@ -1111,6 +1123,56 @@
             {/each}
           </details>
         {/if}
+        {#if detail.pending_repo_rename_url}
+          <div class="warn">The project seems to have moved to <b>{detail.pending_repo_rename_url}</b>.
+            <button class="mini primary" onclick={() => appAction(detail, "accept_rename")}>Follow it</button>
+            <button class="mini" onclick={() => appAction(detail, "dismiss_rename")}>Dismiss</button></div>
+        {/if}
+        {#if detail.disabled}
+          <div class="warn">Checks are off for this app: it is skipped by Check all and shows no update badge.
+            <button class="mini" onclick={() => appAction(detail, "enable")}>Turn checks back on</button></div>
+        {/if}
+        {#if detail.skipped_version}
+          <div class="muted">Version {detail.skipped_version} is skipped: it shows no update badge.
+            <button class="mini" onclick={() => appAction(detail, "unskip_version")}>Unskip</button></div>
+        {/if}
+        <div class="toolbar wrap">
+          {#if detail.has_update}
+            <button title="Hide this version's update; a newer one shows again" onclick={() => appAction(detail, "skip_version")}>Skip this version</button>
+            <button title="Count the latest version as installed" onclick={() => appAction(detail, "mark_updated")}>Mark as updated</button>
+          {/if}
+          {#if detail.installed_version}
+            <button title="Forget the installed version" onclick={() => appAction(detail, "reset_install_status")}>Reset install status</button>
+          {/if}
+          <button title={detail.pinned ? "Stop keeping this app at the top of the list" : "Keep this app at the top of the list"} onclick={() => appAction(detail, detail.pinned ? "unpin" : "pin")}>{detail.pinned ? "Unpin" : "Pin to top"}</button>
+          {#if !detail.disabled}
+            <button class="danger" title="Skip this app in update checks until you turn it back on" onclick={() => appAction(detail, "disable")}>Turn off checks</button>
+          {/if}
+        </div>
+        <details class="healthover appopts">
+          <summary>{VIEW?.app_options_heading ?? "Options for this app"}</summary>
+          {#each APP_OPTION_SECTIONS as sec (sec)}
+            <h4>{sec}</h4>
+            {#each (VIEW?.app_options ?? []).filter((o) => o.section === sec) as o (o.key)}
+              {@const raw = detail.settings?.[o.key]}
+              <label><span>{o.label} <span class="help" role="img" tabindex="0" aria-label="Help" aria-description={o.help} title={o.help}
+                onclick={(e) => e.preventDefault()} onkeydown={(e) => e.key === " " && e.preventDefault()}>i</span></span>
+                {#if o.kind === "switch"}
+                  <input type="checkbox" checked={raw == null ? o.default_on : raw === true || raw === "true"}
+                    onchange={(e) => setAppSetting(detail, o.key, e.currentTarget.checked === o.default_on ? null : e.currentTarget.checked)} />
+                {:else if o.kind === "choice"}
+                  <Select label={o.label} value={raw == null ? "" : String(raw)} options={o.choices.map(([value, label]) => ({ value, label }))}
+                    onchange={(v) => setAppSetting(detail, o.key, v === "" ? null : o.key === "minimumUpdateAgeDays" ? Number(v) : v)} />
+                {:else}
+                  <input class="optext" spellcheck="false" placeholder={o.placeholder} value={raw == null ? "" : String(raw)}
+                    onchange={(e) => setAppSetting(detail, o.key, e.currentTarget.value.trim() || null)}
+                    onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+                {/if}
+              </label>
+            {/each}
+          {/each}
+          <small class="muted">Text options are saved when you leave the field or press Enter, and used from the next check.</small>
+        </details>
         {#if detail.held}
           <div class="warn">Held at {detail.installed_version ?? "this version"}: no update badge, and "With updates" / "Update selected" skip it.
             <button class="mini" onclick={() => invoke("set_hold", { url: detail.url, os: detail.platform, hold: false })}>Release hold</button></div>
@@ -1257,6 +1319,8 @@
   .healthrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .healthrow ul, .warn ul { margin: 4px 0; padding-left: 18px; }
   .healthover { margin: 8px 0; }
+  .appopts h4 { margin: 10px 0 2px; }
+  .appopts input.optext { width: 13em; min-width: 0; }
   .healthover label { margin: 4px 0; font-size: 0.92em; }
   .empty { padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; margin: 8px 0; }
   .empty p { margin: 0 0 8px; color: var(--muted); }

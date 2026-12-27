@@ -174,6 +174,11 @@ struct ViewInfo {
     color_elements: &'static [(&'static str, &'static str, &'static str)],
     preview_heading: &'static str,
     setting_help: &'static [(&'static str, &'static str)],
+    app_options: &'static [view::AppOption],
+    app_options_heading: &'static str,
+    min_age_hours: Vec<(i64, String)>,
+    min_age_hours_label: &'static str,
+    repo_rename_label: &'static str,
     /// Hue per navigation and Settings category (Vibrant).
     category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
@@ -215,6 +220,11 @@ fn view_info() -> ViewInfo {
         color_elements: &view::COLOR_ELEMENTS,
         preview_heading: view::PREVIEW_HEADING,
         setting_help: view::SETTING_HELP,
+        app_options: view::APP_OPTIONS,
+        app_options_heading: view::APP_OPTIONS_HEADING,
+        min_age_hours: discoverium_core::service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| (*h, view::min_age_hours_label(*h))).collect(),
+        min_age_hours_label: view::MIN_AGE_HOURS_LABEL,
+        repo_rename_label: view::REPO_RENAME_LABEL,
         category_hues: ["apps", "search", "installed", "settings", "updates", "health", "sources", "appearance", "about"]
             .into_iter()
             .filter_map(|c| view::category_hue(c).map(|h| (c, h)))

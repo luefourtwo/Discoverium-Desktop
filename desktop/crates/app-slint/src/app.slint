@@ -837,8 +837,23 @@ export struct VersionItem {
     can-download: bool, older: bool, installed: bool, latest: bool, pre: bool,
 }
 
+export struct AppOpt {
+    key: string, section: string, label: string, kind: string, help: string, placeholder: string,
+    on: bool, text: string, choices: [string], index: int, first: bool,
+}
+
 export global DetailData {
     in property <string> identity;
+    in property <[AppOpt]> options;
+    in property <string> options-heading;
+    in property <string> moved-to;
+    in property <bool> disabled;
+    in property <string> skipped;
+    in property <bool> pinned;
+    in property <bool> has-update;
+    in property <bool> installed-known;
+    callback set-option(string, bool, string);
+    callback app-action(string);
     in property <string> health;
     in property <string> ignored;
     in property <[Choice]> overrides;
@@ -1771,10 +1786,11 @@ export component MainWindow inherits Window {
     changed width => { root.narrow = root.width < root.narrow-width; }
     changed narrow-width => { root.narrow = root.width < root.narrow-width; }
     private property <bool> detail-overrides;
+    in-out property <bool> detail-options;
     private property <string> rollback;
     private property <string> release-notes;
     private property <string> detail-id: DetailData.identity;
-    changed detail-id => { root.detail-overrides = false; root.rollback = ""; root.release-notes = ""; }
+    changed detail-id => { root.detail-overrides = false; root.detail-options = false; root.rollback = ""; root.release-notes = ""; }
     function toggle-detail-overrides() { root.detail-overrides = !root.detail-overrides; }
     callback versions(int);
     callback go-health();
@@ -2467,6 +2483,60 @@ export component MainWindow inherits Window {
                             if DetailData.ignored != "": Panel {
                                 Copy { text: DetailData.ignored; color: Style.muted; }
                                 Button { text: "Restore"; clicked => { DetailData.action("restore", ""); } }
+                            }
+                            if DetailData.moved-to != "": Panel {
+                                warning: true;
+                                Copy { text: "The project seems to have moved to " + DetailData.moved-to + "."; color: Style.warn-text; }
+                                ChipStrip {
+                                    Button { text: "Follow it"; primary: true; clicked => { DetailData.app-action("accept_rename"); } }
+                                    Button { text: "Dismiss"; clicked => { DetailData.app-action("dismiss_rename"); } }
+                                }
+                            }
+                            if DetailData.disabled: Panel {
+                                warning: true;
+                                Copy { text: "Checks are off for this app: it is skipped by Check all and shows no update badge."; color: Style.warn-text; }
+                                Button { text: "Turn checks back on"; clicked => { DetailData.app-action("enable"); } }
+                            }
+                            if DetailData.skipped != "": Panel {
+                                Copy { text: "Version " + DetailData.skipped + " is skipped: it shows no update badge."; color: Style.muted; }
+                                Button { text: "Unskip"; clicked => { DetailData.app-action("unskip_version"); } }
+                            }
+                            ChipStrip {
+                                if DetailData.has-update: Button { text: "Skip this version"; tip: "Hide this version's update; a newer one shows again"; clicked => { DetailData.app-action("skip_version"); } }
+                                if DetailData.has-update: Button { text: "Mark as updated"; tip: "Count the latest version as installed"; clicked => { DetailData.app-action("mark_updated"); } }
+                                if DetailData.installed-known: Button { text: "Reset install status"; tip: "Forget the installed version"; clicked => { DetailData.app-action("reset_install_status"); } }
+                                Button {
+                                    text: DetailData.pinned ? "Unpin" : "Pin to top";
+                                    tip: DetailData.pinned ? "Stop keeping this app at the top of the list" : "Keep this app at the top of the list";
+                                    clicked => { DetailData.app-action(DetailData.pinned ? "unpin" : "pin"); }
+                                }
+                                if !DetailData.disabled: Button { text: "Turn off checks"; danger: true; tip: "Skip this app in update checks until you turn it back on"; clicked => { DetailData.app-action("disable"); } }
+                            }
+                            Button {
+                                text: DetailData.options-heading; flat: true; padding-x: 0px;
+                                icon: @image-url("icons/disclosure.svg"); icon-size: Style.icon-small;
+                                icon-angle: root.detail-options ? 90deg : 0deg;
+                                accessible-expanded: root.detail-options;
+                                clicked => { root.detail-options = !root.detail-options; }
+                            }
+                            if root.detail-options: VerticalBox {
+                                for o in DetailData.options: VerticalBox {
+                                    if o.first: Heading { text: o.section; }
+                                    RowLabel { text: o.label; help: o.help; }
+                                    if o.kind == "switch": HorizontalBox {
+                                        alignment: start;
+                                        SwitchToggle { accessible-label: o.label; checked: o.on; toggled => { DetailData.set-option(o.key, self.checked, ""); } }
+                                    }
+                                    if o.kind == "choice": SelectBox {
+                                        label: o.label; model: o.choices; current-index: o.index;
+                                        selected => { DetailData.set-option(o.key, false, self.current-index); }
+                                    }
+                                    if o.kind == "text": LineEdit {
+                                        placeholder-text: o.placeholder; text: o.text; accessible-label: o.label;
+                                        edited(t) => { DetailData.set-option(o.key, false, t); }
+                                    }
+                                }
+                                Copy { text: "Saved as you change them, and used from the next check."; color: Style.muted; font-size: Style.font-small; }
                             }
                             Button {
                                 text: "Update health settings for this app"; flat: true; padding-x: 0px;
