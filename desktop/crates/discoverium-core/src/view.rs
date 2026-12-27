@@ -355,7 +355,8 @@ pub struct StyleSpec {
     pub button_border: bool,
     /// Smallest height of a button or text field.
     pub control_height: f32,
-    /// On/off settings as switches instead of checkboxes.
+    /// On/off settings as switches. True in every style: a control's type
+    /// never depends on the style (selection stays checkboxes everywhere).
     pub switches: bool,
     /// Settings categories drawn as rounded pills with a tonal fill.
     pub nav_pill: bool,
@@ -381,7 +382,7 @@ const STYLE_DEFAULT: StyleSpec = StyleSpec {
     pill_buttons: false,
     button_border: true,
     control_height: 0.0,
-    switches: false,
+    switches: true,
     nav_pill: false,
     heading_weight: 700,
     shadow: 0.0,

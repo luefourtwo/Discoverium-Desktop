@@ -856,6 +856,26 @@
             {/each}
           </div>
           <p class="muted small">{VIEW?.style_note ?? ""}{glassNote}</p>
+          <!-- How the controls look in the chosen style (nothing here is saved). -->
+          <div class="preview" aria-label="Preview of the controls in this style">
+            <div class="pvrow">
+              <button class="primary" tabindex="-1">Primary</button><button tabindex="-1">Secondary</button><button class="danger" tabindex="-1">Remove</button>
+              <button class="mini" tabindex="-1">Small</button><button disabled tabindex="-1">Disabled</button>
+            </div>
+            <div class="pvrow">
+              <label class="pvsw"><input type="checkbox" class="sw" checked tabindex="-1" /> On</label>
+              <label class="pvsw"><input type="checkbox" class="sw" tabindex="-1" /> Off</label>
+              <label class="pvck"><input type="checkbox" class="box" checked tabindex="-1" /> Selected</label>
+              <label class="pvck"><input type="checkbox" class="box" tabindex="-1" /> Not selected</label>
+              <select tabindex="-1"><option>Dropdown</option><option>Second</option></select>
+            </div>
+            <div class="pvrow">
+              <input placeholder="Text field" tabindex="-1" />
+              <input class="setsearch pvsearch" type="search" placeholder="Search" tabindex="-1" />
+            </div>
+            <div class="pvrow tagbar showbar"><span class="muted">Show</span><button class="tag on" tabindex="-1">All <small>3</small></button><button class="tag" tabindex="-1">Updates <small>1</small></button><button class="tag" tabindex="-1">Held <small>0</small></button>
+              <span class="badge">update</span></div>
+          </div>
           <h4>Theme</h4>
           <div class="themes">
             {#each THEMES as [value, name, note, colours] (value)}
@@ -1279,16 +1299,6 @@
   .setsec .check:not(:has(+ .check)) { border-radius: 0 0 var(--r-card, 8px) var(--r-card, 8px); }
   .setsec h4 + .check:not(:has(+ .check)) { border-radius: var(--r-card, 8px); }
   .setsec .check + .check { box-shadow: inset 0 1px 0 var(--line); }
-  /* Switches (every style but Default): one size, each style its own shape. */
-  :global([data-switches="on"]) .check input[type="checkbox"] {
-    appearance: none; flex: none; width: var(--sw-w, 40px); height: var(--sw-h, 22px); margin: 0; border-radius: 999px; position: relative; cursor: pointer;
-    box-sizing: border-box; background: var(--sw-off, var(--btn)); border: 1px solid var(--sw-off-border, transparent); transition: background .15s, border-color .15s; }
-  :global([data-switches="on"]) .check input[type="checkbox"]::after {
-    content: ""; position: absolute; top: 50%; left: 3px; width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); border-radius: 50%;
-    background: var(--sw-thumb-off, #fff); transform: translateY(-50%); transition: left .15s, background .15s; box-shadow: var(--sw-shadow, none); }
-  :global([data-switches="on"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
-  :global([data-switches="on"]) .check input[type="checkbox"]:checked::after { left: calc(100% - var(--sw-h, 22px) + 5px); background: var(--sw-thumb-on, var(--on-accent)); }
-  :global([data-switches="on"]) .check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   /* Style and theme cards, accent swatches: same sizes in every style. */
   .stylecard, .theme { border-radius: var(--r-card, 8px); }
   .stylecard b, .theme b { font-size: var(--fs, 14px); } .stylecard small, .theme small { font-size: var(--fs-s, 12px); }
@@ -1334,7 +1344,6 @@
   :global([data-style="material"]) .setsec .check { background: var(--sc-low); }
   :global([data-style="material"]) .setsec { --r-card: 12px; }
   :global([data-style="material"]) .setsec .check + .check { box-shadow: inset 0 1px 0 var(--outline-variant); }
-  :global([data-style="material"][data-switches="on"]) .check input[type="checkbox"]:not(:checked)::after { left: 5px; width: calc(var(--sw-h, 22px) - 12px); height: calc(var(--sw-h, 22px) - 12px); }
   :global([data-style="material"]) .theme, :global([data-style="material"]) .stylecard { background: var(--sc-low); border: 1px solid var(--outline-variant); border-radius: 12px; }
   :global([data-style="material"]) .theme.on, :global([data-style="material"]) .stylecard.on { background: var(--secondary-container); color: var(--on-secondary-container); outline: 0; border-color: transparent; }
   :global([data-style="material"]) .fab { display: flex; align-items: center; gap: 12px; position: fixed; right: 24px; bottom: 40px; z-index: 5; min-height: 56px; padding: 0 20px 0 16px;
@@ -1411,6 +1420,110 @@
   :global([data-style="redmond"]) button.tab:focus-visible { outline: none; }
   :global([data-style="redmond"]) button:not(.tab):focus-visible, :global([data-style="redmond"]) input:focus-visible, :global([data-style="redmond"]) select:focus-visible,
   :global([data-style="redmond"]) .tab:focus-visible .tabicon { outline: 2px solid var(--text); outline-offset: 1px; }
-  :global([data-style="redmond"][data-switches="on"]) .check input[type="checkbox"]:checked::after { left: calc(100% - var(--sw-h, 22px) + 4px); width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); }
-  :global([data-style="redmond"][data-switches="on"]) .check input[type="checkbox"]:not(:checked)::after { width: calc(var(--sw-h, 22px) - 10px); height: calc(var(--sw-h, 22px) - 10px); left: 4px; }
+
+  /* =================================================================
+     Controls. The TYPE of a control never depends on the style: every
+     on/off setting is a switch (Settings, per-app health options, the
+     preview), selection uses checkboxes. Each style draws its own version
+     at the same outer size (switch --sw-w x --sw-h, checkbox 18 px,
+     fields --ctl), so layouts line up between styles.
+     ================================================================= */
+  :is(.settings, .healthover) label { cursor: pointer; }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box), input.sw {
+    appearance: none; flex: none; position: relative; width: var(--sw-w, 40px); height: var(--sw-h, 22px); margin: 0; cursor: pointer;
+    box-sizing: border-box; border-radius: 999px; border: 1px solid var(--border); background: var(--btn); transition: background .15s, border-color .15s; }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, input.sw::after {
+    content: ""; position: absolute; top: 50%; left: 3px; width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); border-radius: 50%;
+    background: var(--muted); transform: translateY(-50%); transition: left .15s, width .15s, height .15s, background .15s; display: grid; place-items: center; }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked, input.sw:checked { background: var(--accent); border-color: var(--accent); }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, input.sw:checked::after { left: calc(100% - var(--sw-h, 22px) + 5px); background: var(--on-accent); }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box):focus-visible, input.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :is(.settings, .healthover) input[type="checkbox"]:not(.box):disabled, input.sw:disabled { opacity: .45; cursor: default; }
+  /* Checkboxes (selection): 18 px in every style. */
+  input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"] {
+    appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; box-sizing: border-box; cursor: pointer;
+    border: 1.5px solid var(--muted); border-radius: 4px; background: var(--input); }
+  input[type="checkbox"].box:checked, td.ck input[type="checkbox"]:checked, .card > input[type="checkbox"]:checked, label.nowrap input[type="checkbox"]:checked, .selbar input[type="checkbox"]:checked {
+    background: var(--accent); border-color: var(--accent); }
+  input[type="checkbox"].box:checked::after, td.ck input[type="checkbox"]:checked::after, .card > input[type="checkbox"]:checked::after, label.nowrap input[type="checkbox"]:checked::after, .selbar input[type="checkbox"]:checked::after {
+    content: ""; position: absolute; left: 5px; top: 1px; width: 4px; height: 9px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
+  input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Dropdowns: one height, each style its own chevron and field. */
+  select { appearance: none; padding-right: 32px !important; background-repeat: no-repeat; background-position: right 10px center; background-size: 12px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.6'/%3E%3C/svg%3E"); }
+  select { background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 12px !important; }
+  select option { background: var(--raised); color: var(--text); }
+  /* Preview of the controls (Settings › Appearance). */
+  .preview { display: grid; gap: 12px; margin: 12px 0 4px; padding: var(--pad, 16px); background: var(--raised); border-radius: var(--r-card, 8px); border: 1px solid var(--line); pointer-events: none; }
+  .pvrow { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 !important; }
+  .pvrow > input { flex: 1 1 200px; }
+  .pvsw, .pvck { display: inline-flex; gap: 8px; align-items: center; font-size: var(--fs, 14px); }
+  .pvrow .setsearch.pvsearch { display: block; flex: 1 1 200px; width: auto; height: var(--ctl, 36px) !important; margin: 0; }
+
+  /* Default: flat pill track, round thumb; square-ish checkbox. */
+
+  /* Material: outlined track and a small thumb when off; on, the thumb
+     grows and shows a check. Checkbox 2 px radius, 2 px outline.
+     Outlined text fields and dropdowns (4 px, accent ring on focus). */
+  :global([data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box), :global([data-style="material"]) input.sw {
+    background: var(--sc-highest); border: 2px solid var(--outline); }
+  :global([data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, :global([data-style="material"]) input.sw::after {
+    left: 4px; width: calc(var(--sw-h, 22px) - 12px); height: calc(var(--sw-h, 22px) - 12px); background: var(--outline); }
+  :global([data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked, :global([data-style="material"]) input.sw:checked { background: var(--accent); border-color: var(--accent); }
+  :global([data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="material"]) input.sw:checked::after {
+    left: calc(100% - var(--sw-h, 22px) + 2px); width: calc(var(--sw-h, 22px) - 4px); height: calc(var(--sw-h, 22px) - 4px); background: var(--on-accent);
+    content: "✓"; color: var(--accent); font-size: 11px; font-weight: 700; line-height: 1; }
+  :global([data-style="material"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+    border: 2px solid var(--muted); border-radius: 2px; background: transparent; }
+  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]):not(.setsearch):not(.small), :global([data-style="material"]) select {
+    border: 1px solid var(--outline); border-radius: 4px; background-color: transparent; }
+  :global([data-style="material"]) input:not([type="checkbox"]):not(.setsearch):focus, :global([data-style="material"]) select:focus { outline: none; border: 2px solid var(--accent); }
+  :global([data-style="material"]) select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4h8L6 9z' fill='%23888'/%3E%3C/svg%3E"); }
+  :global([data-style="material"]) select option { background: var(--sc-high); }
+  :global([data-style="material"]) .pvsearch { border: 0 !important; border-radius: 999px !important; }
+
+  /* Liquid: macOS switch (no outline, white knob with a shadow); rounded
+     checkbox; pop-up buttons with a double chevron; glassy segments. */
+  :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box), :global([data-style="liquid"]) input.sw { border: 0; background: var(--sw-off, #39393d); }
+  :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, :global([data-style="liquid"]) input.sw::after {
+    left: 2px; width: calc(var(--sw-h, 22px) - 4px); height: calc(var(--sw-h, 22px) - 4px); background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35), 0 0 0 .5px rgba(0,0,0,.08); }
+  :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="liquid"]) input.sw:checked::after { left: calc(100% - var(--sw-h, 22px) + 2px); background: #fff; }
+  :global([data-style="liquid"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+    border: 0; border-radius: 5px; background: color-mix(in srgb, var(--text) 14%, transparent); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
+  :global([data-style="liquid"]) select { border: 0; border-radius: 6px; background-color: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 4.5L6 2l2.5 2.5M3.5 7.5L6 10l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4'/%3E%3C/svg%3E"); }
+  :global([data-style="liquid"]) .showbar { gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--text) 8%, transparent); width: fit-content; backdrop-filter: blur(12px); }
+  :global([data-style="liquid"]) .showbar > .muted { padding: 0 8px; }
+  :global([data-style="liquid"]) .showbar .tag { background: transparent; border-radius: 7px; }
+  :global([data-style="liquid"]) .showbar .tag.on { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  :global([data-style="liquid"]) .pvsearch { border-radius: 8px !important; }
+
+  /* Redmond: WinUI toggle (outlined, small dot off; accent fill, larger
+     dot on); checkbox 4 px with a stroke; ComboBox with a chevron; TextBox
+     with an accent underline on focus. */
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box), :global([data-style="redmond"]) input.sw { background: transparent; border: 1px solid var(--muted); }
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, :global([data-style="redmond"]) input.sw::after {
+    left: 4px; width: calc(var(--sw-h, 22px) - 10px); height: calc(var(--sw-h, 22px) - 10px); background: var(--muted); }
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):hover::after, :global([data-style="redmond"]) input.sw:hover::after {
+    width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); left: 3px; }
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked, :global([data-style="redmond"]) input.sw:checked { background: var(--accent); border-color: var(--accent); }
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="redmond"]) input.sw:checked::after {
+    left: calc(100% - var(--sw-h, 22px) + 4px); width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); background: var(--on-accent); }
+  :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):focus-visible, :global([data-style="redmond"]) input[type="checkbox"]:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  :global([data-style="redmond"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+    border: 1px solid var(--muted); border-radius: 4px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+  :global([data-style="redmond"]) select { border: 1px solid var(--line-strong); border-bottom-color: var(--muted); border-radius: 4px; background-color: var(--btn);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%23999' stroke-width='1.2'/%3E%3C/svg%3E"); }
+  :global([data-style="redmond"]) .pvsearch { border-radius: 4px !important; }
+  /* Update health settings: the same grouped rows as the other settings. */
+  .healthset { gap: 0; max-width: none; }
+  .healthset > label { min-height: 48px; padding: 6px var(--pad, 16px); box-sizing: border-box; background: var(--raised); font-size: var(--fs, 14px); }
+  .healthset > label:first-child { border-radius: var(--r-card, 8px) var(--r-card, 8px) 0 0; }
+  .healthset > label:last-child { border-radius: 0 0 var(--r-card, 8px) var(--r-card, 8px); }
+  .healthset > label + label { box-shadow: inset 0 1px 0 var(--line); }
+  .healthset select { min-width: 140px; }
+  :global([data-style="material"]) .healthset > label { background: var(--sc-low); }
+  :global([data-style="material"]) .healthset, :global([data-style="liquid"]) .healthset { --r-card: 12px; }
+  :global([data-style="redmond"]) .healthset { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 </style>
