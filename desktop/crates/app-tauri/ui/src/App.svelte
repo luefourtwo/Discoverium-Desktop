@@ -1756,4 +1756,8 @@
   :global(html[data-style]) button.dot { border-width: 2px !important; }
   :global(html[data-style]) h1 { margin: 0 !important; padding: 0 var(--pad, 16px) !important; align-self: stretch; display: flex; align-items: center; height: auto; }
   :global(html[data-style]) .stylenote { min-height: 32px; line-height: 16px; }
+  /* Material's ✓ on selected filter chips: the ✓ space is kept in every
+     style and every state, and only drawn in Material on a selected chip. */
+  .tagbar button.tag::before { content: "✓"; display: inline-block; width: 12px; margin-right: 4px; text-align: center; font-weight: 700; visibility: hidden; }
+  :global([data-style="material"]) .tagbar button.tag.on::before { visibility: visible; }
 </style>
