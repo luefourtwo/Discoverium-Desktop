@@ -34,15 +34,15 @@ pub fn windows_transparency() -> bool {
 }
 
 /// Puts Windows' own see-through material behind a window: Mica on
-/// Windows 11, the blur-behind effect on Windows 10. Only what the window
-/// leaves transparent shows it. Returns what was applied: "mica", "blur" or
+/// Windows 11 (nothing on Windows 10). Only what the window
+/// leaves transparent shows it. Returns what was applied: "mica" or
 /// "none". `hwnd` is the window's HWND.
 pub fn apply_glass(hwnd: isize, dark: bool) -> &'static str {
     apply_backdrop(hwnd, dark, "glass")
 }
 
-/// The style's backdrop: "glass" is Mica, else blur; "mica" is Mica only
-/// (Windows 11), so Windows 10 keeps a solid window. Returns what was applied.
+/// The style's backdrop: "glass" and "mica" are Mica (Windows 11 only)
+/// so Windows 10 keeps a solid window. Returns what was applied.
 pub fn apply_backdrop(hwnd: isize, dark: bool, kind: &str) -> &'static str {
     #[cfg(windows)]
     {
@@ -53,9 +53,10 @@ pub fn apply_backdrop(hwnd: isize, dark: bool, kind: &str) -> &'static str {
         if window_vibrancy::apply_mica(&h, Some(dark)).is_ok() {
             return "mica";
         }
-        if kind == "glass" && window_vibrancy::apply_blur(&h, None).is_ok() {
-            return "blur";
-        }
+        // No blur fallback: on Windows 10 the blur also fills the invisible
+        // resize borders, so it shows past the window's edge. Without Mica
+        // the window stays solid.
+        let _ = kind;
         "none"
     }
     #[cfg(not(windows))]

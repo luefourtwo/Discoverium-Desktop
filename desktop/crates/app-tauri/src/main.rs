@@ -282,8 +282,10 @@ fn show_main(app: &tauri::AppHandle) {
 /// The look as the core works it out for the saved style (colors, shapes,
 /// spacing, translucency); `dark` is what the web view reports for Windows.
 #[tauri::command]
-fn style_look(b: State<'_, Backend>, dark: bool) -> view::Look {
-    view::look_env(&b.snapshot().ui, dark, discoverium_platform::windows_transparency())
+/// The look for the look settings the window has right now (passed in, so a
+/// style picked a moment ago counts even before the store has saved it).
+fn style_look(ui: BTreeMap<String, serde_json::Value>, dark: bool) -> view::Look {
+    view::look_env(&ui, dark, discoverium_platform::windows_transparency())
 }
 
 /// Windows' material behind the window (Mica, or blur on Windows 10) for

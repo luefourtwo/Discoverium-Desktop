@@ -1593,19 +1593,25 @@ component RailItem inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: Style.gap / 2;
-        Rectangle {
-            height: Style.indicator-height; width: Style.indicator-width;
-            border-radius: Style.material ? self.height / 2 : Style.nav-radius;
-            background: root.active ? Style.nav-fill : nav.hovered ? Style.text.transparentize(0.92) : transparent;
-            border-width: nav.focused ? 2px : 0px;
-            border-color: Style.focus;
-            if root.active && Style.redmond: Rectangle {
-                x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
-            }
-            Image {
-                width: Style.icon; height: Style.icon;
-                source: root.icon;
-                colorize: Style.color-icons ? Style.category-color(root.category-id, Style.dark) : Style.muted;
+        // Centered in the rail in every style (a fixed-width child of a
+        // vertical layout would sit at one side).
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                height: Style.indicator-height; width: Style.indicator-width;
+                border-radius: Style.material ? self.height / 2 : Style.nav-radius;
+                background: root.active ? Style.nav-fill : nav.hovered ? Style.text.transparentize(0.92) : transparent;
+                border-width: nav.focused ? 2px : 0px;
+                border-color: Style.focus;
+                if root.active && Style.redmond: Rectangle {
+                    x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
+                }
+                Image {
+                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                    width: Style.icon; height: Style.icon;
+                    source: root.icon;
+                    colorize: Style.color-icons ? Style.category-color(root.category-id, Style.dark) : Style.muted;
+                }
             }
         }
         Text {

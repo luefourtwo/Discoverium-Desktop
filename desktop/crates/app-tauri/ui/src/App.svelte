@@ -53,7 +53,7 @@
   }
   $effect(() => {
     const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.color, ui.color_controls, ui.color_icons, ui.color_status, ui.color_header])}`;
-    invoke("style_look", { dark: systemDark }).then(async (lk) => {
+    invoke("style_look", { ui: $state.snapshot(ui), dark: systemDark }).then(async (lk) => {
       if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.color, ui.color_controls, ui.color_icons, ui.color_status, ui.color_header])}`) return;
       const r = document.documentElement, s = lk.style, p = lk.palette, d = lk.density;
       r.dataset.style = s.key;
@@ -88,15 +88,16 @@
       const cu = lk.color_use;
       for (const [k, v] of [["cControls", cu.controls], ["cIcons", cu.icons], ["cStatus", cu.status], ["cHeader", cu.header]]) r.dataset[k] = v ? "on" : "off";
       r.dataset.switches = s.switches ? "on" : "off";
-      r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
       const wantGlass = s.backdrop !== "none";
       if (wantGlass || glassOn) {
         const got = await invoke("set_glass", { kind: s.backdrop, dark: p.dark });
         glassOn = wantGlass && got !== "none";
-        glassNote = !wantGlass ? "" : got === "mica" ? " Window material: Mica." : got === "blur" ? " Window material: blur (Windows 10 has no Mica)."
-          : s.backdrop === "mica" ? " Mica needs Windows 11, so the window stays solid here." : " Windows did not allow a see-through window here.";
+        glassNote = !wantGlass ? "" : got === "mica" ? " Window material: Mica." : " Mica needs Windows 11, so the window stays solid here.";
       }
       r.dataset.glass = glassOn ? "on" : "off";
+      // Translucent parts only over Windows' material; without it (Windows 10)
+      // they would show the desktop unblurred, so they stay solid.
+      r.dataset.chrome = s.chrome_alpha < 1 && glassOn ? "translucent" : "solid";
     });
   });
   // [value, name, note, preview colors: background, surface, text, accent]
