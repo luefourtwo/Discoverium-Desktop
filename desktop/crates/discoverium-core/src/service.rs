@@ -28,12 +28,16 @@ use crate::target::{best_asset, default_preference, AssetInfo, Os, Target};
 pub const DESKTOP_CATALOG: &str = include_str!("../../../catalog/apps.yml");
 /// Upstream's curated Android list (`repo/apps.yml`), for Android mode.
 pub const ANDROID_CATALOG: &str = include_str!("../../../../repo/apps.yml");
+/// WinUtil's app list (MIT), a reviewed copy in the repo; never fetched at run
+/// time. See `data/THIRD_PARTY.md`.
+pub const WINUTIL_CATALOG: &str = include_str!("../data/winutil-applications.json");
 
 /// The built-in catalog: desktop entries first, then upstream's Android list.
 pub fn builtin_catalog() -> Vec<CatalogEntry> {
     catalog::merge(vec![
         catalog::parse_curated(DESKTOP_CATALOG).unwrap_or_default(),
         catalog::parse_curated(ANDROID_CATALOG).unwrap_or_default(),
+        catalog::parse_winutil(WINUTIL_CATALOG).unwrap_or_default(),
     ])
 }
 

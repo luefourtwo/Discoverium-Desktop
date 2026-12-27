@@ -31,6 +31,12 @@ pub struct CatalogEntry {
     pub commercial: bool,
     pub release_title_filter: Option<String>,
     pub origin: CatalogOrigin,
+    /// winget package ID (WinUtil entries).
+    #[serde(default)]
+    pub winget: Option<String>,
+    /// Project homepage, when it is not the repo.
+    #[serde(default)]
+    pub homepage: Option<String>,
 }
 
 impl CatalogEntry {
@@ -136,6 +142,8 @@ pub fn parse_curated(yaml: &str) -> anyhow::Result<Vec<CatalogEntry>> {
                 commercial: r.commercial,
                 release_title_filter: r.filters.and_then(|f| f.release).and_then(|r| r.title),
                 origin: CatalogOrigin::Curated,
+                winget: None,
+                homepage: None,
             }
         })
         .collect())
@@ -217,5 +225,90 @@ mod tests {
         let merged = merge(vec![curated, vec![other]]);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[1].origin, CatalogOrigin::Curated);
+    }
+}
+
+/// WinUtil's `config/applications.json` (MIT, CT Tech Group LLC): an object
+/// of entries keyed like `WPFInstall7zip`.
+#[derive(Debug, Deserialize)]
+struct WinUtilEntry {
+    content: Option<String>,
+    #[serde(default)]
+    description: String,
+    category: Option<String>,
+    link: Option<String>,
+    winget: Option<String>,
+    #[serde(default)]
+    foss: bool,
+}
+
+/// The tag WinUtil's free and open-source entries get.
+pub const FOSS_TAG: &str = "foss";
+
+/// Parses WinUtil's app list into Windows catalog entries. Only entries whose
+/// link is a GitHub, GitLab or Codeberg project can be tracked, so only those
+/// are kept; the category (and "foss") become tags. Malformed entries are
+/// skipped.
+pub fn parse_winutil(json: &str) -> anyhow::Result<Vec<CatalogEntry>> {
+    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json)?;
+    let mut out: Vec<CatalogEntry> = map
+        .into_values()
+        .filter_map(|v| serde_json::from_value::<WinUtilEntry>(v).ok())
+        .filter_map(|w| {
+            let name = w.content.filter(|n| !n.trim().is_empty())?;
+            let link = w.link.unwrap_or_default();
+            let repo = crate::installed::repo_root(&link)?;
+            let mut categories: Vec<String> = w.category.into_iter().filter(|c| !c.trim().is_empty()).collect();
+            if w.foss {
+                categories.push(FOSS_TAG.into());
+            }
+            Some(CatalogEntry {
+                name: name.trim().to_string(),
+                description: w.description,
+                id: None,
+                author: None,
+                icon: None,
+                releases_url: Some(repo),
+                categories,
+                platforms: vec![Os::Windows],
+                verified: false,
+                commercial: false,
+                release_title_filter: None,
+                origin: CatalogOrigin::Winget,
+                winget: w.winget.map(|w| w.trim().to_string()).filter(|w| !w.is_empty() && w != "na"),
+                homepage: None,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod winutil_tests {
+    use super::*;
+
+    // Hand-written in WinUtil's format (not a copy of its data).
+    const SAMPLE: &str = r#"{
+      "WPFInstallzed": { "category": "Development", "choco": "na", "content": "Zed Editor", "description": "An editor.", "link": "https://github.com/zed-industries/zed", "winget": "ZedIndustries.Zed", "foss": true },
+      "WPFInstallshop": { "category": "Multimedia Tools", "content": "Shop Tool", "description": "Closed.", "link": "https://example.com/shop", "winget": "Example.Shop", "foss": false },
+      "WPFInstallaa": { "category": "Utilities", "content": "Aa Tool", "description": "", "link": "https://codeberg.org/aa/aa-tool", "winget": "na" },
+      "broken": 7
+    }"#;
+
+    #[test]
+    fn keeps_trackable_entries_with_tags() {
+        let e = parse_winutil(SAMPLE).unwrap();
+        assert_eq!(e.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Aa Tool", "Zed Editor"]);
+        assert_eq!(e[1].releases_url.as_deref(), Some("https://github.com/zed-industries/zed"));
+        assert_eq!(e[1].categories, ["Development", FOSS_TAG]);
+        assert_eq!(e[1].winget.as_deref(), Some("ZedIndustries.Zed"));
+        assert_eq!(e[0].winget, None, "\"na\" means none");
+        assert!(e.iter().all(|e| e.platforms == [Os::Windows] && e.origin == CatalogOrigin::Winget));
+    }
+
+    #[test]
+    fn shipped_copy_parses() {
+        assert!(parse_winutil(crate::service::WINUTIL_CATALOG).is_ok());
     }
 }
