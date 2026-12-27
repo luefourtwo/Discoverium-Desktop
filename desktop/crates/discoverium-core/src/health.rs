@@ -209,7 +209,9 @@ pub fn report_now(app: &App, globals: &BTreeMap<String, Value>) -> Report {
 pub fn report(app: &App, globals: &BTreeMap<String, Value>, now: DateTime<Utc>) -> Report {
     let config = config_for(app, globals);
     // Disabled apps aren't checked, so their data would only go stale.
-    let reasons = if app.disabled { vec![] } else { reasons(app, &config, now) };
+    // Disabled apps aren't checked, and a moved repo is shown on its own
+    // (upstream leaves both out).
+    let reasons = if app.disabled || app.pending_repo_rename_url.is_some() { vec![] } else { reasons(app, &config, now) };
     Report {
         labels: reasons.iter().map(|r| label(*r, app, &config)).collect(),
         reasons,

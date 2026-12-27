@@ -19,10 +19,10 @@ use url::Url;
 use crate::catalog::{self, CatalogEntry};
 use crate::icons::{self, Icon, IconCache};
 use crate::installed::{self as inst, InstalledProgram, RepoSuggestion};
-use crate::model::App;
+use crate::model::{App, Asset};
 use crate::tags::{Group, TagSet};
 use crate::sources::{self, CommonSettings};
-use crate::target::{best_asset, default_preference, Os, Target};
+use crate::target::{best_asset, default_preference, AssetInfo, Os, Target};
 
 /// Desktop entries shipped with the app (`desktop/catalog/apps.yml`).
 pub const DESKTOP_CATALOG: &str = include_str!("../../../catalog/apps.yml");
@@ -40,6 +40,8 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
 mod library;
 mod source_settings;
 mod versions;
+mod app_options;
+pub use app_options::AppAction;
 pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
 use crate::sources::config::{self, Secrets, SourceConfigView};
 use source_settings::proxy_config;
@@ -163,7 +165,37 @@ fn settings_for(app: &App) -> CommonSettings {
         invert_release_title_filter: app.setting_bool("invertReleaseTitlesFilter"),
         version_extraction_regex: app.setting_str("versionExtractionRegEx").map(String::from),
         match_group: app.setting_str("matchGroupToUse").map(String::from),
+        include_drafts: app.setting_bool("includeDrafts"),
+        release_notes_filter: app.setting_str("filterReleaseNotesByRegEx").map(String::from),
+        invert_release_notes_filter: app.setting_bool("invertReleaseNotesFilter"),
+        sort_method: app.setting_str("sortMethodChoice").map(String::from),
+        min_age: min_update_age(app),
+        stay_one_version_behind: app.setting_bool("stayOneVersionBehind"),
+        release_title_as_version: app.setting_bool("releaseTitleAsVersion"),
     }
+}
+
+/// Global minimum update age in hours (Settings › Updates,
+/// `minimumUpdateAgeHours`), kept here so checks can read it.
+static GLOBAL_MIN_AGE_HOURS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Hours offered for the global minimum update age (upstream).
+pub const MIN_AGE_HOUR_OPTIONS: [i64; 7] = [0, 4, 8, 12, 24, 48, 96];
+
+fn apply_globals(ui: &BTreeMap<String, serde_json::Value>) {
+    let h = ui.get("minimumUpdateAgeHours").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0);
+    GLOBAL_MIN_AGE_HOURS.store(h, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The app's own `minimumUpdateAgeDays` ("" or missing: the global hours;
+/// "0": none), as upstream.
+fn min_update_age(app: &App) -> Option<chrono::Duration> {
+    let own = app.settings.get("minimumUpdateAgeDays").and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+    let d = match own {
+        Some(days) => chrono::Duration::days(days.max(0)),
+        None => chrono::Duration::hours(GLOBAL_MIN_AGE_HOURS.load(std::sync::atomic::Ordering::Relaxed)),
+    };
+    (d > chrono::Duration::zero()).then_some(d)
 }
 
 /// Builds a tracked app from a catalog entry (does not fetch).
@@ -202,6 +234,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         latest_version: String::new(),
         latest_asset: None,
         latest_asset_info: None,
+        release_assets: vec![],
         skipped_version: None,
         release_date: None,
         changelog: None,
@@ -212,6 +245,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         consecutive_failed_checks: 0,
         last_check_error: None,
         health: Default::default(),
+        pending_repo_rename_url: None,
         disabled: false,
         categories: vec![],
         settings: Default::default(),
@@ -224,14 +258,11 @@ pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) 
     let all = sources::all();
     let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
     let release = source.latest_release(client, &url, &settings_for(app)).await?;
-    let pairs: Vec<(String, String)> = release
-        .assets
-        .iter()
-        .map(|a| (a.name.clone(), a.url.clone()))
-        .collect();
+    let pairs = file_candidates(app, &release.assets)?;
     let target = Target { os: app.platform, ..target };
     let pref = default_preference(target.os);
-    let pick = best_asset(&pairs, target, &pref);
+    let pick = remembered_file(app, &pairs).or_else(|| best_asset(&pairs, target, &pref));
+    app.release_assets = release.assets.clone();
     app.health.latest_candidates = crate::target::top_candidates(&pairs, target, &pref) as u32;
     app.health.newer_releases_filtered_out = Some(release.newer_filtered_out);
     let previous = std::mem::take(&mut app.latest_version);
@@ -239,6 +270,10 @@ pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) 
     app.latest_asset_info = pick.map(|(_, i)| i);
     app.latest_version = release.version;
     crate::health::record_version_change(app, &previous, Utc::now());
+    // A new version ends "skip this version" (upstream).
+    if app.latest_version != previous && app.skipped_version.as_deref() != Some(app.latest_version.as_str()) {
+        app.skipped_version = None;
+    }
     app.release_date = release.date;
     app.changelog = release.changelog;
     app.release_url = release.url;
@@ -246,10 +281,65 @@ pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) 
     Ok(())
 }
 
-/// Asks the source whether the repo is archived, for Update health: only when
-/// that check is on for the app, and at most once a day (it costs a request).
-pub async fn refresh_archived(client: &reqwest::Client, app: &mut App, globals: &BTreeMap<String, serde_json::Value>) {
-    if !crate::health::config_for(app, globals).archived {
+/// The release's files that pass the app's file filter (upstream
+/// `apkFilterRegEx` / `invertAPKFilter`), as (name, url) pairs.
+fn file_candidates(app: &App, assets: &[Asset]) -> anyhow::Result<Vec<(String, String)>> {
+    let re = match app.setting_str("apkFilterRegEx").filter(|p| !p.trim().is_empty()) {
+        Some(p) => Some(fancy_regex::Regex::new(p).map_err(|e| anyhow!("file filter: {e}"))?),
+        None => None,
+    };
+    let invert = app.setting_bool("invertAPKFilter");
+    let mut out = Vec::new();
+    for a in assets {
+        let keep = match &re {
+            Some(re) => re.is_match(&a.name).unwrap_or(false) != invert,
+            None => true,
+        };
+        if keep {
+            out.push((a.name.clone(), a.url.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// A file name with its version numbers blanked, so a file picked once is
+/// found again in later releases ("App-1.2-x64.exe" ~ "App-1.3-x64.exe").
+pub fn file_name_shape(name: &str) -> String {
+    let mut out = String::new();
+    let mut in_digits = false;
+    for c in name.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+            }
+            in_digits = true;
+        } else {
+            in_digits = false;
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// The file the user chose before, if "Remember the chosen file" is on
+/// (upstream `rememberChosenApk`, default on) and it is still there.
+fn remembered_file<'a>(app: &App, pairs: &'a [(String, String)]) -> Option<(&'a (String, String), AssetInfo)> {
+    if !app.setting_bool_or("rememberChosenApk", true) {
+        return None;
+    }
+    let shape = app.setting_str("chosenFileShape")?;
+    let p = pairs.iter().find(|(n, _)| file_name_shape(n) == shape)?;
+    Some((p, crate::target::classify_asset(&p.0)?))
+}
+
+/// Asks the source about the project itself, at most once a day (it costs a
+/// request), and only when something needs it: Update health's archived
+/// check, or "Check for moved repositories" (upstream `checkRepoRename`,
+/// off by default) in Settings › Source-specific.
+pub async fn refresh_repo_info(client: &reqwest::Client, app: &mut App, globals: &BTreeMap<String, serde_json::Value>) {
+    let want_archived = crate::health::config_for(app, globals).archived;
+    let want_rename = globals.get("checkRepoRename").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    if !want_archived && !want_rename {
         return;
     }
     let now = Utc::now();
@@ -260,13 +350,23 @@ pub async fn refresh_archived(client: &reqwest::Client, app: &mut App, globals: 
     let all = sources::all();
     let Some(source) = sources::for_url(&all, &url) else { return };
     // A failed lookup leaves the last answer alone.
-    if let Ok(answer) = source.archived(client, &url).await {
-        if answer.is_some() {
-            app.health.is_archived = answer;
-        }
-        app.health.archived_checked_at = Some(now);
+    let Ok(info) = source.repo_info(client, &url).await else { return };
+    if info.archived.is_some() {
+        app.health.is_archived = info.archived;
+    }
+    app.health.archived_checked_at = Some(now);
+    if want_rename {
+        app.pending_repo_rename_url = moved_to(source, &url, info.web_url.as_deref());
     }
 }
+
+/// The project's new standard URL when the source names a different one
+/// (case alone doesn't count: GitHub ignores it).
+fn moved_to(source: &dyn sources::Source, tracked: &Url, web_url: Option<&str>) -> Option<String> {
+    let new = source.standardize_url(&Url::parse(web_url?).ok()?).ok()?;
+    (!new.as_str().eq_ignore_ascii_case(tracked.as_str())).then(|| new.to_string())
+}
+
 
 /// Downloads the chosen asset of `app` into `dir`; returns the file path.
 pub async fn download(client: &reqwest::Client, app: &App, dir: &Path) -> anyhow::Result<PathBuf> {
@@ -429,6 +529,7 @@ impl Backend {
                 Some((url.to_lowercase(), icon))
             })
             .collect();
+        apply_globals(&store.ui);
         Backend {
             icons: IconCache::default(),
             catalog_icons: Arc::new(catalog_icons),
@@ -871,6 +972,7 @@ impl Backend {
                     s.ui.insert(k, v);
                 }
             }
+            apply_globals(&s.ui);
         }
         self.persist();
         self.notify();
@@ -1068,14 +1170,18 @@ impl Backend {
                 .snapshot()
                 .apps
                 .into_iter()
-                .filter(|a| only.as_ref().is_none_or(|ids| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)))
+                // "Check all" leaves disabled apps alone; asking for one still checks it.
+                .filter(|a| match &only {
+                    None => !a.disabled,
+                    Some(ids) => ids.iter().any(|(u, o)| &a.url == u && a.platform == *o),
+                })
                 .collect();
             let mut errors = Vec::new();
             let globals = me.state.lock().unwrap().ui.clone();
             for mut app in apps {
                 match check_app(&me.client, &mut app, me.target).await {
                     Ok(()) => {
-                        refresh_archived(&me.client, &mut app, &globals).await;
+                        refresh_repo_info(&me.client, &mut app, &globals).await;
                         app.consecutive_failed_checks = 0;
                         app.last_check_error = None;
                         let mut s = me.state.lock().unwrap();
@@ -1234,6 +1340,7 @@ pub fn same_release(installed: &str, latest: &str) -> bool {
 /// Whether `app` shows an update badge.
 pub fn has_update(app: &App) -> bool {
     !app.held
+        && !app.disabled
         && !app.latest_version.is_empty()
         && !app.installed_version.as_deref().is_some_and(|i| same_release(i, &app.latest_version))
         && crate::version::is_updateable(

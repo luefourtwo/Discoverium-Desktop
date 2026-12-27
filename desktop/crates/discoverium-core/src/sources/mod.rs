@@ -15,6 +15,16 @@ pub mod forgejo;
 pub mod github;
 pub mod gitlab;
 
+/// What a source says about a project itself (Update health, moved repos).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RepoInfo {
+    /// Archived (read-only) or disabled; `None` when the source can't tell.
+    pub archived: Option<bool>,
+    /// The project's page as the source now names it. Differs from the
+    /// tracked URL when the project was renamed or moved.
+    pub web_url: Option<String>,
+}
+
 /// Per-app source settings that every source understands.
 #[derive(Debug, Clone, Default)]
 pub struct CommonSettings {
@@ -24,6 +34,20 @@ pub struct CommonSettings {
     pub invert_release_title_filter: bool,
     pub version_extraction_regex: Option<String>,
     pub match_group: Option<String>,
+    /// Upstream `includeDrafts`.
+    pub include_drafts: bool,
+    /// Upstream `filterReleaseNotesByRegEx` / `invertReleaseNotesFilter`.
+    pub release_notes_filter: Option<String>,
+    pub invert_release_notes_filter: bool,
+    /// Upstream `sortMethodChoice`: "date" (default), "smartname", "name"
+    /// or "none" (the source's own order).
+    pub sort_method: Option<String>,
+    /// Releases younger than this are skipped (upstream minimum update age).
+    pub min_age: Option<chrono::Duration>,
+    /// Use the release before the newest eligible one (`stayOneVersionBehind`).
+    pub stay_one_version_behind: bool,
+    /// The release title is the version (upstream `releaseTitleAsVersion`).
+    pub release_title_as_version: bool,
 }
 
 #[async_trait]
@@ -59,11 +83,11 @@ pub trait Source: Send + Sync {
         settings: &CommonSettings,
     ) -> anyhow::Result<Release>;
 
-    /// Whether the source says the project is archived (read-only) or
-    /// disabled; `None` when it can't tell. Costs a request, so callers ask
+    /// Whether the project is archived, and its current page URL;
+    /// unknown parts stay `None`. Costs a request, so callers ask
     /// sparingly (Update health).
-    async fn archived(&self, _client: &reqwest::Client, _standard_url: &Url) -> anyhow::Result<Option<bool>> {
-        Ok(None)
+    async fn repo_info(&self, _client: &reqwest::Client, _standard_url: &Url) -> anyhow::Result<RepoInfo> {
+        Ok(RepoInfo::default())
     }
 
     /// One page (from 1) of releases, newest first, pre-releases included
@@ -114,4 +138,13 @@ pub(crate) fn title_passes(title: &str, settings: &CommonSettings) -> anyhow::Re
     };
     let m = fancy_regex::Regex::new(p)?.is_match(title)?;
     Ok(m != settings.invert_release_title_filter)
+}
+
+/// Release notes filter (upstream `filterReleaseNotesByRegEx`).
+pub(crate) fn notes_pass(notes: &str, settings: &CommonSettings) -> anyhow::Result<bool> {
+    let Some(p) = settings.release_notes_filter.as_deref().filter(|p| !p.is_empty()) else {
+        return Ok(true);
+    };
+    let m = fancy_regex::Regex::new(p)?.is_match(notes.trim())?;
+    Ok(m != settings.invert_release_notes_filter)
 }

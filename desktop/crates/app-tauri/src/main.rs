@@ -26,6 +26,8 @@ struct AppView {
     health_report: discoverium_core::health::Report,
     /// Show chips this app matches (core `view::app_show_keys`).
     show: Vec<&'static str>,
+    source_name: String,
+    source_author: String,
 }
 
 #[derive(Serialize)]
@@ -112,7 +114,17 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         .apps
         .iter()
         .cloned()
-        .map(|app| {
+        .map(|mut app| {
+            // Custom name and author (upstream `appName` / `appAuthor`) replace
+            // the source's for display; the source's stay alongside.
+            let source_name = app.name.clone();
+            let source_author = app.author.clone();
+            if let Some(n) = app.setting_str("appName").map(str::trim).filter(|n| !n.is_empty()) {
+                app.name = n.to_string();
+            }
+            if let Some(n) = app.setting_str("appAuthor").map(str::trim).filter(|n| !n.is_empty()) {
+                app.author = n.to_string();
+            }
             let has_update = has_update(&app);
             let health_report = discoverium_core::health::report_now(&app, &s.ui);
             AppView {
@@ -121,6 +133,8 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
                 icon_url: b.repo_icon_url(&app.url),
                 tags: s.app_tags(&app),
                 health_report,
+                source_name,
+                source_author,
                 app,
             }
         })
@@ -442,6 +456,18 @@ fn set_app_settings(b: State<'_, Backend>, apps: Vec<AppId>, values: BTreeMap<St
     b.set_app_settings(&ids(apps), &values);
 }
 
+/// Per-app actions: skip_version, mark_updated, disable, pin, accept_rename, …
+#[tauri::command]
+fn app_action(b: State<'_, Backend>, apps: Vec<AppId>, action: discoverium_core::service::AppAction) {
+    b.app_action(&ids(apps), action);
+}
+
+/// Uses one of the latest release's files as the app's file.
+#[tauri::command]
+fn choose_file(b: State<'_, Backend>, url: String, os: Os, name: String) {
+    b.choose_file(&url, os, &name);
+}
+
 /// Update health: "version", "always" or "watch".
 #[tauri::command]
 fn set_health_ignore(b: State<'_, Backend>, apps: Vec<AppId>, how: discoverium_core::service::HealthIgnore) {
@@ -624,6 +650,8 @@ fn main() {
             stop_finding,
             check_many,
             set_app_settings,
+            app_action,
+            choose_file,
             build_info,
             view_info,
             set_health_ignore,

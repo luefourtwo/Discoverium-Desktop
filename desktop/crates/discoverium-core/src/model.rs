@@ -57,6 +57,9 @@ pub struct App {
     pub latest_version: String,
     pub latest_asset: Option<Asset>,
     pub latest_asset_info: Option<AssetInfo>,
+    /// Every file of the latest release (for choosing one by hand).
+    #[serde(default)]
+    pub release_assets: Vec<Asset>,
     pub skipped_version: Option<String>,
     pub release_date: Option<DateTime<Utc>>,
     pub changelog: Option<String>,
@@ -77,6 +80,10 @@ pub struct App {
     /// What Update health looks at, and whether it is ignored.
     #[serde(default)]
     pub health: HealthState,
+    /// Where the source says the project moved (upstream
+    /// `pendingRepoRenameUrl`), until the user accepts or dismisses it.
+    #[serde(default)]
+    pub pending_repo_rename_url: Option<String>,
     pub disabled: bool,
     pub categories: Vec<String>,
     /// Source-specific and common settings (upstream `additionalSettings`).

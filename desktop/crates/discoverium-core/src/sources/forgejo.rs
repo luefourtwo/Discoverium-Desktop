@@ -75,17 +75,18 @@ impl Source for Codeberg {
         }
     }
 
-    async fn archived(&self, client: &reqwest::Client, standard_url: &Url) -> anyhow::Result<Option<bool>> {
+    async fn repo_info(&self, client: &reqwest::Client, standard_url: &Url) -> anyhow::Result<super::RepoInfo> {
         #[derive(serde::Deserialize)]
         struct Repo {
             #[serde(default)]
             archived: bool,
+            html_url: Option<String>,
         }
         let (o, r) = Self::owner_repo(standard_url)?;
         let token = config::current().forgejo_token;
         let url = format!("https://{CODEBERG}/api/v1/repos/{o}/{r}");
         let repo: Repo = config::api_get(client, &url, CODEBERG, token.as_deref(), Auth::TokenHeader, "Codeberg").await?.json("Repo")?;
-        Ok(Some(repo.archived))
+        Ok(super::RepoInfo { archived: Some(repo.archived), web_url: repo.html_url })
     }
 
     async fn releases(&self, client: &reqwest::Client, standard_url: &Url, settings: &CommonSettings, page: u32) -> anyhow::Result<ReleasePage> {
