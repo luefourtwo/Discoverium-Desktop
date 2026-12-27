@@ -64,7 +64,21 @@ export global Style {
     in property <length> radius-chip: 10px;
     in property <bool> pill-buttons;
     in property <bool> button-border: true;
-    in property <bool> switches;
+    in property <bool> contrast;
+    in property <color> danger-border;
+    in property <bool> color-switch-off;
+    in property <bool> color-icons;
+    in property <bool> color-badges;
+    in property <bool> color-tags;
+    in property <bool> color-danger;
+    in property <bool> color-header;
+    in property <[image]> preview-icons;
+    pure callback category-color(string, bool) -> color;
+    pure callback tag-color(string, bool) -> color;
+    pure callback tag-fill(string, bool) -> color;
+    out property <color> neutral-badge: text.transparentize(0.88);
+    out property <color> bad-badge: color-badges ? #d13438 : neutral-badge;
+    out property <color> bad-badge-ink: color-badges ? white : muted;
     in property <bool> nav-pill;
     out property <int> heading-weight: 600;
     in property <length> shadow;
@@ -74,12 +88,33 @@ export global Style {
     out property <color> chrome: glass && liquid ? surface.transparentize(1 - chrome-alpha)
         : glass && redmond ? surface.transparentize(0.18) : surface;
     out property <color> focus: redmond ? text : accent;
-    out property <color> nav-fill: material ? btn : redmond ? text.transparentize(0.93) : accent.transparentize(0.78);
-    out property <length> nav-radius: redmond ? radius : 8px;
+    out property <color> nav-fill: material ? btn : redmond ? text.transparentize(0.93)
+        : liquid ? accent.transparentize(0.72) : accent.transparentize(0.78);
+    out property <length> nav-radius: liquid ? 10px : redmond ? 4px : 8px;
 }
 
 component HorizontalBox inherits HorizontalLayout { spacing: Style.gap; }
 component VerticalBox inherits VerticalLayout { spacing: Style.gap; }
+
+component Hint inherits Rectangle {
+    in property <string> text;
+    width: body.preferred-width;
+    height: body.preferred-height;
+    background: Style.material ? Style.surface-highest : Style.raised;
+    border-radius: Style.liquid ? 8px : Style.material || Style.redmond ? 4px : Style.radius;
+    border-width: Style.material || Style.liquid ? 0px : 1px;
+    border-color: Style.line-strong;
+    drop-shadow-blur: Style.liquid || Style.redmond ? Style.gap / 2 : 0px;
+    drop-shadow-color: #0005;
+    body := HorizontalLayout {
+        padding: Style.gap;
+        Text {
+            text: root.text; color: Style.text; font-size: Style.font-small;
+            wrap: word-wrap;
+            width: min(self.preferred-width, Style.pane * 1.5);
+        }
+    }
+}
 
 component LineEdit inherits Rectangle {
     in-out property <string> text <=> entry.text;
@@ -91,23 +126,28 @@ component LineEdit inherits Rectangle {
     callback accepted <=> entry.accepted;
     forward-focus: entry;
     accessible-role: text-input;
-    accessible-enabled: enabled;
+    accessible-enabled: enabled && !preview;
     accessible-value: input-type == InputType.password ? "" : text;
     accessible-placeholder-text: placeholder-text;
     in property <length> styled-height: Style.control-height;
-    in property <image> leading-icon;
-    private property <length> inset: leading-icon.width > 0 ? Style.gap * 2 + Style.icon-small : Style.pad-x;
-    background: Style.input;
-    border-color: entry.has-focus ? Style.focus : Style.border;
-    border-width: entry.has-focus ? 2px : Style.material ? 0px : 1px;
-    border-radius: Style.material ? self.height / 2 : Style.radius;
+    in property <bool> preview;
+    in property <bool> search;
+    private property <image> leading-icon: Style.nav-icons[1];
+    private property <length> inset: search ? Style.gap * 2 + Style.icon-small : Style.pad-x;
+    background: search && Style.liquid ? Style.text.transparentize(0.91)
+        : Style.material && !search ? transparent : Style.input;
+    border-color: entry.has-focus && !Style.redmond ? Style.accent : Style.border;
+    border-width: entry.has-focus && !Style.redmond ? 2px
+        : (Style.material && search) || Style.liquid ? 0px : 1px;
+    border-radius: Style.material ? (search ? self.height / 2 : 4px)
+        : Style.redmond ? 4px : Style.liquid && search ? 8px : Style.radius;
     min-width: Style.control-height * 3;
     horizontal-stretch: 1;
     vertical-stretch: 0;
     min-height: styled-height;
     opacity: enabled ? 1 : 0.6;
     clip: true;
-    if root.leading-icon.width > 0: Image {
+    if root.search: Image {
         x: Style.gap; width: Style.icon-small; height: self.width;
         source: root.leading-icon; colorize: Style.muted;
     }
@@ -119,10 +159,15 @@ component LineEdit inherits Rectangle {
     entry := TextInput {
         accessible-role: none;
         x: root.inset; width: max(0px, root.width - root.inset - Style.gap); height: root.height;
-        enabled: root.enabled;
+        enabled: root.enabled && !root.preview;
         single-line: true; vertical-alignment: center;
         color: Style.text;
         selection-background-color: Style.accent; selection-foreground-color: Style.on-accent;
+    }
+    if Style.redmond: Rectangle {
+        x: 2px; y: parent.height - self.height;
+        width: parent.width - 4px; height: entry.has-focus ? 2px : 1px;
+        background: entry.has-focus ? Style.accent : Style.muted;
     }
 }
 
@@ -137,6 +182,15 @@ component Button inherits Rectangle {
     in property <bool> pill;
     in property <bool> chip: pill;
     in property <bool> choice-card;
+    in property <bool> preview;
+    in property <bool> segment;
+    in property <bool> first-segment;
+    in property <bool> last-segment;
+    in property <string> category-id;
+    in property <string> tag-name;
+    in property <bool> health-badge;
+    private property <bool> danger-filled: danger && Style.color-danger;
+    private property <bool> tag-tinted: tag-name != "" && Style.color-tags && !selected;
     out property <bool> hovered: pointer.has-hover && enabled;
     out property <bool> pressed: pointer.pressed && enabled;
     in property <bool> custom-layer;
@@ -147,19 +201,25 @@ component Button inherits Rectangle {
     out property <bool> focused: keys.has-focus;
     private property <length> styled-height: accent-dot ? Style.swatch : navigation ? Style.pane-item
         : floating ? Style.row : chip || mini ? Style.control-small : Style.control-height;
-    private property <color> label-color: danger ? Style.danger
+    private property <color> label-color: danger-filled ? white : danger ? Style.danger
+        : health-badge ? Style.bad-badge-ink
+        : tag-tinted ? Style.tag-color(tag-name, Style.dark)
         : floating ? Style.on-primary-container
         : navigation ? (pane-active && Style.liquid ? Style.on-accent
             : pane-active && Style.material ? Style.on-secondary : Style.text)
         : Style.material && selected && chip ? Style.on-secondary
         : selected ? Style.on-accent
         : Style.material && !flat && !chip ? Style.on-secondary : Style.text;
-    private property <color> base-fill: swatch != transparent ? swatch
+    private property <color> base-fill: danger-filled ? #d13438
+        : health-badge ? Style.bad-badge
+        : tag-tinted ? Style.tag-fill(tag-name, Style.dark)
+        : swatch != transparent ? swatch
         : floating ? Style.primary-container
         : navigation && pane-active ? (Style.liquid ? Style.accent : Style.nav-fill)
         : Style.material && chip ? (selected ? Style.btn : transparent)
         : primary ? Style.accent
         : Style.material && danger ? transparent
+        : segment && Style.liquid ? transparent
         : Style.liquid && chip ? Style.text.transparentize(0.91)
         : flat ? transparent : Style.btn;
     in property <bool> italic;
@@ -180,25 +240,37 @@ component Button inherits Rectangle {
     forward-focus: keys;
     accessible-role: button;
     accessible-label: text;
-    accessible-enabled: enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
+    accessible-enabled: enabled && !preview;
+    accessible-action-default => { if root.enabled && !root.preview { root.clicked(); } }
     border-radius: floating ? 16px : accent-dot ? self.width / 2
         : choice-card ? Style.radius-card
         : navigation ? (Style.nav-pill ? self.height / 2 : Style.radius)
+        : segment && Style.liquid ? 7px
         : chip ? (Style.liquid ? self.height / 2 : Style.radius-chip)
         : Style.pill-buttons ? self.height / 2 : Style.radius;
+    border-top-left-radius: segment && Style.material ? (first-segment ? self.height / 2 : 0px) : self.border-radius;
+    border-bottom-left-radius: self.border-top-left-radius;
+    border-top-right-radius: segment && Style.material ? (last-segment ? self.height / 2 : 0px) : self.border-radius;
+    border-bottom-right-radius: self.border-top-right-radius;
     border-width: custom-layer || accent-dot ? 0px
         : keys.has-focus || marked ? 2px
         : choice-card ? (Style.standard || Style.redmond ? 1px : 0px)
-        : flat ? 0px : Style.button-border || (Style.material && chip && !selected) ? 1px : 0px;
+        : danger-filled ? 1px
+        : flat || tag-tinted || health-badge || (segment && Style.liquid) ? 0px
+        : Style.button-border || Style.redmond || (Style.material && (danger || (chip && !selected))) ? 1px : 0px;
     border-color: keys.has-focus ? Style.focus : marked ? Style.accent
-        : choice-card ? Style.line : danger ? Style.danger : Style.redmond ? Style.line-strong : Style.border;
+        : choice-card ? Style.line : danger-filled ? #d13438 : Style.redmond ? Style.line-strong : Style.border;
     background: choice-card || custom-layer ? transparent
-        : hovered && !Style.material && !selected && !accent-dot
+        : hovered && !Style.material && !selected && !accent-dot && !danger-filled && !tag-tinted && !health-badge
             ? (flat ? Style.text.transparentize(0.92) : Style.hover) : base-fill;
     drop-shadow-blur: floating ? 8px : 0px;
     drop-shadow-color: floating ? #0004 : transparent;
     drop-shadow-offset-y: floating ? 2px : 0px;
+    if Style.redmond && !root.flat && !root.custom-layer && !root.choice-card && !root.accent-dot && !root.health-badge: Rectangle {
+        x: 3px; y: parent.height - 1px;
+        width: parent.width - 6px; height: 1px;
+        background: #0005;
+    }
     if (root.hovered || root.pressed) && !root.custom-layer &&
         Style.material: Rectangle {
         border-radius: root.border-radius;
@@ -226,14 +298,15 @@ component Button inherits Rectangle {
             width: root.icon-size; height: root.icon-size;
             Image {
                 source: root.icon; width: parent.width; height: parent.height;
-                colorize: root.navigation && !(root.pane-active && (Style.liquid || Style.material))
-                    ? Style.accent-text : root.label-color;
+                colorize: root.navigation
+                    ? (Style.color-icons && root.category-id != "" ? Style.category-color(root.category-id, Style.dark) : Style.muted)
+                    : root.label-color;
                 transform-rotation: root.icon-angle;
             }
             if root.badge > 0: Rectangle {
                 x: Style.icon-small - Style.gap / 2; y: -Style.gap / 2; height: Style.icon-small; width: max(Style.icon-small, count.preferred-width + Style.gap / 2);
-                border-radius: min(Style.radius-chip, self.height / 2); background: Style.warn-bg;
-                count := Text { text: root.badge; color: Style.warn-text; font-size: Style.font-small; horizontal-alignment: center; vertical-alignment: center; }
+                border-radius: min(Style.radius-chip, self.height / 2); background: Style.bad-badge;
+                count := Text { text: root.badge; color: Style.bad-badge-ink; font-size: Style.font-small; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
         if root.text != "": Text {
@@ -250,7 +323,7 @@ component Button inherits Rectangle {
         }
     }
     if root.navigation && root.pane-active && Style.redmond: Rectangle {
-        x: 0px; width: 3px; height: 16px; border-radius: 1.5px; background: Style.accent;
+        x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
     }
     if root.choice-card && root.marked && keys.has-focus: Rectangle {
         x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
@@ -272,7 +345,7 @@ component Button inherits Rectangle {
     // The FocusScope only handles keys: with focus-on-click it took the
     // first press for itself, so a button needed two clicks.
     keys := FocusScope {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.preview;
         focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
@@ -286,11 +359,11 @@ component Button inherits Rectangle {
         }
     }
     pointer := TouchArea {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.preview;
         mouse-cursor: MouseCursor.pointer;
         clicked => { keys.focus(); root.clicked(); }
     }
-    if root.tip != "": Tooltip { text: @markdown("\{root.tip}"); }
+    if !root.preview && root.tip != "": Tooltip { Hint { text: root.tip; } }
 }
 
 component CheckBox inherits Rectangle {
@@ -299,16 +372,18 @@ component CheckBox inherits Rectangle {
     in property <bool> enabled: true;
     in-out property <bool> checked;
     in property <bool> as-switch;
+    in property <bool> preview;
+    opacity: enabled ? 1 : 0.6;
     out property <bool> has-focus: keys.has-focus;
     callback toggled();
     forward-focus: keys;
     accessible-role: checkbox;
     accessible-label: text;
-    accessible-enabled: enabled;
+    accessible-enabled: enabled && !preview;
     accessible-checked: checked;
     accessible-action-default => { root.toggle(); }
     function toggle() {
-        if root.enabled { root.checked = !root.checked; root.toggled(); }
+        if root.enabled && !root.preview { root.checked = !root.checked; root.toggled(); }
     }
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -322,30 +397,48 @@ component CheckBox inherits Rectangle {
         if root.as-switch: Rectangle {
             width: Style.switch-width; height: Style.switch-height;
             border-radius: self.height / 2;
-            background: root.checked ? Style.accent : Style.material ? Style.surface-highest
-                : Style.redmond ? transparent : Style.dark ? #39393d : #e3e3e6;
-            border-width: !root.checked && (Style.material || Style.redmond) ? 1px : 0px;
-            border-color: Style.redmond ? Style.muted : Style.border;
+            private property <color> red-outline: Style.material ? (Style.dark ? #f2b8b5 : #b3261e) : Style.danger;
+            background: root.checked ? (Style.liquid && !Style.contrast ? (Style.dark ? #30d158 : #34c759) : Style.accent)
+                : Style.liquid ? (Style.color-switch-off ? (Style.dark ? #ff453a : #ff3b30) : (Style.dark ? #39393d : #e3e3e6))
+                : Style.material ? (Style.color-switch-off ? (Style.dark ? #8c1d18 : #f9dedc) : Style.surface-highest)
+                : Style.redmond ? transparent
+                : Style.color-switch-off ? Style.danger.mix(Style.btn, 0.35) : Style.btn;
+            border-width: Style.liquid ? 0px : Style.material && !root.checked ? 2px : 1px;
+            border-color: root.checked ? Style.accent
+                : Style.color-switch-off ? (Style.standard ? Style.danger-border : self.red-outline)
+                : Style.redmond ? Style.muted : Style.border;
             if keys.has-focus: Rectangle {
                 x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
                 border-radius: self.height / 2; border-width: 2px; border-color: Style.focus;
             }
             Rectangle {
-                x: root.checked ? parent.width - self.width - 3px : 3px;
+                private property <length> inset: Style.liquid || (Style.material && root.checked) ? 2px
+                    : Style.material || Style.redmond ? 4px : 3px;
+                x: root.checked ? parent.width - self.width - inset : inset;
                 y: (parent.height - self.height) / 2;
-                width: Style.switch-height - (Style.liquid || root.checked ? 6px : 10px);
+                width: Style.switch-height - (Style.liquid || (Style.material && root.checked) ? 4px
+                    : Style.material ? 12px : Style.redmond && !root.checked ? 10px : 8px);
                 height: self.width; border-radius: self.width / 2;
-                background: Style.liquid ? white : root.checked ? Style.on-accent : Style.redmond ? Style.muted : Style.border;
+                background: Style.liquid && !Style.contrast ? white
+                    : root.checked ? Style.on-accent : Style.color-switch-off ? parent.red-outline
+                    : Style.material ? Style.border : Style.muted;
+                if Style.material && root.checked: Image {
+                    source: Style.check-icon; width: parent.width * 0.75; height: self.width;
+                    colorize: Style.accent;
+                }
                 drop-shadow-blur: Style.liquid ? 3px : 0px;
                 drop-shadow-color: Style.liquid ? #0004 : transparent;
                 drop-shadow-offset-y: 1px;
             }
         }
         if !root.as-switch: Rectangle {
-            width: Style.icon-small; height: self.width; border-radius: Style.redmond ? Style.radius : 3px;
-            border-width: 1px;
+            width: 18px; height: self.width;
+            border-radius: Style.material ? 2px : Style.liquid ? 5px : 4px;
+            border-width: Style.material ? 2px : Style.liquid ? 0px : 1px;
             border-color: root.enabled && root.checked ? Style.accent : Style.muted;
-            background: root.checked ? (root.enabled ? Style.accent : Style.muted) : Style.btn;
+            background: root.checked ? Style.accent
+                : Style.material ? transparent : Style.liquid ? Style.text.transparentize(0.86)
+                : Style.redmond ? Style.text.transparentize(0.96) : Style.input;
             if keys.has-focus: Rectangle {
                 x: -3px; y: -3px; width: parent.width + 6px; height: self.width;
                 border-radius: parent.border-radius + 3px;
@@ -359,26 +452,28 @@ component CheckBox inherits Rectangle {
         if root.text != "": Text { text: root.text; color: root.enabled ? Style.text : Style.muted; vertical-alignment: center; }
     }
     keys := FocusScope {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.preview;
         focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.toggle(); return accept; }
             return reject;
         }
     }
-    TouchArea { enabled: root.enabled; clicked => { keys.focus(); root.toggle(); } }
-    if root.tip != "": Tooltip { text: @markdown("\{root.tip}"); }
+    TouchArea { enabled: root.enabled && !root.preview; clicked => { keys.focus(); root.toggle(); } }
+    if !root.preview && root.tip != "": Tooltip { Hint { text: root.tip; } }
 }
 
 component Badge inherits Rectangle {
     in property <string> text;
     in property <bool> warning;
-    background: warning ? Style.warn-bg : Style.accent;
+    in property <bool> success;
+    background: !Style.color-badges ? Style.neutral-badge
+        : warning ? Style.bad-badge : success ? #2e9d4f : Style.accent;
     border-radius: Style.radius-chip;
-    width: label.preferred-width + 12px;
-    height: label.preferred-height + 2px;
+    width: label.preferred-width + Style.gap * 1.5;
+    height: label.preferred-height + Style.gap / 4;
     label := Text {
-        text: root.text; color: root.warning ? Style.warn-text : Style.on-accent;
+        text: root.text; color: !Style.color-badges ? Style.muted : root.warning || root.success ? white : Style.on-accent;
         font-size: Style.font-small; horizontal-alignment: center; vertical-alignment: center;
     }
 }
@@ -425,7 +520,7 @@ component Panel inherits CardSurface {
 }
 
 export struct Choice {
-    key: string, label: string, checked: bool, choices: [string], index: int,
+    key: string, label: string, note: string, checked: bool, enabled: bool, choices: [string], index: int,
 }
 
 component FormBox inherits CardSurface {
@@ -465,30 +560,38 @@ component SettingHeading inherits Heading {
 component SettingToggle inherits HorizontalLayout {
     in property <string> text;
     in property <string> label: text;
+    in property <string> note;
+    in property <bool> enabled: true;
     in-out property <bool> checked;
     callback toggled();
     alignment: start;
-    min-height: max(48px, Style.row);
+    min-height: Style.row;
     padding-left: root.text == "" ? 0px : Style.pad;
     padding-right: self.padding-left;
     spacing: Style.gap;
     cross-axis-alignment: center;
-    if root.text != "": Copy {
+    if root.text != "" && root.note == "": Copy {
         text: root.text;
         horizontal-stretch: 1;
         vertical-alignment: center;
+        opacity: root.enabled ? 1 : 0.55;
+    }
+    if root.note != "": VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        padding-top: Style.gap; padding-bottom: Style.gap;
+        spacing: 2px;
+        opacity: root.enabled ? 1 : 0.55;
+        Copy { text: root.text; }
+        Copy { text: root.note; color: Style.muted; font-size: Style.font-small; }
     }
     Rectangle {
         width: Style.switch-width; height: Style.switch-height;
         HorizontalLayout {
             alignment: end; cross-axis-alignment: center;
-            if Style.switches: SwitchToggle {
+            SwitchToggle {
                 accessible-label: root.label;
-                checked <=> root.checked;
-                toggled => { root.toggled(); }
-            }
-            if !Style.switches: CheckBox {
-                accessible-label: root.label;
+                enabled: root.enabled;
                 checked <=> root.checked;
                 toggled => { root.toggled(); }
             }
@@ -497,6 +600,7 @@ component SettingToggle inherits HorizontalLayout {
 }
 
 component SelectBox inherits Rectangle {
+    in property <bool> preview;
     in property <[string]> model;
     in-out property <int> current-index;
     in property <string> label;
@@ -522,37 +626,48 @@ component SelectBox inherits Rectangle {
     trigger := Button {
         width: parent.width; height: parent.height;
         fill: true; custom-layer: true;
-        enabled: root.model.length > 0;
+        enabled: root.model.length > 0; preview: root.preview;
         accessible-role: combobox;
         accessible-label: root.label;
         accessible-value: root.value;
-        accessible-expandable: true;
+        accessible-expandable: !root.preview;
         accessible-expanded: popup.is-open;
         accessible-action-expand => { self.clicked(); }
         clicked => {
-            if root.model.length > 0 {
+            if !root.preview && root.model.length > 0 {
                 root.pending-index = max(0, root.current-index);
                 popup.show();
             }
         }
     }
     Rectangle {
-        border-radius: Style.pill-buttons ? self.height / 2 : Style.radius;
-        background: trigger.hovered ? Style.hover : Style.input;
-        border-width: trigger.focused ? 2px : Style.material ? 0px : 1px;
-        border-color: trigger.focused ? Style.focus : Style.border;
+        border-radius: Style.material || Style.redmond ? 4px : Style.radius;
+        background: trigger.hovered ? Style.hover : Style.material ? transparent
+            : Style.liquid || Style.redmond ? Style.btn : Style.input;
+        border-width: trigger.focused || popup.is-open ? 2px : Style.liquid ? 0px : 1px;
+        border-color: trigger.focused || popup.is-open ? Style.focus : Style.border;
+        drop-shadow-blur: Style.liquid ? 2px : 0px;
+        drop-shadow-color: #0005;
         HorizontalLayout {
-            padding-left: Style.pad-x; padding-right: Style.pad-x;
+            padding-left: Style.gap * 1.5; padding-right: Style.gap * 1.5; // the same in every style
             spacing: Style.gap; cross-axis-alignment: center;
             Text {
                 text: root.value; horizontal-stretch: 1; overflow: elide;
                 color: Style.text; vertical-alignment: center;
             }
             Image {
-                source: Style.chevron-icon; colorize: Style.muted; transform-rotation: 90deg;
+                source: Style.material ? @image-url("icons/drop-triangle.svg")
+                    : Style.liquid ? @image-url("icons/drop-double.svg")
+                    : @image-url("icons/drop-winui.svg");
+                colorize: Style.muted;
                 width: Style.icon-small; height: self.width;
             }
         }
+    }
+
+    if Style.redmond: Rectangle {
+        x: 2px; y: parent.height - self.height;
+        width: parent.width - 4px; height: 1px; background: Style.muted;
     }
 
     popup := PopupWindow {
@@ -573,7 +688,9 @@ component SelectBox inherits Rectangle {
                 return reject;
             }
             CardSurface {
-                background: Style.raised; border-width: 1px; border-color: Style.line;
+                background: Style.material ? Style.input : Style.raised;
+                border-width: Style.liquid || Style.material ? 0px : 1px;
+                border-color: Style.line-strong;
                 menu := ScrollView {
                     horizontal-scrollbar-policy: always-off;
                     content-height: options.preferred-height;
@@ -597,7 +714,7 @@ component Preference inherits HorizontalLayout {
     in property <Choice> choice;
     callback changed-value(int);
     spacing: Style.gap; cross-axis-alignment: center;
-    min-height: max(48px, Style.row);
+    min-height: Style.row;
     padding-left: Style.pad;
     padding-right: self.padding-left;
     Copy {
@@ -657,6 +774,8 @@ export struct AppRow {
     update: bool,
     held: bool,
     health-tip: string,
+    check-failure: string,
+    current: bool,
     focused: bool,
     can-download: bool,
     icon: image,
@@ -807,6 +926,7 @@ component TagFilterBar inherits ChipStrip {
         italic: chip.action == FilterAction.untagged;
         tip: chip.tip;
         primary: chip.selected;
+        tag-name: chip.action == FilterAction.toggle-tag ? chip.tag : "";
         enabled: chip.enabled;
         clicked => { root.action(chip.action, chip.tag); }
     }
@@ -818,10 +938,21 @@ component ShowBar inherits ChipStrip {
     in property <bool> filtered;
     callback pick(string);
     callback clear();
+    in property <bool> preview;
     Text { text: "Show"; vertical-alignment: center; color: Style.muted; }
-    for chip in root.chips: Button {
-        text: chip.label; count: chip.count; pill: true; tip: chip.tip; primary: chip.selected;
-        clicked => { root.pick(chip.tag); }
+    Rectangle {
+        background: Style.liquid ? Style.text.transparentize(0.92) : transparent;
+        border-radius: 9px;
+        HorizontalLayout {
+            padding: Style.gap / 4;
+            spacing: Style.gap / 4; // the same in every style
+            for chip[i] in root.chips: Button {
+                text: chip.label; count: chip.count; pill: true; tip: chip.tip; primary: chip.selected;
+                preview: root.preview; segment: true;
+                first-segment: i == 0; last-segment: i == root.chips.length - 1;
+                clicked => { root.pick(chip.tag); }
+            }
+        }
     }
     if root.filtered: Button { text: "Clear filters"; tip: "Show everything: clears Show, tag and text filters"; clicked => { root.clear(); } }
 }
@@ -876,7 +1007,7 @@ component GroupsBar inherits VerticalLayout {
                         clicked => { root.new-title = group.name; root.renaming = group.name; }
                     }
                     Button {
-                        icon: @image-url("icons/close.svg"); icon-size: Style.icon-small; mini: true;
+                        icon: @image-url("icons/close.svg"); icon-size: Style.icon-small; mini: true; danger: true;
                         accessible-label: "Delete " + group.name; tip: "Delete group";
                         clicked => { root.remove(group.name); }
                     }
@@ -907,15 +1038,16 @@ component RowTags inherits ChipStrip {
     spacing: Style.gap / 2;
 
     for tag in root.tags: Rectangle {
-        background: Style.standard ? Style.raised : Style.liquid ? Style.text.transparentize(0.91) : transparent;
+        background: Style.color-tags ? Style.tag-fill(tag.name, Style.dark)
+            : Style.standard ? Style.raised : Style.liquid ? Style.text.transparentize(0.91) : transparent;
         border-radius: Style.liquid ? self.height / 2 : Style.radius-chip;
-        border-width: Style.liquid ? 0px : 1px; border-color: Style.material ? Style.border : Style.line;
+        border-width: Style.liquid || Style.color-tags ? 0px : 1px; border-color: Style.material ? Style.border : Style.line;
         min-height: Style.control-small;
-        Tooltip { text: tag.guessed ? @markdown("guessed") : @markdown("added by you"); }
+        Tooltip { Hint { text: tag.guessed ? "guessed" : "added by you"; } }
         HorizontalLayout {
             padding-left: Style.gap;
             spacing: Style.gap / 2;
-            Text { text: tag.name; font-italic: tag.guessed; color: tag.guessed || Style.liquid ? Style.muted : Style.text; font-size: Style.font-small; vertical-alignment: center; }
+            Text { text: tag.name; font-italic: tag.guessed; color: Style.color-tags ? Style.tag-color(tag.name, Style.dark) : tag.guessed || Style.liquid ? Style.muted : Style.text; font-size: Style.font-small; vertical-alignment: center; }
             Button {
                 text: "×"; flat: true; mini: true; chip: true;
                 accessible-label: "Remove tag " + tag.name;
@@ -960,7 +1092,7 @@ component BulkTags inherits ChipStrip {
         clicked => { root.action(TagAction.add, root.tag); }
     }
     Button {
-        text: "Remove tag from selected"; mini: true;
+        text: "Remove tag from selected"; mini: true; danger: true;
         enabled: root.selected && root.tag != "";
         clicked => { root.action(TagAction.remove, root.tag); }
     }
@@ -972,7 +1104,7 @@ component BulkTags inherits ChipStrip {
     }
 }
 
-export struct SectionItem { name: string, group: string, icon: image, count: int }
+export struct SectionItem { key: string, name: string, group: string, icon: image, count: int }
 export struct StyleItem { key: string, name: string, note: string }
 export struct ThemeItem { key: string, name: string, note: string, swatches: [color] }
 export struct AccentItem { value: string, paint: color, mark: color }
@@ -998,6 +1130,11 @@ export global SettingsData {
     in property <string> style-heading;
     in property <string> style-note;
     in property <[StyleItem]> styles;
+    in property <string> color-mode;
+    in property <string> color-heading;
+    in property <string> color-use-heading;
+    in property <[StyleItem]> colors;
+    in property <[Choice]> color-elements;
     in property <string> theme;
     in property <[ThemeItem]> themes;
     in property <[AccentItem]> accents;
@@ -1026,6 +1163,8 @@ export global SettingsData {
     callback health-setting(string, int);
     callback health-action(int, string);
     callback appearance(string, string);
+    callback color-preset(string);
+    callback color-toggle(string, bool);
     callback pick-accent(int, int, int);
     callback token(string, string, string) -> bool;
     callback save-proxy(string);
@@ -1084,7 +1223,54 @@ component HealthCard inherits Panel {
             alignment: center; spacing: Style.gap;
             Button { text: "Details"; clicked => { SettingsData.health-action(root.app.key, "details"); } }
             Button { text: "Ignore for this version"; tip: "Hide these warnings until the latest version changes"; clicked => { SettingsData.health-action(root.app.key, "version"); } }
-            Button { text: "Ignore permanently"; clicked => { SettingsData.health-action(root.app.key, "always"); } }
+            Button { text: "Ignore permanently"; danger: true; clicked => { SettingsData.health-action(root.app.key, "always"); } }
+        }
+    }
+}
+
+component ControlsPreview inherits CardSurface {
+    background: Style.raised;
+    border-width: 1px; border-color: Style.line;
+    VerticalLayout {
+        padding: Style.pad; spacing: Style.gap;
+        SettingHeading { text: "Preview"; }
+        ChipStrip {
+            Button { text: "Primary"; primary: true; preview: true; }
+            Button { text: "Secondary"; preview: true; }
+            Button { text: "Remove"; danger: true; preview: true; }
+            Button { text: "Small"; mini: true; preview: true; }
+            Button { text: "Disabled"; enabled: false; preview: true; }
+        }
+        ChipStrip {
+            SwitchToggle { text: "On"; checked: true; preview: true; }
+            SwitchToggle { text: "Off"; preview: true; }
+            CheckBox { text: "Selected"; checked: true; preview: true; }
+            CheckBox { text: "Not selected"; preview: true; }
+            SelectBox { label: "Dropdown"; model: ["Dropdown", "Second"]; preview: true; }
+        }
+        HorizontalBox {
+            LineEdit { placeholder-text: "Text field"; preview: true; }
+            LineEdit { placeholder-text: "Search"; search: true; preview: true; }
+        }
+        ChipStrip {
+            for tag in ["games", "media", "utilities"]: Button {
+                text: tag; tag-name: tag; pill: true; preview: true;
+            }
+            Badge { text: "update"; }
+            Badge { text: "up to date"; success: true; }
+            Badge { text: "check failed"; warning: true; }
+            for key[i] in ["updates", "health", "appearance"]: Image {
+                source: Style.preview-icons[i]; width: Style.icon; height: self.width;
+                colorize: Style.color-icons ? Style.category-color(key, Style.dark) : Style.muted;
+            }
+        }
+        ShowBar {
+            preview: true;
+            chips: [
+                { label: "All", count: "3", selected: true },
+                { label: "Updates", count: "1" },
+                { label: "Held", count: "0" },
+            ];
         }
     }
 }
@@ -1116,9 +1302,8 @@ component SettingsPane inherits HorizontalLayout {
                 placeholder-text: "Search settings";
                 text <=> root.category-query;
                 accessible-label: "Search settings categories";
-                leading-icon: Style.nav-icons[1];
+                search: true;
                 styled-height: Style.control-small;
-                background: Style.liquid ? Style.text.transparentize(0.91) : Style.input;
             }
             settings-links := ScrollView {
                 horizontal-scrollbar-policy: always-off;
@@ -1142,7 +1327,7 @@ component SettingsPane inherits HorizontalLayout {
                                 private property <int> focus-request: root.nav-request;
                                 changed focus-request => { if root.nav-target == i { self.focus(); } }
                                 text: root.icons-only ? "" : item.name;
-                                icon: item.icon; badge: item.count; pane-active: SettingsData.section == i;
+                                icon: item.icon; category-id: item.key; badge: item.count; pane-active: SettingsData.section == i;
                                 accessible-label: item.count > 0 ? item.name + ", " + item.count + " flagged" : item.name;
                                 tip: root.icons-only ? item.name : "";
                                 flat: true; fill: true; navigation: true;
@@ -1253,7 +1438,7 @@ component SettingsPane inherits HorizontalLayout {
                         }
                     }
                 }
-                if SettingsData.section == 3: VerticalBox {
+                if SettingsData.section == 3: appearance := VerticalBox {
                     SettingHeading { text: SettingsData.style-heading; }
                     ChipStrip {
                         for option in SettingsData.styles: CardSurface {
@@ -1276,6 +1461,38 @@ component SettingsPane inherits HorizontalLayout {
                         }
                     }
                     Copy { text: SettingsData.style-note; color: Style.muted; }
+                    SettingHeading { text: SettingsData.color-heading; }
+                    ChipStrip {
+                        for option in SettingsData.colors: CardSurface {
+                            width: Style.pane * 0.72; height: Style.control-height + Style.row;
+                            background: Style.standard || (Style.material && pick-color.marked) ? Style.btn : Style.raised;
+                            VerticalLayout {
+                                padding: Style.gap; spacing: Style.gap / 2; alignment: start;
+                                Text { text: option.name; font-weight: Style.heading-weight; color: Style.text; }
+                                Copy { text: option.note; color: Style.muted; font-size: Style.font-small; }
+                            }
+                            pick-color := Button {
+                                choice-card: true; flat: true; fill: true;
+                                marked: SettingsData.color-mode == option.key;
+                                width: parent.width; height: parent.height;
+                                accessible-label: option.name;
+                                accessible-description: option.note;
+                                clicked => { SettingsData.color-preset(option.key); }
+                            }
+                        }
+                    }
+                    SettingHeading { text: SettingsData.color-use-heading; }
+                    Copy { text: SettingsData.color-mode == "custom" ? "Each switch is saved as you change it." : "Pick Custom to choose each one."; color: Style.muted; font-size: Style.font-small; }
+                    SettingGroup {
+                        for item[i] in SettingsData.color-elements: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            SettingToggle {
+                                text: item.label; note: item.note; enabled: item.enabled; checked: item.checked;
+                                toggled => { SettingsData.color-toggle(item.key, self.checked); }
+                            }
+                        }
+                    }
+                    ControlsPreview {}
                     SettingHeading { text: "Theme"; }
                     ChipStrip {
                         for theme in SettingsData.themes: CardSurface {
@@ -1301,7 +1518,7 @@ component SettingsPane inherits HorizontalLayout {
                             }
                         }
                     }
-                    SettingHeading { text: "Accent colour"; }
+                    SettingHeading { text: "Accent color"; }
                     ChipStrip {
                         for accent in SettingsData.accents: Button {
                             swatch: accent.paint; fill: true;
@@ -1312,15 +1529,15 @@ component SettingsPane inherits HorizontalLayout {
                             clicked => { SettingsData.appearance("accent", accent.value); }
                         }
                         Button {
-                            accessible-label: "Pick any colour"; tip: "Pick any colour";
-                            text: "Pick colour";
+                            accessible-label: "Pick any color"; tip: "Pick any color";
+                            text: "Pick color";
                             clicked => {
                                 root.accent-draft = SettingsData.accent;
                                 root.red = SettingsData.red; root.green = SettingsData.green; root.blue = SettingsData.blue;
                                 root.picking-accent = !root.picking-accent;
                             }
                         }
-                        Button { text: "Reset to the theme's colour"; enabled: SettingsData.custom-accent; clicked => { SettingsData.appearance("accent", ""); } }
+                        Button { text: "Reset to the theme's color"; enabled: SettingsData.custom-accent; clicked => { SettingsData.appearance("accent", ""); } }
                     }
                     if root.picking-accent: Panel {
                         Rectangle { height: Style.control-small; border-radius: Style.standard ? 4px : Style.radius / 2; background: rgb(root.red, root.green, root.blue); }
@@ -1337,13 +1554,13 @@ component SettingsPane inherits HorizontalLayout {
                             Slider { accessible-label: "Blue"; maximum: 255; step: 1; value <=> root.blue; }
                         }
                         HorizontalBox {
-                            Button { text: "Apply colour"; primary: true; clicked => { SettingsData.pick-accent(root.red, root.green, root.blue); root.picking-accent = false; } }
+                            Button { text: "Apply color"; primary: true; clicked => { SettingsData.pick-accent(root.red, root.green, root.blue); root.picking-accent = false; } }
                             LineEdit { text <=> root.accent-draft; placeholder-text: "#RRGGBB"; accepted => { SettingsData.appearance("accent", root.accent-draft); } }
                             Button { text: "Apply hex"; clicked => { SettingsData.appearance("accent", root.accent-draft); } }
                             Button { text: "Cancel"; clicked => { root.picking-accent = false; } }
                         }
                     }
-                    Copy { text: "Text on accent-coloured buttons switches between black and white, whichever is easier to read."; color: Style.muted; }
+                    Copy { text: "Text on accent-colored buttons switches between black and white, whichever is easier to read."; color: Style.muted; }
                     SettingHeading { text: "Layout"; }
                     SettingGroup {
                         Preference {
@@ -1368,6 +1585,7 @@ component SettingsPane inherits HorizontalLayout {
 
 component RailItem inherits Rectangle {
     in property <string> label;
+    in property <string> category-id;
     in property <image> icon;
     in property <bool> active;
     callback clicked();
@@ -1382,12 +1600,12 @@ component RailItem inherits Rectangle {
             border-width: nav.focused ? 2px : 0px;
             border-color: Style.focus;
             if root.active && Style.redmond: Rectangle {
-                x: 0px; width: 3px; height: 16px; border-radius: 1.5px; background: Style.accent;
+                x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
             }
             Image {
                 width: Style.icon; height: Style.icon;
                 source: root.icon;
-                colorize: root.active ? (Style.material ? Style.on-secondary : Style.accent-text) : Style.muted;
+                colorize: Style.color-icons ? Style.category-color(root.category-id, Style.dark) : Style.muted;
             }
         }
         Text {
@@ -1570,15 +1788,19 @@ export component MainWindow inherits Window {
       Rectangle {
         width: Style.rail;
         background: Style.chrome;
+        if Style.color-header: Rectangle {
+            y: 0px; height: Style.bar;
+            background: Style.accent.mix(Style.surface, 0.18);
+        }
         VerticalLayout {
             padding-top: Style.pad; padding-bottom: Style.pad; spacing: Style.gap * 2;
             for label[i] in ["Apps", "Search", "Installed"]: RailItem {
-                label: label; icon: Style.nav-icons[i]; active: root.page == i;
+                label: label; category-id: ["apps", "search", "installed"][i]; icon: Style.nav-icons[i]; active: root.page == i;
                 clicked => { root.page = i; }
             }
             Rectangle { vertical-stretch: 1; }
             RailItem {
-                label: "Settings"; icon: Style.nav-icons[3]; active: root.page == 3;
+                label: "Settings"; category-id: "settings"; icon: Style.nav-icons[3]; active: root.page == 3;
                 clicked => { root.open-settings(); }
             }
         }
@@ -1587,7 +1809,8 @@ export component MainWindow inherits Window {
         horizontal-stretch: 1;
         Rectangle {
             height: Style.bar;
-            background: Style.glass ? Style.bg.transparentize(0.15) : Style.bg;
+            background: Style.color-header ? Style.accent.mix(Style.bg, 0.18)
+                : Style.glass ? Style.bg.transparentize(0.15) : Style.bg;
             Text {
                 x: Style.pad; width: parent.width - 2 * Style.pad; height: parent.height;
                 text: "Discoverium"; font-size: Style.font-page; font-weight: 600;
@@ -1756,14 +1979,21 @@ export component MainWindow inherits Window {
                                                 Text { text: app.installed == "" ? "—" : app.installed; color: Style.body-ink; overflow: elide; }
                                                 if app.held: Badge {
                                                     text: "held"; warning: true;
-                                                    Tooltip { text: @markdown("Held at this version: updates are hidden until you release it"); }
+                                                    Tooltip { Hint { text: "Held at this version: updates are hidden until you release it"; } }
                                                 }
                                             }
                                             ChipStrip {
                                                 width: Style.pad * 9; spacing: Style.gap / 2; cross-axis-self-alignment: center;
                                                 Text { text: app.latest == "" ? "…" : app.latest; color: app.update ? Style.accent-text : Style.text; overflow: elide; }
                                                 if app.update: Badge { text: "update"; }
-                                                if app.health-tip != "": Button { text: "health"; pill: true; swatch: Style.warn-bg; tip: app.health-tip; clicked => { root.go-health(); } }
+                                                if app.check-failure != "": Badge {
+                                                    text: "check failed"; warning: true;
+                                                    Tooltip { Hint { text: app.check-failure; } }
+                                                }
+                                                if app.current && !app.held && app.check-failure == "": Badge {
+                                                    text: "up to date"; success: true;
+                                                }
+                                                if app.health-tip != "": Button { text: "health"; pill: true; health-badge: true; tip: app.health-tip; clicked => { root.go-health(); } }
                                             }
                                             ChipStrip {
                                                 width: root.app-actions-width; cross-axis-self-alignment: center; alignment: end;
@@ -1790,7 +2020,7 @@ export component MainWindow inherits Window {
                                         selected => { root.search-changed(); }
                                     }
                                     LineEdit {
-                                        placeholder-text: "Search apps…";
+                                        placeholder-text: "Search apps…"; search: true;
                                         text <=> root.query;
                                         edited => { root.search-changed(); }
                                     }
@@ -1870,7 +2100,7 @@ export component MainWindow inherits Window {
                                     Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Rescan"; clicked => { root.rescan(); } }
                                     Button { text: root.find-all-label; tip: root.finding ? "" : "Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)"; clicked => { root.find-all(); } }
                                     LineEdit {
-                                        placeholder-text: "Filter installed programs…";
+                                        placeholder-text: "Filter installed programs…"; search: true;
                                         text <=> root.installed-query;
                                         edited => { root.installed-filter-changed(); }
                                     }
@@ -1937,7 +2167,7 @@ export component MainWindow inherits Window {
                                             enabled: root.programs-selected > 0 && !root.finding;
                                             clicked => { root.act-on-programs(ProgramAction.find); }
                                         }
-                                        CheckBox { text: "Include all"; tip: "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"; checked <=> root.include-all; as-switch: Style.switches; }
+                                        CheckBox { text: "Include all"; tip: "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"; checked <=> root.include-all; }
                                     }
                                     HorizontalLayout {
                                         alignment: start;
@@ -2117,8 +2347,9 @@ export component MainWindow inherits Window {
                     }
                   }
                   if Style.material && root.page == 0: Button {
-                      x: max(0px, parent.width - self.width - Style.gap);
-                      y: max(0px, parent.height - self.height);
+                      width: self.preferred-width; height: Style.row;
+                      x: max(0px, parent.width - self.width - Style.gap - Style.pad);
+                      y: max(0px, parent.height - self.height - Style.pad);
                       text: "Add app"; icon: Style.add-icon; icon-size: Style.icon-large; floating: true;
                       tip: "Add an app from its project URL";
                       clicked => {
@@ -2184,7 +2415,7 @@ export component MainWindow inherits Window {
                                 Copy { text: DetailData.health; color: Style.warn-text; }
                                 ChipStrip {
                                     Button { text: "Ignore for this version"; clicked => { DetailData.action("version", ""); } }
-                                    Button { text: "Ignore permanently"; clicked => { DetailData.action("always", ""); } }
+                                    Button { text: "Ignore permanently"; danger: true; clicked => { DetailData.action("always", ""); } }
                                 }
                             }
                             if DetailData.ignored != "": Panel {
@@ -2201,7 +2432,20 @@ export component MainWindow inherits Window {
                             if root.detail-overrides: VerticalBox {
                                 for c in DetailData.overrides: VerticalBox {
                                     Copy { text: c.label; color: Style.muted; }
-                                    SelectBox { label: c.label; model: c.choices; current-index: c.index; selected => { DetailData.set-override(c.key, self.current-index); } }
+                                    if c.choices.length > 0: SelectBox { label: c.label; model: c.choices; current-index: c.index; selected => { DetailData.set-override(c.key, self.current-index); } }
+                                    if c.choices.length == 0: HorizontalBox {
+                                        cross-axis-alignment: center;
+                                        SwitchToggle {
+                                            accessible-label: c.label; checked: c.checked;
+                                            toggled => { DetailData.set-override(c.key, self.checked ? 2 : 1); }
+                                        }
+                                        if c.index == 0: Copy { text: "Using global setting"; color: Style.muted; }
+                                        if c.index != 0: Button {
+                                            text: "Use global"; mini: true;
+                                            accessible-label: "Use global setting: " + c.label;
+                                            clicked => { DetailData.set-override(c.key, 0); }
+                                        }
+                                    }
                                 }
                             }
                             if DetailData.hold != "": Panel {

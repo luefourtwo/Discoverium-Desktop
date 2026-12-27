@@ -1,19 +1,24 @@
-//! Colours, spacing, fonts and the small widgets every screen uses, all
+//! Colors, spacing, fonts and the small widgets every screen uses, all
 //! from the core's `view::look` (the same palettes Tauri's CSS has).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use discoverium_core::view::{self, Look, Scale, StyleSpec};
+use discoverium_core::view::{self, ColorUse, Look, Scale, StyleSpec};
 use eframe::egui::class::{ClassName, HasClasses};
 
+const SEARCH_FIELD: ClassName = ClassName::from_static("discoverium::search-field");
 const SMALL_FIELD: ClassName = ClassName::from_static("discoverium::small-field");
 use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
 
-/// The look as egui colours.
+/// The look as egui colors.
 #[derive(Clone)]
 pub struct Colors {
     pub style: StyleSpec,
+    pub color: &'static str,
+    pub color_use: ColorUse,
+    pub dark: bool,
+    pub contrast: bool,
     pub bg: Color32,
     pub surface: Color32,
     pub raised: Color32,
@@ -62,6 +67,10 @@ impl Colors {
         let p = &l.palette;
         let mut colors = Colors {
             style: l.style,
+            color: l.color,
+            color_use: l.color_use,
+            dark: p.dark,
+            contrast: l.theme == "contrast",
             bg: hex(p.bg),
             surface: hex(p.surface),
             raised: hex(p.raised),
@@ -190,6 +199,30 @@ pub fn heading(_c: &Colors, text: impl Into<String>) -> RichText {
 }
 
 impl Colors {
+    pub fn icon_tint(&self, category: &str) -> Color32 {
+        match view::category_hue(category) {
+            Some(hue) if self.color_use.icons => hex(&view::hue_color(hue, self.dark)),
+            _ => self.muted,
+        }
+    }
+
+    pub fn tag_colors(&self, tag: &str) -> (Color32, Color32) {
+        if self.color_use.status {
+            let hue = view::tag_hue(tag);
+            return (hex(&view::hue_fill(hue, self.dark)), hex(&view::hue_color(hue, self.dark)));
+        }
+        (blend(self.text, self.raised, if self.style.key == "liquid" { 0.09 } else { 0.04 }), self.muted)
+    }
+
+    fn field_radius(&self, search: bool) -> f32 {
+        match self.style.key {
+            "material" if search => 255.0,
+            "material" | "redmond" => 4.0,
+            "liquid" => 6.0,
+            _ => self.style.radius,
+        }
+    }
+
     pub fn card(&self, default_radius: f32) -> egui::Frame {
         let radius = match self.style.key {
             "material" | "liquid" => 12.0,
@@ -214,7 +247,11 @@ impl Colors {
     }
 
     pub fn chip_radius(&self) -> f32 {
-        if self.style.key == "liquid" { 255.0 } else { self.style.radius_chip }
+        match self.style.key {
+            "liquid" => 255.0,
+            "redmond" => 4.0,
+            _ => self.style.radius_chip,
+        }
     }
 
     fn shadow(&self) -> egui::Shadow {
@@ -233,6 +270,10 @@ impl Colors {
 
 }
 
+fn bottom_edge(color: Color32) -> egui::Shadow {
+    egui::Shadow { offset: [0, 1], blur: 0, spread: 0, color }
+}
+
 struct ButtonTheme(Colors);
 
 impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonTheme {
@@ -244,16 +285,29 @@ impl egui::theme::StyleProvider<egui::widget_style::ButtonStyle> for ButtonTheme
         if !args.classes.has_class(&egui::Button::CLASS_NO_FRAME) {
             let small = args.classes.has_class(&egui::Button::CLASS_SMALL);
             layout.min_size.y = if small { c.scale.control_small } else { c.scale.control };
-            layout.frame.corner_radius = c.control_radius().into();
+            let combo = args.classes.has_class(&egui::ComboBox::CLASS);
+            let material_combo = combo && c.style.key == "material";
+            layout.frame.corner_radius = if combo { c.field_radius(false) } else { c.control_radius() }.into();
+            if material_combo {
+                layout.frame.fill = Color32::TRANSPARENT;
+                layout.text_style.color = c.text;
+            }
             let stroke = if args.state == WidgetState::Active {
-                Stroke::new(2.0, c.focus())
-            } else if !c.style.button_border {
-                Stroke::NONE
+                Stroke::new(2.0, if material_combo { c.accent } else { c.focus() })
+            } else if material_combo || c.style.button_border || c.style.key == "redmond" {
+                Stroke::new(1.0, c.border)
             } else {
-                layout.frame.stroke
+                Stroke::NONE
             };
             layout.frame = layout.frame.apply_stroke_and_expansion_without_layout_shift(stroke, 0.0);
-            if c.style.hover_layer > 0.0 && matches!(args.state, WidgetState::Hovered | WidgetState::Active) {
+            if c.style.key == "redmond" {
+                layout.frame.shadow = bottom_edge(Color32::from_black_alpha(105));
+            } else if combo && c.style.key == "liquid" {
+                layout.frame.shadow = egui::Shadow {
+                    offset: [0, 1], blur: 3, spread: 0, color: Color32::from_black_alpha(65),
+                };
+            }
+            if !material_combo && c.style.hover_layer > 0.0 && matches!(args.state, WidgetState::Hovered | WidgetState::Active) {
                 layout.frame.fill = blend(layout.text_style.color, layout.frame.fill, c.style.hover_layer);
             }
         }
@@ -269,15 +323,24 @@ impl egui::theme::StyleProvider<egui::widget_style::TextEditStyle> for TextEditT
         let mut edit: TextEditStyle = egui::theme::DefaultStyle.style(args);
         let c = &self.0;
         let layout = &mut edit.atom_layout;
-        layout.frame.corner_radius = c.control_radius().into();
-        let stroke = if args.state == WidgetState::Active {
-            Stroke::new(2.0, c.focus())
-        } else if c.style.key == "material" {
-            Stroke::NONE
-        } else {
-            Stroke::new(1.0, c.border)
+        let search = args.classes.has_class(&SEARCH_FIELD);
+        let focused = args.state == WidgetState::Active;
+        layout.frame.corner_radius = c.field_radius(search).into();
+        layout.frame.fill = match c.style.key {
+            "material" if !search => Color32::TRANSPARENT,
+            _ => c.input,
+        };
+        let stroke = match (c.style.key, focused, search) {
+            ("redmond", _, _) => Stroke::new(1.0, c.border),
+            ("material", true, _) => Stroke::new(2.0, c.accent),
+            (_, true, _) => Stroke::new(2.0, c.focus()),
+            ("material", false, true) => Stroke::NONE,
+            _ => Stroke::new(1.0, c.border),
         };
         layout.frame = layout.frame.apply_stroke_and_expansion_without_layout_shift(stroke, 0.0);
+        if c.style.key == "redmond" {
+            layout.frame.shadow = bottom_edge(if focused { c.accent } else { c.muted });
+        }
         layout.min_size.y = if args.classes.has_class(&SMALL_FIELD) { c.scale.control_small } else { c.scale.control };
         layout.align2 = Some(egui::Align2::LEFT_CENTER);
         layout.text_style.color = c.text;
@@ -286,9 +349,10 @@ impl egui::theme::StyleProvider<egui::widget_style::TextEditStyle> for TextEditT
 }
 
 pub fn nav_marker(ui: &egui::Ui, c: &Colors, rect: egui::Rect) {
+    let width = c.scale.icon_small / 5.0;
     let marker = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 1.5, rect.center().y),
-        egui::vec2(3.0, 16.0),
+        egui::pos2(rect.left() + width / 2.0, rect.center().y),
+        egui::vec2(width, c.scale.icon_small),
     );
     ui.painter().rect_filled(marker, 2.0, c.accent);
 }
@@ -346,7 +410,10 @@ pub fn apply(ctx: &egui::Context, l: &Look) {
     let scale = l.scale;
     let mut v = if l.palette.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = c.bg;
-    v.window_fill = c.surface;
+    v.window_fill = popup_fill(&c);
+    v.menu_corner_radius = popup_radius(&c).into();
+    v.popup_shadow = c.shadow();
+    v.window_shadow = c.shadow();
     v.window_stroke = Stroke::new(1.0, c.border);
     v.faint_bg_color = c.surface;
     v.extreme_bg_color = c.input;
@@ -382,9 +449,6 @@ pub fn apply(ctx: &egui::Context, l: &Look) {
     }
     if l.style.key != "default" {
         v.window_corner_radius = c.card(8.0).corner_radius;
-        v.menu_corner_radius = v.window_corner_radius;
-        v.window_shadow = c.shadow();
-        v.popup_shadow = c.shadow();
     }
     w.active.bg_stroke = Stroke::new(2.0, c.focus());
     ctx.replace_widget_theme::<egui::widget_style::ButtonStyle>(ButtonTheme(c.clone()));
@@ -395,6 +459,8 @@ pub fn apply(ctx: &egui::Context, l: &Look) {
         s.spacing.item_spacing = egui::Vec2::splat(scale.gap);
         s.spacing.button_padding = egui::vec2(scale.pad * 0.75, scale.gap / 2.0);
         s.spacing.interact_size.y = scale.control;
+        s.spacing.combo_width = scale.pad * 8.0;
+        s.spacing.menu_margin = egui::Margin::same((scale.gap / 2.0) as i8);
         s.spacing.icon_width = scale.icon_small;
         s.spacing.icon_width_inner = scale.icon_small / 2.0;
         s.spacing.icon_spacing = scale.gap;
@@ -420,18 +486,23 @@ pub fn primary(ui: &mut egui::Ui, c: &Colors, enabled: bool, text: &str) -> egui
 }
 
 pub fn danger(ui: &mut egui::Ui, c: &Colors, enabled: bool, text: &str) -> egui::Response {
+    let (fill, fg) = if c.color_use.controls {
+        (hex("#d13438"), Color32::WHITE)
+    } else {
+        (c.btn, c.danger_text)
+    };
+    let r = filled(ui, c, enabled, egui::Button::new(RichText::new(text).color(fg)), fill, fg);
+    focus_ring(ui, &r, c.control_radius(), c.focus());
+    r
+}
+
+/// A small button for a warning or dangerous action (remove a tag, ignore
+/// for good): red text, or filled red with Interactive controls colored.
+pub fn danger_mini(ui: &mut egui::Ui, c: &Colors, enabled: bool, text: &str) -> egui::Response {
+    let (fill, fg) = if c.color_use.controls { (hex("#d13438"), Color32::WHITE) } else { (c.btn, c.danger_text) };
     styled(ui, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        let button = egui::Button::new(RichText::new(text).color(c.danger_text)).stroke(Stroke::new(1.0, c.danger_border));
-        if c.style.key == "material" {
-            let r = filled(ui, c, enabled, button.stroke(Stroke::new(1.0, c.border)), c.bg, c.danger_text);
-            focus_ring(ui, &r, c.control_radius(), c.focus());
-            r
-        } else if c.style.hover_layer > 0.0 {
-            filled(ui, c, enabled, button.stroke(Stroke::NONE), c.btn, c.danger_text)
-        } else {
-            ui.add_enabled(enabled, button)
-        }
+        ui.add_enabled(enabled, egui::Button::new(RichText::new(text).small().color(fg)).small().fill(fill))
     })
 }
 
@@ -458,33 +529,51 @@ pub fn toggle(ui: &mut egui::Ui, c: &Colors, on: bool, text: &str) -> egui::Resp
     }
 }
 
-/// A rounded chip ("tag"): label plus an optional muted count.
-pub fn chip(ui: &mut egui::Ui, c: &Colors, on: bool, label: &str, count: Option<usize>) -> egui::Response {
+pub fn segmented<R>(ui: &mut egui::Ui, c: &Colors, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    // The same margin and spacing in every style, so nothing moves when the
+    // style changes; only Liquid fills the container.
+    let mut frame = egui::Frame::new().inner_margin(egui::Margin::same((c.scale.gap / 4.0) as i8));
+    if c.style.key == "liquid" {
+        frame = frame.fill(blend(c.text, c.raised, 0.08)).corner_radius(9.0);
+    }
+    frame.show(ui, |ui| ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = c.scale.gap / 4.0;
+        draw(ui)
+    }).inner).inner
+}
+
+pub fn segment(ui: &mut egui::Ui, c: &Colors, on: bool, label: &str, count: usize, index: usize, total: usize) -> egui::Response {
     let material = c.style.key == "material";
     let (base, fg) = if on { (c.selected, c.on_selected) } else if material {
         (Color32::TRANSPARENT, c.muted)
     } else if c.style.key == "liquid" {
-        (c.text.gamma_multiply(0.09), c.muted)
+        (Color32::TRANSPARENT, c.muted)
     } else { (c.btn, c.text) };
     let mut job = egui::text::LayoutJob::default();
     let font = egui::FontId::proportional(c.scale.font_small);
-    let mut fmt = egui::TextFormat::simple(font.clone(), fg);
-    fmt.italics = label == "Untagged";
-    job.append(label, 0.0, fmt);
-    if let Some(n) = count {
-        job.append(&n.to_string(), c.scale.gap / 2.0, egui::TextFormat::simple(font.clone(), if on { fg } else { c.muted }));
-    }
+    job.append(label, 0.0, egui::TextFormat::simple(font.clone(), fg));
+    job.append(&count.to_string(), c.scale.gap / 2.0, egui::TextFormat::simple(font.clone(), if on { fg } else { c.muted }));
     let galley = ui.painter().layout_job(job);
     // Reserve space for the selected Material check in every style.
     let check_width = c.scale.icon_small + c.scale.gap / 2.0;
     let size = egui::vec2(galley.size().x + 2.0 * c.scale.gap + check_width, c.scale.control_small);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    let stroke = if (material && !on) || c.style.button_border {
+    let stroke = if material || c.style.button_border {
         Stroke::new(1.0, if on { c.accent } else { c.border })
     } else { Stroke::NONE };
     let p = ui.painter();
-    p.rect(rect, c.chip_radius(), state_fill(&r, c.text, base), stroke, egui::StrokeKind::Inside);
+    let radius = if material {
+        let end = (c.scale.control_small / 2.0).round() as u8;
+        let left = if index == 0 { end } else { 0 };
+        let right = if index + 1 == total { end } else { 0 };
+        CornerRadius { nw: left, sw: left, ne: right, se: right }
+    } else if c.style.key == "liquid" {
+        CornerRadius::same(6)
+    } else {
+        c.chip_radius().into()
+    };
+    p.rect(rect, radius, state_fill(&r, c.text, base), stroke, egui::StrokeKind::Inside);
     let text_x = if on && material { rect.left() + c.scale.gap + check_width } else { rect.center().x - galley.size().x / 2.0 };
     if on && material {
         p.text(egui::pos2(rect.left() + c.scale.gap, rect.center().y), egui::Align2::LEFT_CENTER, "✓", font, fg);
@@ -494,16 +583,35 @@ pub fn chip(ui: &mut egui::Ui, c: &Colors, on: bool, label: &str, count: Option<
     r
 }
 
-/// A pill ("badge"): accent, or the warning colours when `warn`.
-pub fn badge(ui: &mut egui::Ui, c: &Colors, warn: bool, text: &str) -> egui::Response {
-    let (fill, fg, stroke) = if warn { (c.warn_bg, c.warn_text, Stroke::new(1.0, c.warn_text)) }
-        else if c.style.key == "material" { (c.container, c.on_container, Stroke::NONE) }
-        else { (c.accent, c.on_accent, Stroke::NONE) };
+pub fn tag_sample(ui: &mut egui::Ui, c: &Colors, tag: &str) {
+    let (fill, fg) = c.tag_colors(tag);
+    let galley = ui.painter().layout_no_wrap(tag.to_owned(), egui::FontId::proportional(c.scale.font_small), fg);
+    let size = egui::vec2(galley.size().x + 2.0 * c.scale.gap, c.scale.control_small);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(rect, c.chip_radius(), fill);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+}
+
+#[derive(Clone, Copy)]
+pub enum Badge {
+    Neutral,
+    Update,
+    Current,
+    Failed,
+}
+
+pub fn badge(ui: &mut egui::Ui, c: &Colors, kind: Badge, text: &str) -> egui::Response {
+    let (fill, fg) = match (c.color_use.status, kind) {
+        (true, Badge::Update) => (c.accent, c.on_accent),
+        (true, Badge::Current) => (hex("#2e9d4f"), Color32::WHITE),
+        (true, Badge::Failed) => (hex("#d13438"), Color32::WHITE),
+        _ => (blend(c.text, c.raised, 0.12), c.muted),
+    };
     // Painted, so it keeps its own height in centred rows.
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(c.scale.font_small), fg);
     let size = galley.size() + egui::vec2(c.scale.pad, c.scale.gap / 4.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().rect(rect, c.chip_radius(), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect, c.chip_radius(), fill);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     r
 }
@@ -550,46 +658,117 @@ pub fn setting_toggle(ui: &mut egui::Ui, c: &Colors, on: &mut bool, text: &str, 
     let width = ui.available_width();
     let galley = ui.painter().layout(text.to_owned(), egui::FontId::proportional(s.font_body), c.text,
         (width - track_size.x - s.gap - 2.0 * s.pad).max(1.0));
-    let height = s.row.max(48.0).max(galley.size().y + 2.0 * s.gap);
+    let height = s.row.max(galley.size().y + 2.0 * s.gap);
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    let role = if c.style.switches { egui::Role::Switch } else { egui::Role::CheckBox };
-    response.widget_info(|| egui::WidgetInfo::selected(role, ui.is_enabled(), *on, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, label));
     let center = egui::pos2(rect.right() - s.pad - track_size.x / 2.0, rect.center().y);
+    paint_switch(ui, c, egui::Rect::from_center_size(center, track_size), *on);
     let p = ui.painter();
-    if c.style.switches {
-        let track = egui::Rect::from_center_size(center, track_size);
-        let material = c.style.key == "material";
-        let liquid = c.style.key == "liquid";
-        let off_border = if material { c.border } else { c.muted };
-        let (fill, border, thumb) = if *on {
-            (c.accent, Stroke::NONE, if liquid { Color32::WHITE } else { c.on_accent })
-        } else if liquid {
-            (c.switch_off, Stroke::NONE, Color32::WHITE)
-        } else {
-            (if material { c.switch_off } else { Color32::TRANSPARENT }, Stroke::new(1.0, off_border), off_border)
-        };
-        p.rect(track, s.switch_h / 2.0, fill, border, egui::StrokeKind::Inside);
-        let x = (s.switch_w - s.switch_h) / 2.0;
-        let center = center + egui::vec2(if *on { x } else { -x }, 0.0);
-        let radius = s.switch_h * if *on || liquid { 0.32 } else { 0.23 };
-        if liquid {
-            p.circle_filled(center + egui::vec2(0.0, 1.0), radius + 1.0, Color32::from_black_alpha(80));
-        }
-        p.circle_filled(center, radius, thumb);
-    } else {
-        let box_rect = egui::Rect::from_center_size(center, egui::Vec2::splat(s.icon_small));
-        p.rect(box_rect, 3.0, if *on { c.accent } else { c.input }, Stroke::new(1.0, c.border), egui::StrokeKind::Inside);
-        if *on {
-            paint_check(ui, box_rect, c.on_accent);
-        }
-    }
     p.galley(egui::pos2(rect.left() + s.pad, rect.center().y - galley.size().y / 2.0), galley, c.text);
     focus_ring(ui, &response, c.style.radius, c.focus());
     response
+}
+
+pub fn paint_switch(ui: &egui::Ui, c: &Colors, track: egui::Rect, on: bool) {
+    let red = c.color_use.controls;
+    let white = Color32::WHITE;
+    let muted = if red { c.danger_text } else { c.muted };
+    let (fill, edge, thumb, inset, trim) = match (c.style.key, on) {
+        ("liquid", true) => {
+            let green = if c.contrast { c.accent } else { hex(if c.dark { "#30d158" } else { "#34c759" }) };
+            (green, Stroke::NONE, white, 2.0, 4.0)
+        }
+        ("liquid", false) => {
+            let fill = if red { hex(if c.dark { "#ff453a" } else { "#ff3b30" }) } else { c.switch_off };
+            (fill, Stroke::NONE, white, 2.0, 4.0)
+        }
+        ("material", true) => (c.accent, Stroke::NONE, c.on_accent, 2.0, 4.0),
+        ("material", false) => {
+            let (fill, edge, thumb) = match (red, c.dark) {
+                (true, true) => (hex("#8c1d18"), hex("#f2b8b5"), c.danger_text),
+                (true, false) => (hex("#f9dedc"), hex("#b3261e"), c.danger_text),
+                _ => (c.switch_off, c.border, c.border),
+            };
+            (fill, Stroke::new(2.0, edge), thumb, 4.0, 12.0)
+        }
+        ("redmond", false) => (Color32::TRANSPARENT, Stroke::new(1.0, muted), muted, 4.0, 12.0),
+        ("redmond", true) => (c.accent, Stroke::NONE, c.on_accent, 4.0, 8.0),
+        (_, true) => (c.accent, Stroke::new(1.0, c.accent), c.on_accent, 3.0, 8.0),
+        (_, false) => (if red { blend(c.danger_text, c.btn, 0.35) } else { c.btn },
+            Stroke::new(1.0, if red { c.danger_border } else { c.border }), muted, 3.0, 8.0),
+    };
+    let p = ui.painter();
+    p.rect(track, track.height() / 2.0, fill, edge, egui::StrokeKind::Inside);
+    let radius = (track.height() - trim).max(1.0) / 2.0;
+    let x = if on { track.right() - inset - radius } else { track.left() + inset + radius };
+    let center = egui::pos2(x, track.center().y);
+    if c.style.key == "liquid" {
+        let knob = egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0));
+        let shadow = egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(90) };
+        p.add(shadow.as_shape(knob, CornerRadius::from(radius)));
+    }
+    p.circle_filled(center, radius, thumb);
+    if c.style.key == "material" && on {
+        paint_check(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(radius * 1.6)), c.accent);
+    }
+}
+
+const CHECKBOX_SIZE: f32 = 18.0;
+
+pub fn checkbox(ui: &mut egui::Ui, c: &Colors, on: &mut bool, label: &str) -> egui::Response {
+    selection_box(ui, c, on, label, None)
+}
+
+pub fn tag_picker(ui: &mut egui::Ui, c: &Colors, on: &mut bool, tag: &str, count: usize) -> egui::Response {
+    selection_box(ui, c, on, tag, Some(count))
+}
+
+fn selection_box(ui: &mut egui::Ui, c: &Colors, on: &mut bool, label: &str, count: Option<usize>) -> egui::Response {
+    let size = CHECKBOX_SIZE;
+    let (fill, fg) = count.map_or((Color32::TRANSPARENT, c.text), |_| c.tag_colors(label));
+    let font = egui::FontId::proportional(if count.is_some() { c.scale.font_small } else { c.scale.font_body });
+    let title = count.map_or_else(|| label.to_owned(), |n| format!("{label}  {n}"));
+    let galley = ui.painter().layout_no_wrap(title.clone(), font, fg);
+    let pad = if count.is_some() { c.scale.gap / 2.0 } else { 0.0 };
+    let width = if label.is_empty() { size } else { size + c.scale.gap + galley.size().x + 2.0 * pad };
+    let height = if count.is_some() { c.scale.control_small.max(size) } else { size.max(galley.size().y) };
+    let (rect, mut r) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, &title));
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + pad + size / 2.0, rect.center().y), egui::Vec2::splat(size),
+    );
+    let p = ui.painter();
+    if count.is_some() {
+        p.rect_filled(rect, c.chip_radius(), state_fill(&r, fg, fill));
+    }
+    paint_checkbox(ui, c, box_rect, *on);
+    if !label.is_empty() {
+        p.galley(egui::pos2(box_rect.right() + c.scale.gap, rect.center().y - galley.size().y / 2.0), galley, fg);
+    }
+    focus_rect(ui, &r, rect.expand(if label.is_empty() { 2.0 } else { 0.0 }), 4.0, c.focus());
+    r
+}
+
+fn paint_checkbox(ui: &egui::Ui, c: &Colors, rect: egui::Rect, on: bool) {
+    let (radius, width, off_fill) = match c.style.key {
+        "material" => (2.0, 2.0, Color32::TRANSPARENT),
+        "liquid" => (5.0, 0.0, c.text.gamma_multiply(0.14)),
+        "redmond" => (4.0, 1.0, c.text.gamma_multiply(0.04)),
+        _ => (4.0, 1.5, c.input),
+    };
+    let stroke = Stroke::new(width, if on { c.accent } else { c.muted });
+    ui.painter().rect(rect, radius, if on { c.accent } else { off_fill }, stroke, egui::StrokeKind::Inside);
+    if on {
+        paint_check(ui, rect, c.on_accent);
+    }
 }
 
 pub fn paint_check(ui: &egui::Ui, rect: egui::Rect, color: Color32) {
@@ -606,12 +785,71 @@ pub fn paint_check(ui: &egui::Ui, rect: egui::Rect, color: Color32) {
 pub fn field(ui: &mut egui::Ui, c: &Colors, value: &mut String, hint: &str, width: f32, height: f32, search_icon: bool) -> egui::Response {
     let s = c.scale;
     let left = s.gap + if search_icon { s.icon_small + s.gap } else { 0.0 };
+    let width = width.min(ui.available_width());
     let field = egui::TextEdit::singleline(value)
         .hint_text(hint).desired_width(width.max(1.0))
         .min_size(egui::vec2(0.0, height))
         .margin(egui::Margin { left: left as i8, right: s.gap as i8, top: 0, bottom: 0 })
         .align(egui::Align2::LEFT_CENTER);
+    let field = if search_icon { field.with_class(SEARCH_FIELD) } else { field };
     ui.add(if height == s.control_small { field.with_class(SMALL_FIELD) } else { field })
+}
+
+fn popup_fill(c: &Colors) -> Color32 {
+    match c.style.key {
+        "material" => c.input,
+        "liquid" => blend(c.text, c.raised, 0.07),
+        "redmond" => c.btn,
+        _ => c.raised,
+    }
+}
+
+fn popup_radius(c: &Colors) -> f32 {
+    match c.style.key {
+        "material" => 4.0,
+        "liquid" => 12.0,
+        "redmond" => 8.0,
+        _ => c.style.radius,
+    }
+}
+
+pub fn dropdown<'a>(c: &Colors, id: impl egui::AsIdSalt, text: impl egui::IntoAtoms<'a>) -> egui::ComboBox<'a> {
+    let style = c.style.key;
+    let icon = c.muted;
+    let size = c.scale.icon_small;
+    let fill = popup_fill(c);
+    let radius = popup_radius(c);
+    egui::ComboBox::from_id_salt(id).selected_text(text).truncate()
+        .icon(move |ui, rect, _, _| {
+            let center = rect.center();
+            let x = size * if matches!(style, "redmond" | "liquid") { 0.21 } else { 0.28 };
+            let y = size * 0.13;
+            let points = |offset: f32, direction: f32| vec![
+                center + egui::vec2(-x, offset - y * direction),
+                center + egui::vec2(0.0, offset + y * direction),
+                center + egui::vec2(x, offset - y * direction),
+            ];
+            if style == "material" {
+                ui.painter().add(egui::Shape::convex_polygon(points(0.0, 1.0), icon, Stroke::NONE));
+            } else {
+                let stroke = Stroke::new(if style == "redmond" { 1.2 } else { 1.5 }, icon);
+                let off = if style == "liquid" { y * 1.5 } else { 0.0 };
+                ui.painter().add(egui::Shape::line(points(off, 1.0), stroke));
+                if style == "liquid" {
+                    ui.painter().add(egui::Shape::line(points(-off, -1.0), stroke));
+                }
+            }
+        })
+        .popup_style(egui::style::StyleModifier::new(move |s| {
+            s.visuals.window_fill = fill;
+            s.visuals.menu_corner_radius = radius.into();
+        }))
+}
+
+pub fn search_icon(icons: &mut Icons, ui: &egui::Ui, c: &Colors, rect: egui::Rect) {
+    let s = c.scale;
+    let center = egui::pos2(rect.left() + s.gap + s.icon_small / 2.0, rect.center().y);
+    icons.paint(ui, "search", egui::Rect::from_center_size(center, egui::Vec2::splat(s.icon_small)), c.muted);
 }
 
 /// A link-styled button (no frame).

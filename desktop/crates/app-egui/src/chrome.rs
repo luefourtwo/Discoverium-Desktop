@@ -28,9 +28,10 @@ impl DiscoveriumApp {
                     self.go_settings("updates");
                 }
             });
+        let title_fill = if c.color_use.header { look::blend(c.accent, c.bg, 0.18) } else { c.bg };
         egui::Panel::top("title")
             .exact_size(s.bar)
-            .frame(Frame::new().fill(c.bg).inner_margin(Margin::symmetric(s.pad as i8, 0)))
+            .frame(Frame::new().fill(title_fill).inner_margin(Margin::symmetric(s.pad as i8, 0)))
             .show(root, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(egui::RichText::new("Discoverium").heading().color(c.text));
@@ -52,15 +53,16 @@ impl DiscoveriumApp {
             (_, false) => (Color32::TRANSPARENT, c.muted),
             ("material", true) => (c.selected, c.on_selected),
             ("redmond", true) => (c.text.gamma_multiply(0.07), c.accent_text),
+            ("liquid", true) => (look::blend(c.accent, c.rail, 0.26), c.text),
             _ => (c.accent.gamma_multiply(0.22), c.accent_text),
         };
-        let radius = match c.style.key { "material" => 255.0, "redmond" => 4.0, _ => 8.0 };
+        let radius = match c.style.key { "material" => 255.0, "redmond" => 4.0, "liquid" => 10.0, _ => 8.0 };
         let fill = if active { base } else { look::state_fill(&r, c.text, base) };
         ui.painter().rect_filled(indicator, radius, fill);
         if active && c.style.key == "redmond" {
             look::nav_marker(ui, c, indicator);
         }
-        self.icons.paint(ui, tab.key(), Rect::from_center_size(indicator.center(), egui::Vec2::splat(s.icon)), fg);
+        self.icons.paint(ui, tab.key(), Rect::from_center_size(indicator.center(), egui::Vec2::splat(s.icon)), c.icon_tint(tab.key()));
         let galley = egui::WidgetText::from(look::heading(c, label).size(s.font_small).color(if active { c.text } else { c.muted }))
             .into_galley(ui, Some(egui::TextWrapMode::Extend), s.rail, egui::TextStyle::Small);
         ui.painter().galley(rect.center_top() + vec2(-galley.size().x / 2.0, s.rail_indicator_h + s.gap / 2.0), galley, fg);

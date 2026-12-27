@@ -9,6 +9,7 @@ use iced::{Event, Padding, Rectangle, Renderer, Size, Vector};
 pub(crate) struct Button<'a> {
     inner: button_style::Button<'a, Message>,
     focus_color: Color,
+    focus_radius: f32,
     action: Option<Message>,
 }
 
@@ -17,6 +18,7 @@ impl<'a> Button<'a> {
         Self {
             inner: iced::widget::button(content),
             focus_color: focus_color(s),
+            focus_radius: look::button_radius(s.look.style),
             action: None,
         }
     }
@@ -44,6 +46,11 @@ impl<'a> Button<'a> {
         self
     }
 
+    pub fn focus_radius(mut self, radius: f32) -> Self {
+        self.focus_radius = radius;
+        self
+    }
+
     pub fn on_press(self, message: Message) -> Self {
         self.on_press_maybe(Some(message))
     }
@@ -59,7 +66,15 @@ impl<'a> From<Button<'a>> for Element<'a, Message> {
     fn from(button: Button<'a>) -> Self {
         let inner = button.inner.into();
         match button.action {
-            Some(action) => focusable(inner, button.focus_color, action),
+            Some(action) => Element::new(FocusControl {
+                inner,
+                ink: button.focus_color,
+                radius: button.focus_radius,
+                passive: false,
+                activate: Some(action),
+                previous: None,
+                next: None,
+            }),
             _ => inner,
         }
     }
@@ -81,6 +96,8 @@ pub(super) fn focusable<'a>(
     Element::new(FocusControl {
         inner,
         ink,
+        radius: 6.0,
+        passive: false,
         activate: Some(action),
         previous: None,
         next: None,
@@ -93,18 +110,44 @@ pub(super) fn step_control<'a>(
     previous: Option<Message>,
     next: Option<Message>,
 ) -> Element<'a, Message> {
+    step_control_with_radius(inner, ink, 6.0, previous, next)
+}
+
+pub(super) fn step_control_with_radius<'a>(
+    inner: Element<'a, Message>,
+    ink: Color,
+    radius: f32,
+    previous: Option<Message>,
+    next: Option<Message>,
+) -> Element<'a, Message> {
     Element::new(FocusControl {
         inner,
         ink,
+        radius,
+        passive: false,
         activate: None,
         previous,
         next,
     })
 }
 
+pub(super) fn preview<'a>(inner: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(FocusControl {
+        inner: inner.into(),
+        ink: Color::TRANSPARENT,
+        radius: 0.0,
+        passive: true,
+        activate: None,
+        previous: None,
+        next: None,
+    })
+}
+
 struct FocusControl<'a> {
     inner: Element<'a, Message>,
     ink: Color,
+    radius: f32,
+    passive: bool,
     activate: Option<Message>,
     previous: Option<Message>,
     next: Option<Message>,
@@ -163,6 +206,9 @@ impl Widget<Message, Theme, Renderer> for FocusControl<'_> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        if self.passive {
+            return;
+        }
         operation.focusable(None, layout.bounds(), tree.state.downcast_mut::<Focus>());
         self.inner
             .as_widget_mut()
@@ -180,6 +226,9 @@ impl Widget<Message, Theme, Renderer> for FocusControl<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if self.passive {
+            return;
+        }
         use iced::keyboard::{key::Named, Event as KeyEvent, Key};
         let focus = tree.state.downcast_mut::<Focus>();
         if focus.0 {
@@ -237,14 +286,18 @@ impl Widget<Message, Theme, Renderer> for FocusControl<'_> {
             theme,
             style,
             layout,
-            cursor,
+            if self.passive {
+                mouse::Cursor::Unavailable
+            } else {
+                cursor
+            },
             viewport,
         );
         if tree.state.downcast_ref::<Focus>().0 && viewport.intersects(&layout.bounds()) {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: layout.bounds(),
-                    border: border::rounded(6).width(2).color(self.ink),
+                    border: border::rounded(self.radius).width(2).color(self.ink),
                     ..Default::default()
                 },
                 Color::TRANSPARENT,
@@ -260,6 +313,9 @@ impl Widget<Message, Theme, Renderer> for FocusControl<'_> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        if self.passive {
+            return mouse::Interaction::None;
+        }
         self.inner.as_widget().mouse_interaction(
             &tree.children[0],
             layout,
@@ -277,6 +333,9 @@ impl Widget<Message, Theme, Renderer> for FocusControl<'_> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
+        if self.passive {
+            return None;
+        }
         self.inner.as_widget_mut().overlay(
             &mut tree.children[0],
             layout,

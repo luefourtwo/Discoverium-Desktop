@@ -48,18 +48,14 @@ impl DiscoveriumApp {
                     .frame(egui::Frame::new()).show(ui, |ui| {
                         let (icon, label) = if collapsed { ("expand", "Show names") } else { ("collapse", "Icons only") };
                         ui.add_enabled_ui(!narrow, |ui| {
-                            if self.pane_item(ui, collapsed, false, icon, label, 0).clicked() {
+                            if self.pane_item(ui, collapsed, false, (icon, icon), label, 0).clicked() {
                                 self.set_ui("settings_collapsed", if icons_only { Value::Null } else { Value::Bool(true) });
                             }
                         }).response.on_disabled_hover_text("Widen the window to show category names");
                     });
                 if !collapsed {
                     let response = look::field(ui, &c, &mut self.settings_query, "Search settings", ui.available_width(), scale.control_small, true);
-                    let icon_rect = egui::Rect::from_center_size(
-                        egui::pos2(response.rect.left() + scale.gap + scale.icon_small / 2.0, response.rect.center().y),
-                        egui::Vec2::splat(scale.icon_small),
-                    );
-                    self.icons.paint(ui, "search", icon_rect, c.muted);
+                    look::search_icon(&mut self.icons, ui, &c, response.rect);
                     ui.add_space(scale.gap / 2.0);
                 }
                 let query = if collapsed { String::new() } else { self.settings_query.trim().to_lowercase() };
@@ -74,7 +70,7 @@ impl DiscoveriumApp {
                         let next_group = match s.key {
                             "updates" | "health" => "Updates",
                             "sources" => "Accounts",
-                            "appearance" => "Personalisation",
+                            "appearance" => "Personalization",
                             _ => "Discoverium",
                         };
                         if !collapsed && group != next_group {
@@ -86,7 +82,7 @@ impl DiscoveriumApp {
                             group = next_group;
                         }
                         let badge = if s.key == "health" { flagged } else { 0 };
-                        let r = ui.push_id(s.key, |ui| self.pane_item(ui, collapsed, section == s.key, s.icon, s.name, badge)).inner;
+                        let r = ui.push_id(s.key, |ui| self.pane_item(ui, collapsed, section == s.key, (s.key, s.icon), s.name, badge)).inner;
                         if r.has_focus() { focus = Some(ids.len()); }
                         ids.push(r.id);
                         if r.clicked() {
@@ -123,21 +119,21 @@ impl DiscoveriumApp {
             });
     }
 
-    fn pane_item(&mut self, ui: &mut egui::Ui, collapsed: bool, active: bool, icon: &'static str, name: &str, badge: usize) -> egui::Response {
+    fn pane_item(&mut self, ui: &mut egui::Ui, collapsed: bool, active: bool, (category, icon): (&str, &'static str), name: &str, badge: usize) -> egui::Response {
         let c = &self.c;
         let scale = c.scale;
         let width = ui.available_width();
         let (rect, r) = ui.allocate_exact_size(egui::vec2(width, scale.pane_item), egui::Sense::click());
         let label = if badge == 0 { name.to_owned() } else { format!("{name}, {badge} flagged") };
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, &label));
-        let (fill, fg, tint) = match (c.style.key, active) {
-            ("material", true) => (c.selected, c.on_selected, c.on_selected),
-            ("liquid", true) => (c.accent, c.on_accent, c.on_accent),
-            ("redmond", true) => (c.text.gamma_multiply(0.07), c.text, c.accent_text),
-            (_, true) => (c.accent.gamma_multiply(0.22), c.text, c.accent_text),
-            _ => (egui::Color32::TRANSPARENT, c.text, c.accent_text),
+        let (fill, fg) = match (c.style.key, active) {
+            ("material", true) => (c.selected, c.on_selected),
+            ("liquid", true) => (look::blend(c.accent, c.rail, 0.22), c.text),
+            ("redmond", true) => (c.text.gamma_multiply(0.07), c.text),
+            (_, true) => (c.accent.gamma_multiply(0.22), c.text),
+            _ => (egui::Color32::TRANSPARENT, c.text),
         };
-        let radius = match c.style.key { "material" => 255.0, "redmond" => 4.0, _ => 6.0 };
+        let radius = match c.style.key { "material" => 255.0, "redmond" => 4.0, "liquid" => 8.0, _ => 6.0 };
         let p = ui.painter();
         p.rect_filled(rect, radius, if active { fill } else { look::state_fill(&r, fg, fill) });
         if active && c.style.key == "redmond" {
@@ -145,7 +141,7 @@ impl DiscoveriumApp {
         }
         let x = if collapsed { rect.center().x } else { rect.left() + scale.gap + scale.icon / 2.0 };
         let icon_rect = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::Vec2::splat(scale.icon));
-        self.icons.paint(ui, icon, icon_rect, tint);
+        self.icons.paint(ui, icon, icon_rect, c.icon_tint(category));
         if !collapsed {
             let text = if badge > 0 { format!("{name} ({badge})") } else { name.to_owned() };
             let text = if active { look::heading(c, text) } else { RichText::new(text) };
@@ -212,15 +208,14 @@ impl DiscoveriumApp {
                     } else {
                         let cur = view::health_number(&snap.ui, check);
                         let mut pick = cur;
-                        let height = c.scale.row.max(48.0);
+                        let height = c.scale.row;
                         let width = ui.available_width();
                         let select_width = (c.scale.pad * 7.0).min(width / 3.0);
                         ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.add_space(c.scale.pad);
                             ui.add_sized([(width - c.scale.pad * 2.0 - select_width - c.scale.gap).max(1.0), height], egui::Label::new(RichText::new(check.label)
                                 .size(c.scale.font_body)).wrap());
-                            egui::ComboBox::from_id_salt(check.global).width(select_width)
-                                .selected_text(view::health_unit(cur, check.unit)).show_ui(ui, |ui| {
+                            look::dropdown(&c, check.global, view::health_unit(cur, check.unit)).width(select_width).show_ui(ui, |ui| {
                                     for n in check.options {
                                         ui.selectable_value(&mut pick, *n, view::health_unit(*n, check.unit));
                                     }
@@ -262,7 +257,7 @@ impl DiscoveriumApp {
                         ui.label(format!("• {l}"));
                     }
                 }, |this, ui| {
-                    if ui.button("Ignore permanently").clicked() {
+                    if look::danger(ui, &c, true, "Ignore permanently").clicked() {
                         this.health_ignore(&[app], HealthIgnore::Always);
                     }
                     if ui.button("Ignore for this version").on_hover_text("Hide these warnings until the latest version changes").clicked() {
@@ -326,7 +321,7 @@ impl DiscoveriumApp {
             settings_block(ui, &c, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(look::heading(&c, t.name));
-                    look::badge(ui, &c, !set, if set { "set" } else { "not set" });
+                    look::badge(ui, &c, look::Badge::Neutral, if set { "set" } else { "not set" });
                 });
                 let mut draft = self.token_draft.remove(t.key).unwrap_or_default();
                 let showing = self.token_show.contains(t.key);
@@ -472,6 +467,8 @@ impl DiscoveriumApp {
             }
         });
         ui.label(look::small_muted(&c, view::STYLE_NOTE));
+        self.color_settings(ui, snap, card_width, columns(ui.available_width(), view::COLORS.len()));
+        self.controls_preview(ui);
         self.subheading(ui, "Theme");
         let current = snap.ui.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
         let windows_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
@@ -520,7 +517,7 @@ impl DiscoveriumApp {
                 }
             }
         });
-        self.subheading(ui, "Accent colour");
+        self.subheading(ui, "Accent color");
         let lk = self.look.clone();
         let saved = snap.ui.get("accent").and_then(|v| v.as_str()).map(str::to_lowercase);
         let source_accent = saved.as_deref().unwrap_or(view::palette(&lk.theme).accent);
@@ -534,16 +531,16 @@ impl DiscoveriumApp {
             }
             let (r, g, b) = view::parse_hex(source_accent).unwrap_or((0, 0, 0));
             let mut rgb = [r, g, b];
-            let picker = egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text("Pick any colour");
+            let picker = egui::color_picker::color_edit_button_srgb(ui, &mut rgb).on_hover_text("Pick any color");
             look::focus_ring(ui, &picker, c.control_radius(), c.focus());
             if picker.changed() {
                 self.set_ui("accent", look::to_hex(rgb).into());
             }
-            if look::button(ui, saved.is_some(), "Reset to the theme's colour").clicked() {
+            if look::button(ui, saved.is_some(), "Reset to the theme's color").clicked() {
                 self.set_ui("accent", Value::Null);
             }
         });
-        ui.label(look::muted(&c, "Text on accent-coloured buttons switches between black and white, whichever is easier to read."));
+        ui.label(look::muted(&c, "Text on accent-colored buttons switches between black and white, whichever is easier to read."));
         self.subheading(ui, "Layout");
         let mut compact = lk.compact;
         let layout = "Compact: smaller spacing and icons, more rows on screen";
@@ -570,6 +567,115 @@ impl DiscoveriumApp {
         }
         look::focus_rect(ui, &r, rect.shrink(2.0), size, c.focus());
         r.on_hover_text(preset)
+    }
+
+    fn color_settings(&self, ui: &mut egui::Ui, snap: &Snapshot, width: f32, columns: usize) {
+        let c = &self.c;
+        self.subheading(ui, view::COLOR_HEADING);
+        let mut show_elements = false;
+        egui::Grid::new("color-modes").num_columns(columns).spacing(egui::Vec2::splat(c.scale.gap)).show(ui, |ui| {
+            for (i, mode) in view::COLORS.iter().enumerate() {
+                let selected = mode.key == c.color;
+                let mut card = choice_card(c, selected);
+                let r = ui.scope_builder(egui::UiBuilder::new().id_salt(mode.key).sense(egui::Sense::click()), |ui| {
+                    if ui.response().hovered() {
+                        card.fill = look::blend(c.text, card.fill, c.style.hover_layer);
+                    }
+                    card.show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.set_max_width(width);
+                        ui.label(look::heading(c, mode.name));
+                        ui.label(look::small_muted(c, mode.note));
+                    });
+                }).response;
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, mode.name));
+                look::focus_ring(ui, &r, f32::from(card.corner_radius.nw), c.focus());
+                if r.clicked() {
+                    show_elements |= mode.key == "custom";
+                    self.backend.set_ui(view::color_choose(&snap.ui, mode.key));
+                }
+                if (i + 1) % columns == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+        self.subheading(ui, view::COLOR_USE_HEADING);
+        if show_elements {
+            ui.scroll_to_cursor(None);
+        }
+        let custom = view::color_mode(&snap.ui) == "custom";
+        let used = view::color_use(&snap.ui);
+        ui.label(look::small_muted(c, if custom { "Each switch is saved as you change it." } else { "Pick Custom to choose each one." }));
+        settings_card(ui, c, |ui| {
+            for (i, (key, name, note)) in view::COLOR_ELEMENTS.into_iter().enumerate() {
+                if i > 0 {
+                    settings_divider(ui, c);
+                }
+                let mut on = used.get(key);
+                // Under Minimal or Vibrant the switches show the preset and can't change.
+                let changed = ui.add_enabled_ui(custom, |ui| look::setting_toggle(ui, c, &mut on, name, note).changed()).inner;
+                if changed {
+                    self.backend.set_ui([(key.to_string(), if on { Value::Bool(true) } else { Value::Null })].into_iter().collect());
+                }
+            }
+        });
+    }
+
+    fn controls_preview(&mut self, ui: &mut egui::Ui) {
+        let c = &self.c;
+        let s = c.scale;
+        self.subheading(ui, "Preview");
+        settings_block(ui, c, |ui| {
+            // Disabled UI never registers focus or input. Restore normal paint opacity.
+            ui.disable();
+            ui.set_opacity(1.0);
+            ui.horizontal_wrapped(|ui| {
+                look::primary(ui, c, true, "Primary");
+                look::button(ui, true, "Secondary");
+                look::danger(ui, c, true, "Remove");
+                look::mini(ui, true, "Small");
+                let opacity = ui.opacity();
+                ui.multiply_opacity(ui.visuals().disabled_alpha());
+                look::button(ui, false, "Disabled");
+                ui.set_opacity(opacity);
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (on, label) in [(true, "On"), (false, "Off")] {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(s.switch_w, s.switch_h), egui::Sense::hover());
+                    look::paint_switch(ui, c, rect, on);
+                    ui.label(label);
+                }
+                look::checkbox(ui, c, &mut true, "Selected");
+                look::checkbox(ui, c, &mut false, "Not selected");
+                look::dropdown(c, "preview-dropdown", "Dropdown").width(s.pad * 8.0).show_ui(ui, |_| {});
+            });
+            ui.horizontal_wrapped(|ui| {
+                let width = ((ui.available_width() - s.gap) / 2.0).max(s.pad * 7.0);
+                look::field(ui, c, &mut String::new(), "Text field", width, s.control, false);
+                let r = look::field(ui, c, &mut String::new(), "Search", width, s.control, true);
+                look::search_icon(&mut self.icons, ui, c, r.rect);
+            });
+            ui.horizontal_wrapped(|ui| {
+                for tag in ["games", "media", "utilities"] {
+                    look::tag_sample(ui, c, tag);
+                }
+                look::badge(ui, c, look::Badge::Update, "update");
+                look::badge(ui, c, look::Badge::Current, "up to date");
+                look::badge(ui, c, look::Badge::Failed, "check failed");
+                for (category, icon) in [("updates", "update"), ("health", "health"), ("appearance", "palette")] {
+                    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(s.icon), egui::Sense::hover());
+                    self.icons.paint(ui, icon, rect, c.icon_tint(category));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(look::muted(c, "Show"));
+                look::segmented(ui, c, |ui| {
+                    look::segment(ui, c, true, "All", 3, 0, 3);
+                    look::segment(ui, c, false, "Updates", 1, 1, 3);
+                    look::segment(ui, c, false, "Held", 0, 2, 3);
+                });
+            });
+        });
     }
 
     fn about_section(&mut self, ui: &mut egui::Ui) {

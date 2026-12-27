@@ -157,7 +157,7 @@ impl DiscoveriumApp {
                     if look::mini(ui, true, "Ignore for this version").clicked() {
                         self.health_ignore(&[app], HealthIgnore::Version);
                     }
-                    if look::mini(ui, true, "Ignore permanently").clicked() {
+                    if look::danger_mini(ui, &c, true, "Ignore permanently").clicked() {
                         self.health_ignore(&[app], HealthIgnore::Always);
                     }
                 });
@@ -177,14 +177,32 @@ impl DiscoveriumApp {
         egui::CollapsingHeader::new("Update health settings for this app").id_salt(("healthover", &app.url)).show(ui, |ui| {
             {
                 for check in &view::HEALTH_CHECKS {
-                    ui.label(look::small_muted(&c, check.label));
                     let cur = view::health_override(app, check);
-                    let choices = view::health_override_choices(&snap.ui, check);
-                    let shown = choices.iter().find(|(v, _)| *v == cur).map(|(_, l)| l.clone()).unwrap_or_else(|| cur.clone());
                     let mut pick = cur.clone();
-                    egui::ComboBox::from_id_salt(("over", check.per_app, &app.url)).selected_text(shown).show_ui(ui, |ui| {
-                        for (v, l) in &choices {
-                            ui.selectable_value(&mut pick, v.clone(), l);
+                    ui.push_id(check.per_app, |ui| {
+                        if check.options.is_empty() {
+                            let mut on = match cur.as_str() {
+                                "on" => true,
+                                "off" => false,
+                                _ => view::health_bool(&snap.ui, check),
+                            };
+                            if look::setting_toggle(ui, &c, &mut on, check.label, check.label).changed() {
+                                pick = if on { "on" } else { "off" }.into();
+                            }
+                            let mut inherit = cur.is_empty();
+                            let inherit_label = format!("Use global setting for {}", check.label);
+                            if look::setting_toggle(ui, &c, &mut inherit, "Use global setting", &inherit_label).changed() {
+                                pick = if inherit { String::new() } else if on { "on".into() } else { "off".into() };
+                            }
+                        } else {
+                            ui.label(look::small_muted(&c, check.label));
+                            let choices = view::health_override_choices(&snap.ui, check);
+                            let shown = choices.iter().find(|(v, _)| *v == cur).map_or(&cur, |(_, label)| label);
+                            look::dropdown(&c, "threshold", shown.as_str()).show_ui(ui, |ui| {
+                                for (value, label) in choices {
+                                    ui.selectable_value(&mut pick, value, label);
+                                }
+                            });
                         }
                     });
                     if pick != cur {
@@ -236,13 +254,13 @@ impl DiscoveriumApp {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(look::bold(&v.version));
                             if v.installed {
-                                look::badge(ui, &c, false, "installed");
+                                look::badge(ui, &c, look::Badge::Neutral, "installed");
                             }
                             if v.latest {
-                                look::badge(ui, &c, false, "latest");
+                                look::badge(ui, &c, look::Badge::Neutral, "latest");
                             }
                             if v.prerelease {
-                                look::badge(ui, &c, true, "pre-release");
+                                look::badge(ui, &c, look::Badge::Neutral, "pre-release");
                             }
                         });
                         let mut line = v.date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();

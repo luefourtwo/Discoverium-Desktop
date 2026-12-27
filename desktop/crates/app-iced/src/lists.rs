@@ -62,6 +62,7 @@ fn groups_bar(s: &State) -> Element<'_, Message> {
                         s,
                         button(s, text(s, "✕"))
                             .padding(control_padding(s, [2, 5], s.look.scale.font_body))
+                            .style(button_skin(s, ButtonKind::Danger))
                             .on_press(Message::DeleteGroup(g.name.clone())),
                         "Delete group"
                     ),
@@ -96,19 +97,8 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
     let mut chips = row![]
         .spacing(s.look.scale.gap * 4.0 / 8.0)
         .align_y(iced::Center);
-    let p = &s.look.palette;
-    let (fill, line, quiet) = (color(p.btn), color(p.border), color(p.muted));
-    let (fill, radius, stroke) = match s.look.style.key {
-        "material" => (Color::TRANSPARENT, 8.0, 1),
-        "liquid" => (color(p.text).scale_alpha(0.09), f32::MAX, 0),
-        _ => (fill, s.look.style.radius_chip, 1),
-    };
-    let line = if look::material(s) {
-        color(&s.look.roles.outline)
-    } else {
-        line
-    };
     for tag in &tags.tags {
+        let (skin, ink) = look::tag_skin(s, tag);
         let auto = tags.is_auto(tag);
         let label = text(s, tag.clone())
             .size(s.look.scale.font_small)
@@ -120,14 +110,14 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
             } else {
                 s.font
             });
-        let label = if auto { label.color(quiet) } else { label };
+        let label = label.color(ink);
         chips = chips.push(
             container(
                 row![
                     tip(s, label, if auto { "guessed" } else { "added by you" }),
                     tip(
                         s,
-                        button(s, text(s, "×").size(s.look.scale.font_small).color(quiet))
+                        button(s, text(s, "×").size(s.look.scale.font_small).color(ink))
                             .height(Length::Shrink)
                             .padding([0.0, s.look.scale.gap / 2.0])
                             .style(flat_button_skin(s))
@@ -138,12 +128,9 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
                 .spacing(s.look.scale.gap * 2.0 / 8.0)
                 .align_y(iced::Center),
             )
-            .padding([s.look.scale.gap / 8.0, s.look.scale.gap * 0.875])
-            .style(move |_| {
-                container::Style::default()
-                    .background(fill)
-                    .border(border::rounded(radius).width(stroke).color(line))
-            }),
+            .center_y(s.look.scale.control_small)
+            .padding([0.0, s.look.scale.gap * 0.875])
+            .style(move |_| skin),
         );
     }
     if let Some(editor) = s.tag_editor.as_ref().filter(|e| e.target == target) {
@@ -188,7 +175,7 @@ fn bulk_tag_bar<'a>(
             .on_input(move |v| Message::BulkTagChanged(installed, v)),
         mini(s, "Add tag to selected")
             .on_press_maybe(can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Add))),
-        mini(s, "Remove tag from selected").on_press_maybe(
+        mini(s, "Remove tag from selected").style(button_skin(s, ButtonKind::Danger)).on_press_maybe(
             can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Remove))
         ),
         tip(
@@ -261,20 +248,31 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     .spacing(s.look.scale.gap * 4.0 / 8.0)
     .align_y(iced::Center);
     if has_update(app) {
-        latest = latest.push(badge(s, "update", false));
+        latest = latest.push(look::status_badge(s, "update", look::BadgeKind::Update));
+    } else if app.consecutive_failed_checks == 0
+        && app.installed_version.is_some()
+        && !app.latest_version.is_empty()
+    {
+        latest = latest.push(look::status_badge(
+            s,
+            "up to date",
+            look::BadgeKind::Current,
+        ));
+    }
+    if app.consecutive_failed_checks > 0 {
+        latest = latest.push(look::status_badge(
+            s,
+            "check failed",
+            look::BadgeKind::Failed,
+        ));
     }
     let report = health::report_now(app, &s.snap.ui);
     if health::global_bool(&s.snap.ui, health::SHOW_INDICATOR) && report.has_issues() {
         latest = latest.push(tip(
             s,
-            button(
-                s,
-                text(s, "health")
-                    .size(s.look.scale.font_small)
-                    .color(color(s.look.palette.warn_text)),
-            )
-            .padding(control_padding(s, [1, 5], s.look.scale.font_small))
-            .on_press(Message::Settings("health")),
+            mini(s, "health")
+                .style(look::badge_skin(s, look::BadgeKind::Failed))
+                .on_press(Message::Settings("health")),
             format!(
                 "{}\n(click for Settings › Update health)",
                 report.labels.join("\n")
@@ -385,13 +383,20 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
             s.app_selection.contains(&app_id(app)) && has_update(app) && app.latest_asset.is_some()
         })
         .count();
+    let visible = shown_apps(s).count();
     let selection = row![
         muted(s, "Select"),
-        mini(s, "All").on_press(Message::SelectApps {
-            updates_only: false
-        }),
+        checkbox(s, count > 0 && count == visible)
+            .label("All")
+            .on_toggle_maybe((visible > 0).then_some(|checked| Message::SelectApps {
+                updates_only: false,
+                checked
+            })),
         mini(s, "None").on_press(Message::ClearApps),
-        mini(s, "With updates").on_press(Message::SelectApps { updates_only: true }),
+        mini(s, "With updates").on_press(Message::SelectApps {
+            updates_only: true,
+            checked: true
+        }),
         selection_label(s, count, s.app_selection.len(), false),
     ]
     .spacing(s.look.scale.gap * 6.0 / 8.0)
@@ -520,15 +525,20 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
     let bar = row![
         text(s, "Platform"),
         pick_list(s, PLATFORMS, Some(s.platform), Message::PlatformSelected),
-        text_input(s, "Search apps…", &s.query).on_input(Message::QueryChanged),
+        look::search_input(s, "Search apps…", &s.query, false).on_input(Message::QueryChanged),
         muted(s, format!("{} apps", s.results.len())),
     ]
     .spacing(s.look.scale.gap)
     .align_y(iced::Center);
     let selected = selected_results(s).count();
+    let selectable = shown_results(s)
+        .filter(|(_, e)| !s.backend.is_tracked(e, s.platform.0))
+        .count();
     let selection = row![
         muted(s, "Select"),
-        mini(s, "All").on_press(Message::SelectSearchResults),
+        checkbox(s, selected > 0 && selected == selectable)
+            .label("All")
+            .on_toggle_maybe((selectable > 0).then_some(Message::SelectSearchResults)),
         mini(s, "None").on_press(Message::ClearSearchResults),
         selection_label(s, selected, s.search_selection.len(), true),
     ]
@@ -963,7 +973,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
         row![
         action(s, "⟳ Rescan").on_press(Message::Rescan),
         find,
-        text_input(s, "Filter installed programs…", &s.installed.query)
+        look::search_input(s, "Filter installed programs…", &s.installed.query, false)
             .on_input(Message::InstalledQueryChanged),
         muted(s, format!("{count} programs")),
         tip(s, action(s, "+ Add program").on_press(Message::OpenManual(None)),
@@ -974,7 +984,12 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
     let selected = selected_programs(s).len();
     let selection = row![
         muted(s, "Select"),
-        mini(s, "All").on_press(Message::SelectPrograms(InstalledSelection::All)),
+        checkbox(s, selected > 0 && selected == count)
+            .label("All")
+            .on_toggle_maybe(
+                (count > 0)
+                    .then_some(|checked| Message::SelectPrograms(InstalledSelection::All(checked)))
+            ),
         mini(s, "None").on_press(Message::SelectPrograms(InstalledSelection::None)),
         mini(s, "With a repo").on_press(Message::SelectPrograms(InstalledSelection::WithRepo)),
         mini(s, "Untracked").on_press(Message::SelectPrograms(InstalledSelection::Untracked)),

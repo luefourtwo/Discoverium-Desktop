@@ -248,13 +248,13 @@ impl DiscoveriumApp {
                 let on = active.as_deref() == Some(g.name.as_str());
                 let mode = if g.match_all { "All" } else { "Any" };
                 let tags: Vec<&str> = g.tags.iter().map(String::as_str).collect();
-                if look::chip(ui, &c, on, &format!("★ {}", g.name), None).on_hover_text(format!("{mode} of: {}", tags.join(", "))).clicked() {
+                if look::toggle(ui, &c, on, &format!("★ {}", g.name)).on_hover_text(format!("{mode} of: {}", tags.join(", "))).clicked() {
                     self.filter = if on { TagFilter::default() } else { TagFilter { tags: g.tags.clone(), match_all: g.match_all, untagged: g.untagged } };
                 }
                 if ui.small_button("✎").on_hover_text("Rename").clicked() {
                     self.group_edit = Some((Some(g.name.clone()), g.name.clone()));
                 }
-                if ui.small_button("✕").on_hover_text("Delete group").clicked() {
+                if ui.small_button(egui::RichText::new("✕").color(c.danger_text)).on_hover_text("Delete group").clicked() {
                     self.backend.delete_group(&g.name);
                 }
             }
@@ -297,8 +297,12 @@ impl DiscoveriumApp {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(look::muted(&c, "Tags"));
             if !info.counts.is_empty() || info.untagged > 0 {
-                if look::mini(ui, true, "All").on_hover_text("Pick every tag here (and Untagged), then click off the ones you don't want").clicked() {
-                    f = view::tags_select_all(info);
+                let all = view::tags_select_all(info);
+                let mut all_picked = f.tags == all.tags && f.untagged == all.untagged && !f.match_all;
+                if look::checkbox(ui, &c, &mut all_picked, "All")
+                    .on_hover_text("Pick every tag here, including Untagged").changed()
+                {
+                    f = if all_picked { all } else { view::tags_select_none(&f) };
                 }
                 if look::mini(ui, view::tag_filter_active(&f), "None").on_hover_text("Clear the tag filter (Show and text filters stay)").clicked() {
                     f = view::tags_select_none(&f);
@@ -310,12 +314,12 @@ impl DiscoveriumApp {
             }
             let shown_n = shown.len();
             for (t, n) in shown {
-                let on = f.tags.contains(t);
-                if look::chip(ui, &c, on, t, Some(*n)).clicked() {
+                let mut on = f.tags.contains(t);
+                if look::tag_picker(ui, &c, &mut on, t, *n).changed() {
                     if on {
-                        f.tags.remove(t);
-                    } else {
                         f.tags.insert(t.clone());
+                    } else {
+                        f.tags.remove(t);
                     }
                 }
             }
@@ -325,8 +329,8 @@ impl DiscoveriumApp {
                     toggle_expand = true;
                 }
             }
-            if info.untagged > 0 && look::chip(ui, &c, f.untagged, "Untagged", Some(info.untagged)).on_hover_text("Items without any tag").clicked() {
-                f.untagged = !f.untagged;
+            if info.untagged > 0 {
+                look::tag_picker(ui, &c, &mut f.untagged, "Untagged", info.untagged).on_hover_text("Items without any tag");
             }
             if f.tags.len() > 1 {
                 let mode = if f.match_all { "All of these" } else { "Any of these" };
@@ -359,17 +363,20 @@ impl DiscoveriumApp {
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(look::muted(&c, "Show"));
-            if look::chip(ui, &c, picked.is_empty(), "All", Some(keys.len())).clicked() {
-                self.set_ui(&key, serde_json::Value::Null);
-            }
-            for (chip, n) in chips.iter().zip(counts) {
-                let r = look::chip(ui, &c, picked.iter().any(|p| p == chip.key), chip.label, Some(n));
-                let r = if chip.tip.is_empty() { r } else { r.on_hover_text(chip.tip) };
-                if r.clicked() {
-                    let next = view::show_toggle(&picked, chip.key);
-                    self.set_ui(&key, if next.is_empty() { serde_json::Value::Null } else { serde_json::json!(next) });
+            look::segmented(ui, &c, |ui| {
+                let total = chips.len() + 1;
+                if look::segment(ui, &c, picked.is_empty(), "All", keys.len(), 0, total).clicked() {
+                    self.set_ui(&key, serde_json::Value::Null);
                 }
-            }
+                for (i, (chip, n)) in chips.iter().zip(counts).enumerate() {
+                    let r = look::segment(ui, &c, picked.iter().any(|p| p == chip.key), chip.label, n, i + 1, total);
+                    let r = if chip.tip.is_empty() { r } else { r.on_hover_text(chip.tip) };
+                    if r.clicked() {
+                        let next = view::show_toggle(&picked, chip.key);
+                        self.set_ui(&key, if next.is_empty() { serde_json::Value::Null } else { serde_json::json!(next) });
+                    }
+                }
+            });
             if (!picked.is_empty() || other_filters) && look::mini(ui, true, "Clear filters").on_hover_text("Show everything: clears Show, tag and text filters").clicked() {
                 self.clear_filters(tab);
             }
@@ -413,8 +420,9 @@ impl DiscoveriumApp {
                 ui.add_space(c.scale.gap / 2.0);
                 let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 1.0);
                 let tag_size = c.scale.font_small;
-                let text = RichText::new(t).size(tag_size);
-                let text = if auto { text.italics().color(c.muted) } else { text.color(if c.style.key == "liquid" { c.muted } else { c.text }) };
+                let (fill, fg) = c.tag_colors(t);
+                let text = RichText::new(t).size(tag_size).color(fg);
+                let text = if auto { text.italics() } else { text };
                 let name = ui.label(text).on_hover_text(if auto { "guessed" } else { "added by you" });
                 let x = ui.add(egui::Button::new(RichText::new("×").size(tag_size).color(c.muted)).small().frame(false)).on_hover_text("Remove tag");
                 look::focus_ring(ui, &x, c.control_radius(), c.focus());
@@ -426,13 +434,8 @@ impl DiscoveriumApp {
                     let r = name.rect.union(x.rect);
                     let half_height = c.scale.control_small / 2.0;
                     let r = egui::Rect::from_min_max(egui::pos2(r.left() - 7.0, r.center().y - half_height), egui::pos2(r.right() + 1.0, r.center().y + half_height));
-                    let fill = match c.style.key {
-                        "material" => c.raised,
-                        "liquid" => c.text.gamma_multiply(0.09),
-                        _ => c.btn,
-                    };
                     ui.painter().set(bg, egui::Shape::rect_filled(r, c.chip_radius(), fill));
-                    if c.style.key != "liquid" {
+                    if c.style.key != "liquid" && !c.color_use.status {
                         ui.painter().add(egui::Shape::rect_stroke(r, c.chip_radius(), egui::Stroke::new(1.0, c.border), egui::StrokeKind::Inside));
                     }
                 }
@@ -476,7 +479,7 @@ impl DiscoveriumApp {
             if look::mini(ui, n > 0 && has, "Add tag to selected").clicked() {
                 self.backend.add_tag(targets, self.bulk_tag.trim());
             }
-            if look::mini(ui, n > 0 && has, "Remove tag from selected").clicked() {
+            if look::danger_mini(ui, &c, n > 0 && has, "Remove tag from selected").clicked() {
                 self.backend.remove_tag(targets, self.bulk_tag.trim());
             }
             if look::mini(ui, n > 0, "Guess tags for selected").on_hover_text(guess_tip).clicked() {
@@ -671,11 +674,9 @@ impl eframe::App for DiscoveriumApp {
             // make the panel (which remembers its size) wider than the window.
             let rect = ui.available_rect_before_wrap();
             let fab = c.style.key == "material" && self.tab == Tab::Apps;
-            let content = if fab {
-                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), (rect.bottom() - scale.row - scale.gap).max(rect.top())))
-            } else {
-                rect
-            };
+            // The floating button sits over the list (as in Tauri), so the list is
+            // the same size in every style.
+            let content = rect;
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
             inner.set_clip_rect(content.intersect(ui.clip_rect()));
             let draw = |this: &mut Self, ui: &mut egui::Ui| match this.tab {

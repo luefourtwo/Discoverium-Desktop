@@ -18,7 +18,7 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     if app.latest_asset.is_some() {
         actions = actions.push(
             // The arrow from Segoe UI Symbol: the default fallback picks the
-            // colour emoji.
+            // color emoji.
             button(
                 s,
                 row![
@@ -212,7 +212,7 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                         vec![id.clone()],
                         HealthIgnore::Version
                     )),
-                    button(s, text(s, "Ignore permanently")).on_press(Message::HealthIgnore(
+                    button(s, text(s, "Ignore permanently")).style(button_skin(s, ButtonKind::Danger)).on_press(Message::HealthIgnore(
                         vec![id.clone()],
                         HealthIgnore::Always
                     )),
@@ -259,6 +259,37 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     if s.detail.overrides {
         for check in &shared::HEALTH_CHECKS {
             let selected = shared::health_override(app, check);
+            if check.options.is_empty() {
+                let global = shared::health_bool(&s.snap.ui, check);
+                let inherited = selected.is_empty();
+                let enabled = if inherited { global } else { selected == "on" };
+                let override_id = id.clone();
+                body = body.push(
+                    row![
+                        text(s, check.label),
+                        setting_toggle(s, enabled, move |on| Message::HealthOverride(
+                            override_id.clone(),
+                            check.per_app,
+                            if on { "on" } else { "off" }.into()
+                        )),
+                        if inherited {
+                            Element::from(muted(s, "Using global"))
+                        } else {
+                            mini(s, "Use global")
+                                .on_press(Message::HealthOverride(
+                                    id.clone(),
+                                    check.per_app,
+                                    String::new(),
+                                ))
+                                .into()
+                        },
+                    ]
+                    .spacing(gap)
+                    .align_y(iced::Center)
+                    .wrap(),
+                );
+                continue;
+            }
             let choices: Vec<_> = shared::health_override_choices(&s.snap.ui, check)
                 .into_iter()
                 .map(settings::Choice::from)

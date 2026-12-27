@@ -30,25 +30,36 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, selected: Option<&App>) 
     } else {
         "".into()
     });
-    data.set_overrides(model(
-        view::HEALTH_CHECKS
-            .iter()
-            .map(|check| {
-                let choices = view::health_override_choices(&snap.ui, check);
-                let current = view::health_override(app, check);
-                Choice {
-                    key: check.per_app.into(),
-                    label: check.label.into(),
-                    index: choices
-                        .iter()
-                        .position(|(value, _)| value == &current)
-                        .unwrap_or(0) as i32,
-                    choices: model(choices.into_iter().map(|(_, label)| label.into()).collect()),
-                    ..Default::default()
-                }
-            })
-            .collect(),
-    ));
+    let overrides = view::HEALTH_CHECKS
+        .iter()
+        .map(|check| {
+            let choices = view::health_override_choices(&snap.ui, check);
+            let current = view::health_override(app, check);
+            Choice {
+                key: check.per_app.into(),
+                checked: if check.options.is_empty() && current != "on" && current != "off" {
+                    view::health_bool(&snap.ui, check)
+                } else {
+                    current == "on"
+                },
+                label: check.label.into(),
+                index: choices
+                    .iter()
+                    .position(|(value, _)| value == &current)
+                    .unwrap_or(0) as i32,
+                choices: if check.options.is_empty() {
+                    ModelRc::default()
+                } else {
+                    model(choices.into_iter().map(|(_, label)| label.into()).collect())
+                },
+                ..Default::default()
+            }
+        })
+        .collect();
+    let rows = data.get_overrides();
+    if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
+        update_rows(rows, overrides);
+    }
     data.set_hold(if app.held {
         view::held_text(app.installed_version.as_deref()).into()
     } else {
@@ -151,6 +162,7 @@ pub(super) fn wire(
     refresh: Rc<impl Fn() + 'static>,
 ) {
     let data = ui.global::<DetailData>();
+    data.set_overrides(model(Vec::<Choice>::new()));
     data.set_installer_tip(view::RUN_INSTALLER_TIP.into());
     data.set_rollback_installer(view::ROLLBACK_INSTALLER.into());
     data.set_rollback_settings(view::ROLLBACK_SETTINGS.into());

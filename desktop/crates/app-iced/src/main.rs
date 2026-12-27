@@ -73,7 +73,7 @@ type AppId = (String, Os);
 
 #[derive(Debug, Clone, Copy)]
 enum InstalledSelection {
-    All,
+    All(bool),
     None,
     WithRepo,
     Untracked,
@@ -117,6 +117,7 @@ enum Message {
     AppToggled(AppId, bool),
     SelectApps {
         updates_only: bool,
+        checked: bool,
     },
     ClearApps,
     CheckSelected,
@@ -126,7 +127,7 @@ enum Message {
     CancelRemoveSelected,
     RemoveSelected,
     SearchResultToggled(String, bool),
-    SelectSearchResults,
+    SelectSearchResults(bool),
     ClearSearchResults,
     AddSelected,
     Rescan,
@@ -152,6 +153,9 @@ enum Message {
     Settings(&'static str),
     NavigateSettings(iced::keyboard::key::Named),
     SetUi(&'static str, Value),
+    ColorPreset(&'static str),
+    ColorElement(&'static str, bool),
+    Preview,
     OpenUrl(String),
     Versions(AppId, bool),
     ToggleVersions(AppId),
@@ -273,7 +277,14 @@ fn boot(activate: Arc<AtomicBool>) -> State {
     State {
         snap,
         backend,
-        tab: Tab::Apps,
+        // Developer screenshots (no accessibility tree to drive iced with):
+        // DISCOVERIUM_START_TAB opens on that page instead of Apps.
+        tab: match std::env::var("DISCOVERIUM_START_TAB").as_deref() {
+            Ok("search") => Tab::Search,
+            Ok("installed") => Tab::Installed,
+            Ok("settings") => Tab::Settings,
+            _ => Tab::Apps,
+        },
         settings_query: String::new(),
         platform,
         query: String::new(),
@@ -446,6 +457,12 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         Message::NavigateSettings(key) if s.tab == Tab::Settings => settings::navigate(s, key),
         Message::NavigateSettings(_) => {}
         Message::SetUi(key, value) => set_ui(s, key, value),
+        Message::ColorPreset(mode) => s.backend.set_ui(shared::color_choose(&s.snap.ui, mode)),
+        Message::ColorElement(key, on) => {
+            s.backend.set_ui([(key.into(), if on { Value::Bool(true) } else { Value::Null })].into_iter().collect());
+        }
+        Message::Preview => {}
+
         Message::Source(msg) => settings::update(s, msg),
         Message::Versions(id, more) => {
             if !more {
@@ -498,9 +515,12 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
                 .set_app_settings(&[id], &[(key.into(), value)].into_iter().collect());
         }
         Message::AppToggled(key, checked) => set_selected(&mut s.app_selection, key, checked),
-        Message::SelectApps { updates_only } => {
+        Message::SelectApps {
+            updates_only,
+            checked,
+        } => {
             let changes: Vec<_> = shown_apps(s)
-                .map(|a| (app_id(a), !updates_only || has_update(a)))
+                .map(|a| (app_id(a), checked && (!updates_only || has_update(a))))
                 .collect();
             for (id, checked) in changes {
                 set_selected(&mut s.app_selection, id, checked);
@@ -533,13 +553,15 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         Message::SearchResultToggled(name, checked) => {
             set_selected(&mut s.search_selection, name, checked);
         }
-        Message::SelectSearchResults => {
+        Message::SelectSearchResults(checked) => {
             let names: Vec<_> = shown_results(s)
                 .map(|(_, e)| e)
                 .filter(|e| !s.backend.is_tracked(e, s.platform.0))
                 .map(|e| e.name.clone())
                 .collect();
-            s.search_selection.extend(names);
+            for name in names {
+                set_selected(&mut s.search_selection, name, checked);
+            }
         }
         Message::ClearSearchResults => s.search_selection.clear(),
         Message::AddSelected => {
@@ -569,7 +591,7 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
             let changes: Vec<_> = shown_programs(s)
                 .map(|p| {
                     let checked = match which {
-                        InstalledSelection::All => true,
+                        InstalledSelection::All(checked) => checked,
                         InstalledSelection::None => false,
                         InstalledSelection::WithRepo => has_repo(p),
                         InstalledSelection::Untracked => p.tracked.is_empty(),
@@ -1061,7 +1083,8 @@ fn navigation_rail(s: &State) -> Element<'_, Message> {
     let tab = |page, name, icon| {
         let active = s.tab == page;
         let (fill, ink, radius) = look::nav_indicator(s, active);
-        let glyph = settings::glyph(s, icon, ink, scale.icon as u32);
+        let icon_ink = look::category_ink(s, icon);
+        let glyph = settings::glyph(s, icon, &icon_ink, scale.icon as u32);
         let indicator = container(look::nav_marker(s, glyph, active))
             .width(scale.rail_indicator_w)
             .height(scale.rail_indicator_h)
@@ -1110,10 +1133,12 @@ fn navigation_rail(s: &State) -> Element<'_, Message> {
 
 fn view(s: &State) -> Element<'_, Message> {
     let scale = s.look.scale;
+    let header_skin = look::header_skin(s);
     let header = container(look::semibold(s, "Discoverium").size(scale.font_page))
         .width(Fill)
         .center_y(scale.bar)
-        .padding([0.0, scale.pad]);
+        .padding([0.0, scale.pad])
+        .style(move |_| header_skin);
     let main = match s.tab {
         Tab::Apps => apps_tab(s),
         Tab::Search => search_tab(s),

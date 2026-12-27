@@ -90,55 +90,120 @@ pub fn selected_results(s: &State) -> impl Iterator<Item = &CatalogEntry> {
         .filter(|e| s.search_selection.contains(&e.name) && !s.backend.is_tracked(e, s.platform.0))
 }
 
-fn counted_chip(
+fn show_segment(
     s: &State,
     label: &str,
     count: usize,
-    italic: bool,
     selected: bool,
+    index: usize,
+    last: usize,
     message: Message,
 ) -> controls::Button<'static> {
-    let style = if italic {
-        iced::font::Style::Italic
-    } else {
-        iced::font::Style::Normal
-    };
-    let m = look::material(s);
-    let count_color = if m {
-        color(if selected {
-            &s.look.roles.on_secondary_container
-        } else {
-            &s.look.roles.on_surface_variant
-        })
-    } else if selected {
-        color(s.look.on_accent).scale_alpha(0.8)
-    } else {
-        color(s.look.palette.muted)
-    };
     let scale = s.look.scale;
-    let caption = row![
-        look::chip_check(s, selected),
-        text(s, label.to_owned())
-            .size(scale.font_small)
-            .font(iced::Font { style, ..s.font }),
-        text(s, count.to_string())
-            .size(scale.font_small)
-            .color(count_color),
-    ]
-    .spacing(scale.gap / 2.0)
-    .align_y(iced::Center);
-    button(s, container(caption).center_y(scale.control_small))
-        .height(scale.control_small)
-        .padding([0.0, scale.gap])
-        .style(chip_skin(
-            s,
+    let style = s.look.style;
+    let liquid = look::liquid(s);
+    let material = look::material(s);
+    let base = chip_skin(
+        s,
+        if selected {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
+        },
+    );
+    let transparent = look::paint(Color::TRANSPARENT, color(s.look.palette.muted), 7.0, None);
+    let line = color(if material {
+        &s.look.roles.outline
+    } else {
+        s.look.palette.border
+    });
+    let radius = if material {
+        scale.control_small / 2.0
+    } else {
+        style.radius_chip
+    };
+    let corners = border::Radius::default()
+        .left(if index == 0 { radius } else { 0.0 })
+        .right(if index == last { radius } else { 0.0 });
+    let label = format!("{label}  {count}");
+    button(
+        s,
+        container(text(s, label).size(scale.font_small)).center_y(scale.control_small),
+    )
+    .height(scale.control_small)
+    .padding([0.0, scale.gap])
+    .style(move |theme, status| {
+        let mut skin = if liquid && !selected {
+            transparent(theme, status)
+        } else {
+            base(theme, status)
+        };
+        if liquid {
+            skin.border = border::rounded(7);
             if selected {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Normal
-            },
-        ))
-        .on_press(message)
+                skin.shadow = iced::Shadow {
+                    color: Color::BLACK.scale_alpha(0.25),
+                    offset: iced::Vector::new(0.0, 1.0),
+                    blur_radius: 2.0,
+                };
+            }
+        } else {
+            skin.border = border::rounded(corners).width(1).color(line);
+        }
+        skin
+    })
+    .on_press(message)
+}
+
+/// The same spacing and margin in every style, so nothing moves when the
+/// style changes; only Liquid fills the container.
+fn show_spacing(s: &State) -> f32 {
+    s.look.scale.gap / 4.0
+}
+
+fn show_group<'a>(s: &State, segments: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
+    let segments = segments.align_y(iced::Center).wrap();
+    let fill = if look::liquid(s) { color(s.look.palette.text).scale_alpha(0.08) } else { iced::Color::TRANSPARENT };
+    container(segments)
+        .padding(s.look.scale.gap / 4.0)
+        .style(move |_| container::Style::default().background(fill).border(border::rounded(9)))
+        .into()
+}
+
+pub fn preview_show(s: &State) -> Element<'static, Message> {
+    let segments = row(["All", "Updates", "Held"]
+        .into_iter()
+        .zip([3, 1, 0])
+        .enumerate()
+        .map(|(i, (label, count))| {
+            show_segment(s, label, count, i == 0, i, 2, Message::Preview).into()
+        }))
+    .spacing(show_spacing(s));
+    row![muted(s, "Show"), show_group(s, segments)]
+        .spacing(s.look.scale.gap)
+        .align_y(iced::Center)
+        .wrap()
+        .into()
+}
+
+fn tag_choice(
+    s: &State,
+    label: &str,
+    count: usize,
+    selected: bool,
+    message: Message,
+) -> Element<'static, Message> {
+    let gap = s.look.scale.gap;
+    let (skin, ink) = look::tag_skin(s, label);
+    container(
+        checkbox(s, selected)
+            .label(format!("{label}  {count}"))
+            .on_toggle(move |_| message.clone()),
+    )
+    .center_y(s.look.scale.control_small)
+    .padding([0.0, gap])
+    .style(move |_| skin.color(ink))
+    .into()
 }
 
 pub fn show_bar(s: &State) -> Element<'_, Message> {
@@ -152,33 +217,35 @@ pub fn show_bar(s: &State) -> Element<'_, Message> {
     let picked = v::show_picked(&s.snap.ui, tab.key());
     let chips = tab.chips();
     let counts = v::show_counts(chips, keys.iter().map(Vec::as_slice));
-    let mut bar = row![
-        muted(s, "Show"),
-        counted_chip(
+    let gap = s.look.scale.gap;
+    let mut segments = row![show_segment(
+        s,
+        "All",
+        keys.len(),
+        picked.is_empty(),
+        0,
+        chips.len(),
+        Message::Show(tab, None)
+    )]
+    .spacing(show_spacing(s));
+    for (i, (spec, count)) in chips.iter().zip(counts).enumerate() {
+        segments = segments.push(tip(
             s,
-            "All",
-            keys.len(),
-            false,
-            picked.is_empty(),
-            Message::Show(tab, None)
-        ),
-    ]
-    .spacing(s.look.scale.gap)
-    .align_y(iced::Center);
-    for (spec, count) in chips.iter().zip(counts) {
-        bar = bar.push(tip(
-            s,
-            counted_chip(
+            show_segment(
                 s,
                 spec.label,
                 count,
-                false,
                 picked.iter().any(|p| p == spec.key),
+                i + 1,
+                chips.len(),
                 Message::Show(tab, Some(spec.key)),
             ),
             spec.tip,
         ));
     }
+    let mut bar = row![muted(s, "Show"), show_group(s, segments)]
+        .spacing(gap)
+        .align_y(iced::Center);
     let filter = if tab == Tab::Search {
         &s.search_filter
     } else {
@@ -221,14 +288,24 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
     let expanded = s.tags_expanded.contains(&tab);
     let visible = v::visible_tags(&counts, filter, v::TAG_ROW_LIMIT, expanded);
     let more = counts.counts.len() - visible.len();
-    let change = |filter| Message::Filter(search, filter);
+    let change = move |filter| Message::Filter(search, filter);
     let mut bar = row![muted(s, "Tags")]
         .spacing(s.look.scale.gap)
         .align_y(iced::Center);
     if !counts.counts.is_empty() || counts.untagged > 0 {
+        let all = v::tags_select_all(&counts);
+        let selected = all.tags.is_subset(&filter.tags) && (!all.untagged || filter.untagged);
         bar = bar.push(tip(
             s,
-            chip(s, "All".into(), false, change(v::tags_select_all(&counts))),
+            checkbox(s, selected)
+                .label("All")
+                .on_toggle(move |checked| {
+                    change(if checked {
+                        all.clone()
+                    } else {
+                        v::tags_select_none(filter)
+                    })
+                }),
             "Pick every tag here (and Untagged), then click off the ones you don't want",
         ));
         let clear = mini(s, "None").style(chip_skin(s, ButtonKind::Normal));
@@ -248,11 +325,10 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
         if !next.tags.remove(tag) {
             next.tags.insert(tag.clone());
         }
-        bar = bar.push(counted_chip(
+        bar = bar.push(tag_choice(
             s,
             tag,
             *count,
-            false,
             filter.tags.contains(tag),
             change(next),
         ));
@@ -270,11 +346,10 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
         next.untagged = !next.untagged;
         bar = bar.push(tip(
             s,
-            counted_chip(
+            tag_choice(
                 s,
                 "Untagged",
                 counts.untagged,
-                true,
                 filter.untagged,
                 change(next),
             ),

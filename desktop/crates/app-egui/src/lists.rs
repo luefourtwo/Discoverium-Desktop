@@ -79,8 +79,16 @@ impl DiscoveriumApp {
                 return;
             }
             ui.label(look::muted(&c, "Select"));
-            if look::mini(ui, true, "All").clicked() {
-                self.sel_apps = shown.iter().map(|&i| id_of(&snap.apps[i])).collect();
+            let eligible = shown.len();
+            let mut all_selected = eligible != 0 && n == eligible;
+            if ui.add_enabled_ui(eligible != 0, |ui| look::checkbox(ui, &c, &mut all_selected, "All")).inner.changed() {
+                for key in shown.iter().map(|&i| id_of(&snap.apps[i])) {
+                    if all_selected {
+                        self.sel_apps.insert(key);
+                    } else {
+                        self.sel_apps.remove(&key);
+                    }
+                }
             }
             if look::mini(ui, true, "None").clicked() {
                 self.sel_apps.clear();
@@ -148,7 +156,7 @@ impl DiscoveriumApp {
                     let mut m: f32 = 0.0;
                     m = m.max(cell(ui, ck, h, false, |ui| {
                         let mut picked = self.sel_apps.contains(&key);
-                        if ui.checkbox(&mut picked, "").changed() {
+                        if look::checkbox(ui, &c, &mut picked, "").changed() {
                             if picked {
                                 self.sel_apps.insert(key.clone());
                             } else {
@@ -173,19 +181,31 @@ impl DiscoveriumApp {
                     m = m.max(cell(ui, inst, h, false, |ui| {
                         ui.label(app.installed_version.as_deref().unwrap_or("—"));
                         if app.held {
-                            look::badge(ui, &c, true, "held").on_hover_text("Held at this version: updates are hidden until you release it");
+                            look::badge(ui, &c, look::Badge::Neutral, "held").on_hover_text("Held at this version: updates are hidden until you release it");
                         }
                     }));
-                    m = m.max(cell(ui, latest, h, false, |ui| {
+                    m = m.max(wrap_cell(ui, latest, h, |ui| {
                         if has_update(app) {
                             ui.label(RichText::new(&app.latest_version).color(c.accent_text));
-                            look::badge(ui, &c, false, "update");
+                            look::badge(ui, &c, look::Badge::Update, "update");
                         } else {
                             ui.label(if app.latest_version.is_empty() { "…" } else { &app.latest_version });
+                            if app.last_check_error.is_none() && app.installed_version.as_deref() == Some(app.latest_version.as_str())
+                                && !app.latest_version.is_empty()
+                            {
+                                look::badge(ui, &c, look::Badge::Current, "up to date");
+                            }
+                        }
+                        if let Some(error) = &app.last_check_error {
+                            look::badge(ui, &c, look::Badge::Failed, "check failed").on_hover_text(error);
                         }
                         if show_indicator && reports[i].has_issues() {
                             let tip = format!("{}\n(click for Settings › Update health)", reports[i].labels.join("\n"));
-                            if look::badge(ui, &c, true, "health").interact(egui::Sense::click()).on_hover_text(tip).clicked() {
+                            let response = look::badge(ui, &c, look::Badge::Failed, "health")
+                                .interact(egui::Sense::click()).on_hover_text(tip);
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Update health"));
+                            look::focus_ring(ui, &response, c.chip_radius(), c.focus());
+                            if response.clicked() {
                                 self.go_settings("health");
                             }
                         }
@@ -232,12 +252,13 @@ impl DiscoveriumApp {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label("Platform");
             let before = self.platform;
-            egui::ComboBox::from_id_salt("platform").selected_text(view::os_label(self.platform)).show_ui(ui, |ui| {
+            look::dropdown(&c, "platform", view::os_label(self.platform)).show_ui(ui, |ui| {
                 for os in Os::all() {
                     ui.selectable_value(&mut self.platform, os, view::os_label(os));
                 }
             });
-            let r = list_field(ui, &c, &mut self.query, "Search apps…", 320.0);
+            let r = look::field(ui, &c, &mut self.query, "Search apps…", c.scale.pad * 20.0, c.scale.control, true);
+            look::search_icon(&mut self.icons, ui, &c, r.rect);
             if r.changed() || before != self.platform {
                 self.sel_entries.clear();
             }
@@ -269,8 +290,16 @@ impl DiscoveriumApp {
         ui.horizontal(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(look::muted(&c, "Select"));
-            if look::mini(ui, true, "All").clicked() {
-                self.sel_entries = shown.iter().filter(|&&i| !tracked[i]).map(|&i| results[i].name.clone()).collect();
+            let eligible = shown.iter().filter(|&&i| !tracked[i]).count();
+            let mut all_selected = eligible != 0 && chosen.len() == eligible;
+            if ui.add_enabled_ui(eligible != 0, |ui| look::checkbox(ui, &c, &mut all_selected, "All")).inner.changed() {
+                for key in shown.iter().filter(|&&i| !tracked[i]).map(|&i| results[i].name.clone()) {
+                    if all_selected {
+                        self.sel_entries.insert(key);
+                    } else {
+                        self.sel_entries.remove(&key);
+                    }
+                }
             }
             if look::mini(ui, true, "None").clicked() {
                 self.sel_entries.clear();
@@ -301,7 +330,7 @@ impl DiscoveriumApp {
                     ui.horizontal(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         let mut picked = tracked[i] || picked_now;
-                        let r = ui.add_enabled(!tracked[i], egui::Checkbox::without_text(&mut picked)).on_hover_text(if tracked[i] { "Already tracked" } else { "Select" });
+                        let r = ui.add_enabled_ui(!tracked[i], |ui| look::checkbox(ui, &c, &mut picked, "")).inner.on_hover_text(if tracked[i] { "Already tracked" } else { "Select" });
                         if r.changed() {
                             if picked {
                                 self.sel_entries.insert(entry.name.clone());
@@ -385,7 +414,8 @@ impl DiscoveriumApp {
                     }
                 }
             }
-            list_field(ui, &c, &mut self.installed_query, "Filter installed programs…", 280.0);
+            let r = look::field(ui, &c, &mut self.installed_query, "Filter installed programs…", c.scale.pad * 17.5, c.scale.control, true);
+            look::search_icon(&mut self.icons, ui, &c, r.rect);
             ui.label(look::muted(&c, format!("{} programs", shown.len())));
             let add = if c.style.key == "material" { look::primary(ui, &c, true, "+ Add program") } else { ui.button("+ Add program") };
             if add.on_hover_text("Add a program the scan missed (portable apps, programs without an uninstall entry)").clicked() {
@@ -420,8 +450,16 @@ impl DiscoveriumApp {
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label(look::muted(&c, "Select"));
-            if look::mini(ui, true, "All").clicked() {
-                self.sel_progs = shown.iter().map(|&i| all[i].program.key.clone()).collect();
+            let eligible = shown.len();
+            let mut all_selected = eligible != 0 && n == eligible;
+            if ui.add_enabled_ui(eligible != 0, |ui| look::checkbox(ui, &c, &mut all_selected, "All")).inner.changed() {
+                for key in shown.iter().map(|&i| all[i].program.key.clone()) {
+                    if all_selected {
+                        self.sel_progs.insert(key);
+                    } else {
+                        self.sel_progs.remove(&key);
+                    }
+                }
             }
             if look::mini(ui, true, "None").clicked() {
                 self.sel_progs.clear();
@@ -443,7 +481,7 @@ impl DiscoveriumApp {
                 {
                     self.backend.find_repos_with(Some(chosen.clone()), self.find_all);
                 }
-                ui.checkbox(&mut self.find_all, "Include all")
+                look::checkbox(ui, &c, &mut self.find_all, "Include all")
                     .on_hover_text("Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)");
             });
             ui.end_row();
@@ -487,7 +525,7 @@ impl DiscoveriumApp {
                     let mut m: f32 = 0.0;
                     m = m.max(cell(ui, ck, h, false, |ui| {
                         let mut picked = self.sel_progs.contains(&key);
-                        if ui.checkbox(&mut picked, "").changed() {
+                        if look::checkbox(ui, &c, &mut picked, "").changed() {
                             if picked {
                                 self.sel_progs.insert(key.clone());
                             } else {
@@ -505,7 +543,7 @@ impl DiscoveriumApp {
                                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                                 ui.label(row_name(&c, &r.program.name));
                                 if r.manual {
-                                    look::badge(ui, &c, false, "manual");
+                                    look::badge(ui, &c, look::Badge::Neutral, "manual");
                                 }
                             });
                             ui.label(row_support(&c, r.program.publisher.as_deref().unwrap_or("")));
@@ -548,7 +586,7 @@ impl DiscoveriumApp {
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                                         ui.label(RichText::new(&s.url).size(c.scale.font_small));
                                         if s.likely_official {
-                                            look::badge(ui, &c, false, "likely official");
+                                            look::badge(ui, &c, look::Badge::Neutral, "likely official");
                                         }
                                         if !tracked(&s.url) && look::mini(ui, true, "Track").clicked() {
                                             self.backend.link_installed(&key, &s.url);

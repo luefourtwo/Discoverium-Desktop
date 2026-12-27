@@ -134,6 +134,19 @@ fn app_row(
         update: has_update(a),
         held: a.held,
         health_tip: SharedString::default(),
+        check_failure: a
+            .last_check_error
+            .as_deref()
+            .unwrap_or(if a.consecutive_failed_checks > 0 {
+                "Update check failed"
+            } else {
+                ""
+            })
+            .into(),
+        current: !a.latest_version.is_empty()
+            && a.installed_version.as_deref().is_some_and(|installed| {
+                discoverium_core::service::same_release(installed, &a.latest_version)
+            }),
         focused: false,
         can_download: a.latest_asset.is_some(),
         has_icon: icon.is_some(),

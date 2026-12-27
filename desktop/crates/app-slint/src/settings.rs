@@ -214,7 +214,15 @@ pub(super) fn appearance(
     style.set_radius_chip(spec.radius_chip);
     style.set_pill_buttons(spec.pill_buttons);
     style.set_button_border(spec.button_border);
-    style.set_switches(spec.switches);
+    let colors = look.color_use;
+    style.set_contrast(look.theme == "contrast");
+    style.set_danger_border(color(p.danger_border));
+    style.set_color_switch_off(colors.controls);
+    style.set_color_icons(colors.icons);
+    style.set_color_badges(colors.status);
+    style.set_color_tags(colors.status);
+    style.set_color_danger(colors.controls);
+    style.set_color_header(colors.header);
     style.set_nav_pill(spec.nav_pill);
     style.set_shadow(if material || liquid || redmond {
         0.0
@@ -232,6 +240,27 @@ pub(super) fn appearance(
     backdrop.sync(ui);
     let data = ui.global::<SettingsData>();
     data.set_style_key(spec.key.into());
+    data.set_color_mode(look.color.into());
+    let saved = view::color_use(&snap.ui);
+    let custom = view::color_mode(&snap.ui) == "custom";
+    let rows = data.get_color_elements();
+    if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
+        update_rows(
+            rows,
+            view::COLOR_ELEMENTS
+                .iter()
+                .map(|&(key, label, note)| Choice {
+                    key: key.into(),
+                    label: label.into(),
+                    note: note.into(),
+                    checked: saved.get(key),
+                    // Under Minimal or Vibrant the switches show the preset.
+                    enabled: custom,
+                    ..Default::default()
+                })
+                .collect(),
+        );
+    }
     data.set_theme(
         view::THEMES
             .iter()
@@ -297,12 +326,13 @@ pub(super) fn appearance(
             group: match s.key {
                 "updates" => "Updates",
                 "sources" => "Accounts",
-                "appearance" => "Personalisation",
+                "appearance" => "Personalization",
                 "about" => "Discoverium",
                 _ => "",
             }
             .into(),
             icon: icon(s.icon, "#ffffff"),
+            key: s.key.into(),
             count: if s.key == "health" { flagged } else { 0 },
         })
         .collect();
@@ -333,6 +363,8 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
             let current = view::health_number(&snap.ui, c);
             Choice {
                 key: c.global.into(),
+                note: Default::default(),
+                enabled: true,
                 label: c.label.into(),
                 checked: c.options.is_empty() && view::health_bool(&snap.ui, c),
                 choices: model(
@@ -356,7 +388,10 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
             ..Default::default()
         });
     }
-    data.set_checks(model(checks));
+    let rows = data.get_checks();
+    if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
+        update_rows(rows, checks);
+    }
     let mut flagged = Vec::new();
     let mut ignored = Vec::new();
     for (key, a) in snap.apps.iter().enumerate() {
@@ -434,6 +469,19 @@ pub(super) fn wire(
 ) {
     let data = ui.global::<SettingsData>();
     let style = ui.global::<Style>();
+    style.on_category_color(|id, dark| {
+        view::category_hue(id.as_str())
+            .map(|hue| color(&view::hue_color(hue, dark)))
+            .unwrap_or_default()
+    });
+    style.on_tag_color(|tag, dark| color(&view::hue_color(view::tag_hue(tag.as_str()), dark)));
+    style.on_tag_fill(|tag, dark| color(&view::hue_fill(view::tag_hue(tag.as_str()), dark)));
+    style.set_preview_icons(model(
+        ["update", "health", "palette"]
+            .into_iter()
+            .map(|name| icon(name, "#ffffff"))
+            .collect(),
+    ));
     style.set_nav_icons(model(
         ["apps", "search", "installed", "settings"]
             .into_iter()
@@ -486,6 +534,7 @@ pub(super) fn wire(
             })
             .collect(),
     ));
+    data.set_checks(model(Vec::<Choice>::new()));
     data.set_tokens(model(Vec::new()));
     data.set_sections(model(Vec::new()));
     let messages = Rc::new(VecModel::from(vec![
@@ -494,6 +543,28 @@ pub(super) fn wire(
     ]));
     data.set_token_messages(ModelRc::from(messages.clone()));
     ui.set_narrow_width(view::SETTINGS_NARROW_PX);
+    data.set_color_heading(view::COLOR_HEADING.into());
+    data.set_color_use_heading(view::COLOR_USE_HEADING.into());
+    data.set_color_elements(model(Vec::<Choice>::new()));
+    data.set_colors(model(
+        view::COLORS
+            .iter()
+            .map(|item| StyleItem {
+                key: item.key.into(),
+                name: item.name.into(),
+                note: item.note.into(),
+            })
+            .collect(),
+    ));
+    let b = backend.clone();
+    data.on_color_preset(move |mode| {
+        let snap = b.snapshot();
+        b.set_ui(view::color_choose(&snap.ui, mode.as_str()));
+    });
+    let b = backend.clone();
+    data.on_color_toggle(move |key, checked| {
+        b.set_ui([(key.to_string(), if checked { true.into() } else { Default::default() })].into_iter().collect());
+    });
     data.set_style_heading(view::STYLE_HEADING.into());
     data.set_style_note(view::STYLE_NOTE.into());
     data.set_styles(model(

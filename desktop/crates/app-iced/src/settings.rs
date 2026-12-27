@@ -173,7 +173,18 @@ pub fn glyph(s: &State, name: &str, color: &str, size: u32) -> Element<'static, 
         return image(handle.clone()).width(size).height(size).into();
     }
     // Iced's SVG feature needs uncached dependencies. Rasterize the shared paths at 3x.
-    let svg = shared::icon_svg(name, color);
+    let path = match name {
+        "dropdown-triangle" => Some("M4 8h16l-8 9z"),
+        "dropdown-chevron" => Some("M3 8l2-2 7 7 7-7 2 2-9 9z"),
+        "dropdown-double" => {
+            Some("M6 9l6-6 6 6-1.5 1.5L12 6l-4.5 4.5z M6 15l1.5-1.5L12 18l4.5-4.5L18 15l-6 6z")
+        }
+        "dropdown-narrow" => Some("M5 9l1.5-1.5 5.5 5.5 5.5-5.5L19 9l-7 7z"),
+        _ => None,
+    };
+    let svg = path.map_or_else(|| shared::icon_svg(name, color), |d| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="{color}" d="{d}"/></svg>"#)
+    });
     let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
         .expect("shared Material icon");
     let mut pixmap = resvg::tiny_skia::Pixmap::new(72, 72).expect("24px Material icon at 3x");
@@ -228,7 +239,7 @@ pub fn view(s: &State) -> Element<'_, Message> {
     if !collapsed {
         pane = pane.push(
             container(
-                look::small_input(s, "Search settings", &s.settings_query)
+                look::search_input(s, "Search settings", &s.settings_query, true)
                     .on_input(Message::SettingsQuery),
             )
             .padding(iced::Padding::default().bottom(scale.gap)),
@@ -239,7 +250,7 @@ pub fn view(s: &State) -> Element<'_, Message> {
         let group = match section.key {
             "updates" | "health" => "Updates",
             "sources" => "Accounts",
-            "appearance" => "Personalisation",
+            "appearance" => "Personalization",
             _ => "Discoverium",
         };
         if !collapsed && group != previous_group {
@@ -255,18 +266,16 @@ pub fn view(s: &State) -> Element<'_, Message> {
         }
 
         let active = current == section.key;
-        let (mut fill, mut icon_ink, radius) = look::nav_indicator(s, active);
+        let (mut fill, _, radius) = look::nav_indicator(s, active);
         let mut ink = s.look.palette.text;
-        if active && look::liquid(s) {
+        if active && look::liquid(s) && !s.look.color_use.icons {
             fill = color(&s.look.accent);
             ink = s.look.on_accent;
-            icon_ink = ink;
         } else if active && look::material(s) {
             ink = &s.look.roles.on_secondary_container;
-        } else {
-            icon_ink = &s.look.accent_text;
         }
-        let icon = glyph(s, section.icon, icon_ink, scale.icon as u32);
+        let icon_ink = look::category_ink(s, section.key);
+        let icon = glyph(s, section.icon, &icon_ink, scale.icon as u32);
         let count = (section.key == "health" && !flagged.is_empty()).then_some(flagged.len());
         let icon = if let Some(count) = count {
             stack![
@@ -307,28 +316,26 @@ pub fn view(s: &State) -> Element<'_, Message> {
     } else {
         "Icons only"
     };
-    let toggle = tip(
+    let switch = look::switch(
         s,
-        pane_button(
-            s,
-            container(glyph(
-                s,
-                if collapsed { "expand" } else { "collapse" },
-                &s.look.accent_text,
-                scale.icon as u32,
-            ))
-            .center_x(scale.icon_large + scale.gap)
-            .into(),
-            (!collapsed).then_some("Icons only"),
-            false,
-            Color::TRANSPARENT,
-            s.look.palette.muted,
-            look::button_radius(s.look.style),
-        )
-        .on_press_maybe((!narrow).then_some(Message::SetUi(
+        collapsed,
+        (!narrow).then_some(Message::SetUi(
             "settings_collapsed",
             if collapsed { Value::Null } else { true.into() },
-        ))),
+        )),
+    );
+    let toggle = tip(
+        s,
+        container(if collapsed {
+            switch
+        } else {
+            row![switch, text(s, "Icons only")]
+                .spacing(scale.gap)
+                .align_y(iced::Center)
+                .into()
+        })
+        .center_y(scale.pane_item)
+        .padding([0.0, scale.gap / 2.0]),
         help,
     );
     let sidebar = column![scrollable(pane).height(Fill), toggle].padding([0.0, inset]);
@@ -560,6 +567,7 @@ fn health_settings<'a>(
                         "Hide these warnings until the latest version changes"
                     ),
                     button(s, text(s, "Ignore permanently"))
+                        .style(button_skin(s, ButtonKind::Danger))
                         .on_press(Message::HealthIgnore(vec![id], HealthIgnore::Always)),
                 ]
                 .spacing(gap)
@@ -798,11 +806,11 @@ fn appearance(s: &State) -> Element<'_, Message> {
             s,
             active_accent,
             custom,
-            "Pick any colour",
+            "Pick any color",
             Message::Source(SourceMessage::AccentPicker),
         ))
         .push(
-            button(s, text(s, "Reset to the theme's colour")).on_press_maybe(
+            button(s, text(s, "Reset to the theme's color")).on_press_maybe(
                 s.snap
                     .ui
                     .contains_key("accent")
@@ -813,15 +821,17 @@ fn appearance(s: &State) -> Element<'_, Message> {
         heading(s, shared::STYLE_HEADING),
         styles.wrap(),
         muted(s, shared::STYLE_NOTE).size(s.look.scale.font_small),
+        colors(s),
+        appearance_preview(s),
         heading(s, "Theme"),
         themes.wrap(),
-        heading(s, "Accent colour"),
+        heading(s, "Accent color"),
         accents.wrap()
     ]
     .spacing(gap);
     if s.settings.picker {
         let accent = saved.unwrap_or(&s.look.accent);
-        let (r, g, b) = shared::parse_hex(accent).expect("validated accent colour");
+        let (r, g, b) = shared::parse_hex(accent).expect("validated accent color");
         let components = [r, g, b];
         let mut picker = column![muted(s, accent)].spacing(gap);
         for (i, (label, value)) in ["Red", "Green", "Blue"]
@@ -858,10 +868,118 @@ fn appearance(s: &State) -> Element<'_, Message> {
         }
         body = body.push(panel(s, picker, false));
     }
-    body.push(muted(s, "Text on accent-coloured buttons switches between black and white, whichever is easier to read."))
+    body.push(muted(s, "Text on accent-colored buttons switches between black and white, whichever is easier to read."))
         .push(heading(s, "Layout"))
         .push(setting_row(s, "Compact: smaller spacing and icons, more rows on screen",
             setting_toggle(s, s.look.compact, |on| Message::SetUi("compact", on.into()))))
+        .into()
+}
+
+fn colors(s: &State) -> Element<'_, Message> {
+    let scale = s.look.scale;
+    let mode = s.look.color;
+    let cards = row(shared::COLORS.map(|choice| {
+        let content = column![bold(s, choice.name), muted(s, choice.note)].spacing(scale.gap / 2.0);
+        choice_card(s, content, mode == choice.key)
+            .width(scale.pane * 0.73)
+            .on_press(Message::ColorPreset(choice.key))
+            .into()
+    }))
+    .spacing(scale.gap)
+    .wrap();
+    let use_color = shared::color_use(&s.snap.ui);
+    let custom = mode == "custom";
+    let mut switches = column![];
+    for (i, (key, name, note)) in shared::COLOR_ELEMENTS.into_iter().enumerate() {
+        if i > 0 {
+            switches = switches.push(look::hairline(s, scale.pad as u16));
+        }
+        let checked = use_color.get(key);
+        // Under Minimal or Vibrant the switches show the preset and can't change.
+        let control = look::switch(s, checked, custom.then_some(Message::ColorElement(key, !checked)));
+        let label = column![text(s, name), muted(s, note)].spacing(2).width(Fill);
+        let line = row![label, control].spacing(scale.gap).align_y(iced::Center).padding([scale.gap, scale.pad]);
+        switches = switches.push(line);
+    }
+    column![
+        heading(s, shared::COLOR_HEADING),
+        cards,
+        heading(s, shared::COLOR_USE_HEADING),
+        muted(s, if custom { "Each switch is saved as you change it." } else { "Pick Custom to choose each one." }),
+        look::card(s, switches),
+    ]
+    .spacing(scale.gap)
+    .into()
+}
+
+fn appearance_preview(s: &State) -> Element<'_, Message> {
+    use look::{status_badge, BadgeKind};
+    let scale = s.look.scale;
+    let sample = |label, kind| {
+        button(s, text(s, label))
+            .style(button_skin(s, kind))
+            .on_press(Message::Preview)
+    };
+    let checked = |selected, label| {
+        checkbox(s, selected)
+            .label(label)
+            .on_toggle(|_| Message::Preview)
+    };
+    let toggle = |checked, label| {
+        row![look::switch(s, checked, None), text(s, label)]
+            .align_y(iced::Center)
+            .spacing(scale.gap)
+    };
+    let icon = |id, name| glyph(s, name, &look::category_ink(s, id), scale.icon as u32);
+    let field_width = scale.pane * 0.75;
+    let demo = column![
+        heading(s, "Preview"),
+        row![
+            sample("Primary", ButtonKind::Primary),
+            sample("Secondary", ButtonKind::Normal),
+            sample("Remove", ButtonKind::Danger),
+            mini(s, "Small").on_press(Message::Preview),
+            button(s, text(s, "Disabled")),
+        ]
+        .spacing(scale.gap)
+        .wrap(),
+        row![
+            toggle(true, "On"),
+            toggle(false, "Off"),
+            checked(true, "Selected"),
+            checked(false, "Not selected"),
+            pick_list(s, ["Dropdown", "Second"], Some("Dropdown"), |_| {
+                Message::Preview
+            }),
+        ]
+        .spacing(scale.gap)
+        .align_y(iced::Center)
+        .wrap(),
+        row![
+            text_input(s, "Text field", "").width(field_width),
+            look::search_input(s, "Search", "", false).width(field_width),
+        ]
+        .spacing(scale.gap)
+        .wrap(),
+        row![
+            look::tag_sample(s, "games"),
+            look::tag_sample(s, "media"),
+            look::tag_sample(s, "utilities"),
+            status_badge(s, "update", BadgeKind::Update),
+            status_badge(s, "up to date", BadgeKind::Current),
+            status_badge(s, "check failed", BadgeKind::Failed),
+            icon("updates", "update"),
+            icon("health", "health"),
+            icon("appearance", "palette"),
+        ]
+        .spacing(scale.gap)
+        .align_y(iced::Center)
+        .wrap(),
+        filters::preview_show(s),
+    ]
+    .spacing(scale.gap);
+    look::card(s, controls::preview(demo))
+        .padding(scale.pad)
         .into()
 }
 
@@ -960,7 +1078,7 @@ fn setting_line<'a>(
 ) -> Element<'a, Message> {
     let scale = s.look.scale;
     row![
-        space::horizontal().width(0).height(scale.row.max(48.0)),
+        space::horizontal().width(0).height(scale.row),
         text(s, label).width(Fill),
         control,
     ]
