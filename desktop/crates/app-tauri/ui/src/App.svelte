@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { emptyFilter, filterActive, groupFor, matches, selectAll, selectNone, tagCounts, toggleTag, toggleUntagged, visibleTags } from "./filters.js";
   import { onMount, tick } from "svelte";
+  import Select from "./Select.svelte";
 
   // Send uncaught UI errors to the app's log (logs/ui-errors.log).
   const logError = (what, err) =>
@@ -195,6 +196,33 @@
   // macOS-style Settings sidebar: a search field and group labels (shown
   // only under that style; the search filters the categories).
   let setQuery = $state("");
+  // Tooltips drawn by the app in each style. An element's title moves to
+  // data-tip (so Windows doesn't draw its own) and stays its accessible
+  // description through aria-description.
+  let tip = $state(null);
+  let tipTimer = 0;
+  function tipFor(el) {
+    const t = el?.closest?.("[title], [data-tip]");
+    if (!t) return null;
+    if (t.hasAttribute("title")) {
+      const v = t.getAttribute("title");
+      t.removeAttribute("title");
+      if (v) { t.dataset.tip = v; if (!t.hasAttribute("aria-label")) t.setAttribute("aria-description", v); } else delete t.dataset.tip;
+    }
+    return t.dataset.tip ? t : null;
+  }
+  function tipShow(e) {
+    const t = tipFor(e.target);
+    clearTimeout(tipTimer);
+    if (!t) { tip = null; return; }
+    tipTimer = setTimeout(() => {
+      const r = t.getBoundingClientRect();
+      const x = Math.min(Math.max(8, r.left), window.innerWidth - 330);
+      const y = r.bottom + 6 + 60 > window.innerHeight ? r.top - 6 - 40 : r.bottom + 6;
+      tip = { text: t.dataset.tip, x, y };
+    }, e.type === "focusin" ? 300 : 600);
+  }
+  function tipHide() { clearTimeout(tipTimer); tip = null; }
   // A tag's hue under Vibrant: FNV-1a of the lower-cased name, as the core's tag_hue.
   const tagHue = (t) => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(String(t).toLowerCase())) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h % 360; };
   const SET_GROUPS = { updates: "Updates", sources: "Accounts", appearance: "Personalisation", about: "Discoverium" };
@@ -509,7 +537,7 @@
   </div>
 {/snippet}
 
-<svelte:window bind:innerWidth={winWidth} />
+<svelte:window bind:innerWidth={winWidth} onpointerover={tipShow} onfocusin={tipShow} onpointerdown={tipHide} onscroll={tipHide} onkeydown={(e) => e.key === "Escape" && tipHide()} />
 
 <main>
   <header>
@@ -773,9 +801,8 @@
             {#each HEALTH_CHECKS as [key, def, , text, opts, unit] (key)}
               <label>{text}
                 {#if opts}
-                  <select value={String(healthGlobal(key, def))} onchange={(e) => setUi({ [key]: Number(e.currentTarget.value) })}>
-                    {#each opts as n (n)}<option value={String(n)}>{healthUnit(n, unit)}</option>{/each}
-                  </select>
+                  <Select label={text} value={String(healthGlobal(key, def))} options={opts.map((n) => ({ value: String(n), label: healthUnit(n, unit) }))}
+                    onchange={(v) => setUi({ [key]: Number(v) })} />
                 {:else}
                   <input type="checkbox" checked={!!healthGlobal(key, def)} onchange={(e) => setUi({ [key]: e.currentTarget.checked })} />
                 {/if}
@@ -889,7 +916,7 @@
               <label class="pvsw"><input type="checkbox" class="sw" tabindex="-1" /> Off</label>
               <label class="pvck"><input type="checkbox" class="box" checked tabindex="-1" /> Selected</label>
               <label class="pvck"><input type="checkbox" class="box" tabindex="-1" /> Not selected</label>
-              <select tabindex="-1"><option>Dropdown</option><option>Second</option></select>
+              <Select tabindex={-1} value="a" options={[{ value: "a", label: "Dropdown" }, { value: "b", label: "Second" }]} />
             </div>
             <div class="pvrow">
               <input placeholder="Text field" tabindex="-1" />
@@ -939,9 +966,8 @@
       {:else}
         <div class="toolbar">
           <label>Platform
-            <select bind:value={platform} onchange={() => { selEntries = {}; runSearch(); }}>
-              {#each PLATFORMS as [v, l]}<option value={v}>{l}</option>{/each}
-            </select>
+            <Select label="Platform" value={platform} options={PLATFORMS.map(([v, l]) => ({ value: v, label: l }))}
+              onchange={(v) => { platform = v; selEntries = {}; runSearch(); }} />
           </label>
           <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
@@ -1016,12 +1042,10 @@
               {@const cur = detail.settings?.[over] ?? ""}
               {@const g = healthGlobal(key, def)}
               <label>{text}
-                <select value={String(cur)} onchange={(e) => setAppSetting(detail, over, e.currentTarget.value || null)}>
-                  <option value="">Use global ({opts ? healthUnit(g, unit) : g ? "on" : "off"})</option>
-                  <option value="off">Off</option>
-                  {#if opts}{#each opts.filter((n) => n > 0) as n (n)}<option value={String(n)}>{healthUnit(n, unit)}</option>{/each}
-                  {:else}<option value="on">On</option>{/if}
-                </select>
+                <Select label={text} value={String(cur)}
+                  options={[{ value: "", label: `Use global (${opts ? healthUnit(g, unit) : g ? "on" : "off"})` }, { value: "off", label: "Off" },
+                    ...(opts ? opts.filter((n) => n > 0).map((n) => ({ value: String(n), label: healthUnit(n, unit) })) : [{ value: "on", label: "On" }])]}
+                  onchange={(v) => setAppSetting(detail, over, v || null)} />
               </label>
             {/each}
           </details>
@@ -1098,6 +1122,7 @@
     <!-- Material 3's floating action button: jumps to the add field. -->
     <button class="fab" aria-label="Add app" title="Add an app from its project URL" onclick={() => { const f = document.getElementById("addurl"); f?.focus(); f?.scrollIntoView({ block: "center" }); }}>{@render matIcon("add")}<span>Add app</span></button>
   {/if}
+  {#if tip}<div class="tip" role="tooltip" id="apptip" style="left:{tip.x}px; top:{tip.y}px">{tip.text}</div>{/if}
   <footer>{#if snap.busy > 0}<span class="spin"></span>{/if}{snap.status}</footer>
 </main>
 
@@ -1593,4 +1618,56 @@
   :global([data-c-header="on"]) h1 { margin: 0; padding: 0 var(--pad, 16px); align-self: stretch; display: flex; align-items: center;
     background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); }
   :global([data-c-header="on"]) .tabs { background: linear-gradient(color-mix(in srgb, var(--accent) 18%, var(--surface)) var(--bar, 56px), var(--surface) var(--bar, 56px)); }
+
+  /* App-drawn dropdowns (Select.svelte) and tooltips: each style its own
+     look, the same sizes (field --ctl high, list items --ctl high). */
+  :global(.select) { position: relative; display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
+    height: var(--ctl, 36px); min-height: var(--ctl, 36px); min-width: 140px; padding: 0 32px 0 12px !important; box-sizing: border-box; text-align: left;
+    background: var(--input); color: var(--text); border: 1px solid var(--border); border-radius: var(--r, 6px); font-size: var(--fs, 14px); font-weight: 400; }
+  :global(.select .selchev) { position: absolute; right: 10px; top: 50%; width: 12px; height: 12px; transform: translateY(-50%); background: no-repeat center / 12px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.6'/%3E%3C/svg%3E"); }
+  :global(.select.open .selchev) { transform: translateY(-50%) rotate(180deg); }
+  :global(.selmenu) { position: fixed; z-index: 60; list-style: none; margin: 0; padding: 4px; box-sizing: border-box; max-height: 320px; overflow: auto;
+    background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-card, 8px); box-shadow: 0 8px 24px rgba(0,0,0,.28);
+    font-size: var(--fs, 14px); outline: none; }
+  :global(.selmenu li) { display: flex; align-items: center; gap: 8px; height: var(--ctl, 36px); padding: 0 12px; border-radius: var(--r, 6px); cursor: pointer; white-space: nowrap; position: relative; }
+  :global(.selmenu li.active) { background: var(--btn-hover); }
+  :global(.selmenu li[aria-selected="true"]) { font-weight: 600; color: var(--accent-text); }
+  :global(.selmenu .selmark) { display: none; width: 14px; flex: none; }
+
+  :global([data-style="material"] .select) { border: 1px solid var(--outline); border-radius: 4px; background: transparent; }
+  :global([data-style="material"] .select:focus-visible), :global([data-style="material"] .select.open) { outline: none; border: 2px solid var(--accent); padding-left: 11px !important; }
+  :global([data-style="material"] .select .selchev) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4h8L6 9z' fill='%23888'/%3E%3C/svg%3E"); }
+  :global([data-style="material"] .selmenu) { background: var(--sc-high); border: 0; border-radius: 4px; padding: 8px 0; box-shadow: 0 2px 6px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2); }
+  :global([data-style="material"] .selmenu li) { border-radius: 0; padding: 0 16px; }
+  :global([data-style="material"] .selmenu li.active) { background: color-mix(in srgb, var(--text) 8%, var(--sc-high)); }
+  :global([data-style="material"] .selmenu li[aria-selected="true"]) { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 500; }
+
+  :global([data-style="liquid"] .select) { border: 0; border-radius: 6px; background: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25); }
+  :global([data-style="liquid"] .select .selchev) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 4.5L6 2l2.5 2.5M3.5 7.5L6 10l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4'/%3E%3C/svg%3E"); }
+  :global([data-style="liquid"] .select.open .selchev) { transform: translateY(-50%); }
+  :global([data-style="liquid"] .selmenu) { background: color-mix(in srgb, var(--raised) 82%, transparent); backdrop-filter: blur(20px) saturate(1.6); border: .5px solid var(--border); border-radius: 10px; padding: 5px; }
+  :global([data-style="liquid"] .selmenu li) { border-radius: 5px; padding: 0 10px 0 6px; }
+  :global([data-style="liquid"] .selmenu li.active) { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="liquid"] .selmenu li[aria-selected="true"]) { font-weight: 400; color: inherit; }
+  :global([data-style="liquid"] .selmenu .selmark) { display: inline-block; }
+  :global([data-style="liquid"] .selmenu li[aria-selected="true"] .selmark::before) { content: "✓"; font-weight: 700; }
+
+  :global([data-style="redmond"] .select) { border: 1px solid var(--line-strong); border-bottom-color: var(--muted); border-radius: 4px; background: var(--btn); }
+  :global([data-style="redmond"] .select .selchev) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%23999' stroke-width='1.2'/%3E%3C/svg%3E"); }
+  :global([data-style="redmond"] .select.open .selchev) { transform: translateY(-50%); }
+  :global([data-style="redmond"] .select:focus-visible) { outline: 2px solid var(--text); outline-offset: 1px; }
+  :global([data-style="redmond"] .selmenu) { border-radius: 8px; border: 1px solid var(--line-strong); background: var(--raised); box-shadow: 0 8px 16px rgba(0,0,0,.26); }
+  :global([data-style="redmond"] .selmenu li) { border-radius: 4px; }
+  :global([data-style="redmond"] .selmenu li.active) { background: color-mix(in srgb, var(--text) 6%, var(--raised)); }
+  :global([data-style="redmond"] .selmenu li[aria-selected="true"]) { background: color-mix(in srgb, var(--text) 8%, var(--raised)); color: var(--text); font-weight: 400; }
+  :global([data-style="redmond"] .selmenu li[aria-selected="true"]::before) { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; border-radius: 2px; background: var(--accent); transform: translateY(-50%); }
+
+  /* Tooltips. */
+  .tip { position: fixed; z-index: 70; max-width: 320px; padding: 6px 10px; pointer-events: none; white-space: pre-line;
+    font-size: var(--fs-s, 12px); line-height: 1.4; background: var(--raised); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+  :global([data-style="material"]) .tip { background: color-mix(in srgb, var(--text) 88%, var(--bg)); color: var(--bg); border: 0; border-radius: 4px; padding: 4px 8px; box-shadow: none; }
+  :global([data-style="liquid"]) .tip { background: color-mix(in srgb, var(--raised) 85%, transparent); backdrop-filter: blur(16px); border: .5px solid var(--border); border-radius: 8px; }
+  :global([data-style="redmond"]) .tip { border-radius: 4px; border-color: var(--line-strong); box-shadow: 0 4px 8px rgba(0,0,0,.2); }
 </style>
