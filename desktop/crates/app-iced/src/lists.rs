@@ -476,7 +476,8 @@ pub(super) fn apps_tab(s: &State) -> Element<'_, Message> {
             body = body.push(table(s, column![headings, rows].spacing(6)));
         }
     }
-    scrollable(body).height(Fill).into()
+    // The scrollbar gets its own gutter instead of covering the right edge.
+    scrollable(body).spacing(4).height(Fill).into()
 }
 
 pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
@@ -580,7 +581,8 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
         cards = cards.push(line);
     }
     body = body.push(selection).push(cards);
-    scrollable(body).height(Fill).into()
+    // The scrollbar gets its own gutter instead of covering the right edge.
+    scrollable(body).spacing(4).height(Fill).into()
 }
 
 const PROGRAM_WIDTH: Length = Length::FillPortion(2);
@@ -959,7 +961,8 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
         let rows = column(shown.map(|p| installed_row(s, p))).spacing(gap);
         body = body.push(table(s, column![headings, rows].spacing(6)));
     }
-    scrollable(body).height(Fill).into()
+    // The scrollbar gets its own gutter instead of covering the right edge.
+    scrollable(body).spacing(4).height(Fill).into()
 }
 
 fn table<'a>(s: &State, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

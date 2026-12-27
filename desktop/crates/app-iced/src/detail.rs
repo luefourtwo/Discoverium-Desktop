@@ -17,7 +17,9 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let mut actions = row![].spacing(gap).align_y(iced::Center);
     if app.latest_asset.is_some() {
         actions = actions.push(
-            button(s, "⬇ Download")
+            // The arrow from Segoe UI Symbol: the default fallback picks the
+            // colour emoji.
+            button(s, row![text("⬇").font(iced::Font::with_name("Segoe UI Symbol")), text("Download")].spacing(4))
                 .style(button_skin(s, ButtonKind::Primary, 6.0))
                 .on_press(Message::Download(id.0.clone(), id.1)),
         );
@@ -26,7 +28,11 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         .push(button(s, "Check").on_press(Message::Check(id.0.clone(), id.1)))
         .push(tip(button(s, "Guess tags").on_press(Message::GuessTags(TagTarget::App { url: id.0.clone(), os: id.1 })),
             "Guess again from the catalog and the repo's GitHub topics; tags you removed stay removed"))
-        .push(chip(s, "Versions".into(), s.detail.versions, Message::ToggleVersions(id.clone())))
+        .push(
+            button(s, "Versions")
+                .style(button_skin(s, if s.detail.versions { ButtonKind::Primary } else { ButtonKind::Normal }, 6.0))
+                .on_press(Message::ToggleVersions(id.clone())),
+        )
         .push(button(s, "Remove").style(button_skin(s, ButtonKind::Danger, 6.0)).on_press(Message::Remove(id.0.clone(), id.1)));
 
     let facts = [
