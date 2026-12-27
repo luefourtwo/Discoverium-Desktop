@@ -1330,6 +1330,10 @@ pub const SETTING_HELP: &[(&str, &str)] = &[
     ("color_status", "Update, up-to-date and failed badges are filled, and each tag gets its own color."),
     ("color_header", "The title bar takes the accent color."),
     ("compact", "Smaller gaps, text and icons, so more fits in the window."),
+    (crate::service::order::SORT_KEY, "The order of the Apps list. Pinned apps always come first."),
+    (crate::service::order::PIN_UPDATES_KEY, "Apps with an update come right after pinned apps, whatever the order."),
+    (crate::service::order::BURY_KEY, "Apps Discoverium has not seen installed go to the end of the list."),
+    (crate::service::order::GROUP_KEY, "The list is split under headings, one per tag (an app's first tag); apps with no tags go under Untagged at the end."),
     (MIN_AGE_HOURS_KEY, "Releases younger than this are not offered yet, so a broken release has time to be replaced. Each app can set its own under Options for this app."),
     (REPO_RENAME_KEY, "Once a day, asks GitHub, GitLab or Codeberg whether a project moved, and offers to follow it. Costs one request per app."),
 ];
@@ -1579,6 +1583,29 @@ pub fn checksum_text(verified: Option<bool>) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn app_options_save_only_changes_and_read_back() {
+        let opt = |k: &str| APP_OPTIONS.iter().find(|o| o.key == k).unwrap();
+        let fallback = opt("fallbackToOlderReleases");
+        assert!(fallback.default_on);
+        assert_eq!(app_option_save(fallback, true, ""), None, "the default is saved as no value");
+        assert_eq!(app_option_save(fallback, false, ""), Some(false.into()));
+        let days = opt("minimumUpdateAgeDays");
+        assert_eq!(app_option_save(days, false, " 3 "), Some(3.into()), "days are a number");
+        assert_eq!(app_option_save(days, false, ""), None);
+        let name = opt("appName");
+        assert_eq!(app_option_save(name, false, "  My app "), Some("My app".into()));
+        let mut saved = BTreeMap::new();
+        assert_eq!(app_option_value(&saved, fallback), (true, String::new()));
+        saved.insert("fallbackToOlderReleases".to_string(), "false".into());
+        saved.insert("minimumUpdateAgeDays".to_string(), 3.into());
+        assert_eq!(app_option_value(&saved, fallback).0, false, "upstream saves some switches as text");
+        assert_eq!(app_option_value(&saved, days).1, "3");
+        let keys: BTreeSet<_> = APP_OPTIONS.iter().map(|o| o.key).collect();
+        assert_eq!(keys.len(), APP_OPTIONS.len(), "keys are unique");
+        assert!(APP_OPTIONS.iter().all(|o| !o.help.is_empty()), "every option has help");
+    }
 
     fn ui(v: serde_json::Value) -> BTreeMap<String, serde_json::Value> {
         serde_json::from_value(v).unwrap()

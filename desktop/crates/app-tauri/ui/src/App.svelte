@@ -448,6 +448,10 @@
   }
 
   onMount(async () => {
+    // A title that changes after the first hover (Pin / Unpin) moves to data-tip
+    // too, so Windows never draws its own tooltip next to the app's.
+    new MutationObserver((ms) => { for (const m of ms) if (m.target.hasAttribute?.("title") && m.target.dataset?.tip !== undefined) tipFor(m.target); })
+      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["title"] });
     platform = await invoke("current_platform");
     hostOs = platform;
     await Promise.all([refresh(), runSearch(), loadInstalled()]);
@@ -644,6 +648,13 @@
               <button disabled={!selectedApps.length} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
               <button class="danger" disabled={!selectedApps.length} onclick={() => (confirmRemove = true)}>Remove selected</button>
               <span class="break"></span>
+              <span class="muted">Mark</span>
+              <button class="mini" disabled={!selectedApps.length} title="Keep the selected apps at the top of the list" onclick={() => bulk("app_action", { apps: selectedIds, action: "pin" })}>Pin</button>
+              <button class="mini" disabled={!selectedApps.length} onclick={() => bulk("app_action", { apps: selectedIds, action: "unpin" })}>Unpin</button>
+              <button class="mini" disabled={!selectedUpdates} title="Count the latest version of each selected app as installed" onclick={() => bulk("app_action", { apps: selectedIds, action: "mark_updated" })}>Mark as updated ({selectedUpdates})</button>
+              <button class="mini" disabled={!selectedApps.length} onclick={() => bulk("app_action", { apps: selectedIds, action: "enable" })}>Turn checks on</button>
+              <button class="mini danger" disabled={!selectedApps.length} title="Skip the selected apps in update checks until you turn them back on" onclick={() => bulk("app_action", { apps: selectedIds, action: "disable" })}>Turn checks off</button>
+              <span class="break"></span>
               <span class="muted">Tags</span>
               <input class="small" placeholder="tag" bind:value={bulkTag} />
               <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
@@ -656,7 +667,10 @@
           <table>
             <thead><tr><th class="ck"></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
             <tbody>
-              {#each shownApps as app (app.url + app.platform)}
+              {#each shownApps as app, i (app.url + app.platform)}
+                {#if app.group && app.group !== shownApps[i - 1]?.group}
+                  <tr class="grouphead"><th colspan="6" scope="rowgroup">{app.group}</th></tr>
+                {/if}
                 <tr class:sel={selected && selected[0] === app.url && selected[1] === app.platform}
                     onclick={() => (selected = [app.url, app.platform])}>
                   <td class="ck" onclick={(e) => e.stopPropagation()}>
@@ -951,6 +965,20 @@
           {#if settingsSection === "appearance"}
           <section class="setsec" id="set-appearance">
             <h3>Appearance</h3>
+          <h4>App list</h4>
+          <div class="healthset">
+            <label><span>Order {@render help("sortColumn")}</span>
+              <Select label="Order" value={ui.sortColumn ?? "nameAuthor"}
+                options={(VIEW?.sorts ?? []).map(([v, l]) => ({ value: v, label: l }))}
+                onchange={(v) => setUi({ sortColumn: v === "nameAuthor" ? null : v })} /></label>
+            <label><span>Direction</span>
+              <Select label="Direction" value={ui.sortOrder ?? "ascending"}
+                options={[{ value: "ascending", label: "Ascending" }, { value: "descending", label: "Descending" }]}
+                onchange={(v) => setUi({ sortOrder: v === "ascending" ? null : v })} /></label>
+          </div>
+          <label class="check"><input type="checkbox" checked={!!ui.pinUpdates} onchange={(e) => setUi({ pinUpdates: e.currentTarget.checked || null })} /> <span>Apps with updates first {@render help("pinUpdates")}</span></label>
+          <label class="check"><input type="checkbox" checked={!!ui.buryNonInstalled} onchange={(e) => setUi({ buryNonInstalled: e.currentTarget.checked || null })} /> <span>Not-installed apps last {@render help("buryNonInstalled")}</span></label>
+          <label class="check"><input type="checkbox" checked={!!ui.groupByCategory} onchange={(e) => setUi({ groupByCategory: e.currentTarget.checked || null })} /> <span>Group by tag {@render help("groupByCategory")}</span></label>
           <h4>{VIEW?.style_heading ?? "Style"}</h4>
           <div class="styles">
             {#each VIEW?.styles ?? [] as st (st.key)}
@@ -1165,13 +1193,13 @@
                     onchange={(v) => setAppSetting(detail, o.key, v === "" ? null : o.key === "minimumUpdateAgeDays" ? Number(v) : v)} />
                 {:else}
                   <input class="optext" spellcheck="false" placeholder={o.placeholder} value={raw == null ? "" : String(raw)}
-                    onchange={(e) => setAppSetting(detail, o.key, e.currentTarget.value.trim() || null)}
+                    oninput={(e) => setAppSetting(detail, o.key, e.currentTarget.value || null)}
                     onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
                 {/if}
               </label>
             {/each}
           {/each}
-          <small class="muted">Text options are saved when you leave the field or press Enter, and used from the next check.</small>
+          <small class="muted">Saved as you change them, and used from the next check.</small>
         </details>
         {#if detail.held}
           <div class="warn">Held at {detail.installed_version ?? "this version"}: no update badge, and "With updates" / "Update selected" skip it.
@@ -1319,6 +1347,7 @@
   .healthrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .healthrow ul, .warn ul { margin: 4px 0; padding-left: 18px; }
   .healthover { margin: 8px 0; }
+  tr.grouphead th { text-align: left; padding: 14px 8px 6px; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); background: transparent; }
   .appopts h4 { margin: 10px 0 2px; }
   .appopts input.optext { width: 13em; min-width: 0; }
   .healthover label { margin: 4px 0; font-size: 0.92em; }

@@ -1,5 +1,6 @@
 use super::*;
 use slint::{Color, ComponentHandle};
+use discoverium_core::service::{self, order};
 
 pub(super) fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows))
@@ -397,6 +398,55 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
         update_rows(rows, checks);
     }
+    // Settings › Updates, Source-specific and Appearance › App list.
+    let ui_bool = |k: &str| snap.ui.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let toggle = |key: &'static str, label: &str| Choice {
+        key: key.into(),
+        label: label.into(),
+        help: view::setting_help(key).into(),
+        checked: ui_bool(key),
+        enabled: true,
+        ..Default::default()
+    };
+    let choice = |key: &'static str, label: &str, labels: Vec<String>, index: usize| Choice {
+        key: key.into(),
+        label: label.into(),
+        help: view::setting_help(key).into(),
+        enabled: true,
+        choices: model(labels.into_iter().map(Into::into).collect()),
+        index: index as i32,
+        ..Default::default()
+    };
+    let hours = snap.ui.get(view::MIN_AGE_HOURS_KEY).and_then(|v| v.as_i64()).unwrap_or(0);
+    let update_prefs = vec![choice(
+        view::MIN_AGE_HOURS_KEY,
+        view::MIN_AGE_HOURS_LABEL,
+        service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| view::min_age_hours_label(*h)).collect(),
+        service::MIN_AGE_HOUR_OPTIONS.iter().position(|h| *h == hours).unwrap_or(0),
+    )];
+    let source_prefs = vec![toggle(view::REPO_RENAME_KEY, view::REPO_RENAME_LABEL)];
+    let (col, desc) = order::sort_choice(snap);
+    let list_prefs = vec![
+        choice(
+            order::SORT_KEY,
+            "Order",
+            order::SORTS.iter().map(|(_, l)| l.to_string()).collect(),
+            order::SORTS.iter().position(|(k, _)| *k == col).unwrap_or(0),
+        ),
+        choice(order::ORDER_KEY, "Direction", vec!["Ascending".into(), "Descending".into()], desc as usize),
+        toggle(order::PIN_UPDATES_KEY, "Apps with updates first"),
+        toggle(order::BURY_KEY, "Not-installed apps last"),
+        toggle(order::GROUP_KEY, "Group by tag"),
+    ];
+    for (rows, new) in [
+        (data.get_update_prefs(), update_prefs),
+        (data.get_source_prefs(), source_prefs),
+        (data.get_list_prefs(), list_prefs),
+    ] {
+        if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
+            update_rows(rows, new);
+        }
+    }
     let mut flagged = Vec::new();
     let mut ignored = Vec::new();
     for (key, a) in snap.apps.iter().enumerate() {
@@ -540,6 +590,21 @@ pub(super) fn wire(
             .collect(),
     ));
     data.set_checks(model(Vec::<Choice>::new()));
+    data.set_update_prefs(model(Vec::<Choice>::new()));
+    data.set_source_prefs(model(Vec::<Choice>::new()));
+    data.set_list_prefs(model(Vec::<Choice>::new()));
+    let b = backend.clone();
+    data.on_pref(move |key, index| {
+        let i = index.max(0) as usize;
+        // Defaults are saved as no value, as in Tauri.
+        let value: service::UiValue = match key.as_str() {
+            view::MIN_AGE_HOURS_KEY => service::MIN_AGE_HOUR_OPTIONS.get(i).filter(|h| **h != 0).map_or(Default::default(), |h| (*h).into()),
+            order::SORT_KEY => order::SORTS.get(i).filter(|(k, _)| *k != "nameAuthor").map_or(Default::default(), |(k, _)| (*k).into()),
+            order::ORDER_KEY => if i == 1 { "descending".into() } else { Default::default() },
+            _ => if i != 0 { true.into() } else { Default::default() },
+        };
+        b.set_ui([(key.to_string(), value)].into());
+    });
     data.set_tokens(model(Vec::new()));
     data.set_sections(model(Vec::new()));
     let messages = Rc::new(VecModel::from(vec![

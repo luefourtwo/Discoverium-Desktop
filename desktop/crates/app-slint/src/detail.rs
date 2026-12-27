@@ -61,6 +61,38 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, selected: Option<&App>) 
     if let Some(rows) = rows.as_any().downcast_ref::<VecModel<Choice>>() {
         update_rows(rows, overrides);
     }
+    data.set_moved_to(app.pending_repo_rename_url.clone().unwrap_or_default().into());
+    data.set_disabled(app.disabled);
+    data.set_skipped(app.skipped_version.clone().unwrap_or_default().into());
+    data.set_pinned(app.pinned);
+    data.set_has_update(discoverium_core::service::has_update(app));
+    data.set_installed_known(app.installed_version.is_some());
+    let mut last = "";
+    let opts: Vec<AppOpt> = view::APP_OPTIONS
+        .iter()
+        .map(|o| {
+            let (on, text) = view::app_option_value(&app.settings, o);
+            let first = o.section != last;
+            last = o.section;
+            AppOpt {
+                key: o.key.into(),
+                section: o.section.into(),
+                label: o.label.into(),
+                kind: o.kind.into(),
+                help: o.help.into(),
+                placeholder: o.placeholder.into(),
+                on,
+                index: o.choices.iter().position(|(v, _)| *v == text).unwrap_or(0) as i32,
+                text: text.into(),
+                choices: model(o.choices.iter().map(|(_, l)| (*l).into()).collect()),
+                first,
+            }
+        })
+        .collect();
+    let rows = data.get_options();
+    if let Some(rows) = rows.as_any().downcast_ref::<VecModel<AppOpt>>() {
+        update_rows(rows, opts);
+    }
     data.set_hold(if app.held {
         view::held_text(app.installed_version.as_deref()).into()
     } else {
@@ -164,6 +196,42 @@ pub(super) fn wire(
 ) {
     let data = ui.global::<DetailData>();
     data.set_overrides(model(Vec::<Choice>::new()));
+    data.set_options(model(Vec::<AppOpt>::new()));
+    data.set_options_heading(view::APP_OPTIONS_HEADING.into());
+    let b = backend.clone();
+    let st = state.clone();
+    data.on_set_option(move |key, on, text| {
+        let Some(id) = st.borrow().selected.clone() else { return };
+        let Some(o) = view::APP_OPTIONS.iter().find(|o| o.key == key.as_str()) else { return };
+        // A choice sends its index as the text.
+        let text = if o.kind == "choice" {
+            text.parse::<usize>().ok().and_then(|i| o.choices.get(i)).map(|(v, _)| v.to_string()).unwrap_or_default()
+        } else {
+            text.to_string()
+        };
+        let value = view::app_option_save(o, on, &text).unwrap_or_default();
+        b.set_app_settings(&[id], &[(key.to_string(), value)].into());
+    });
+    let b = backend.clone();
+    let st = state.clone();
+    data.on_app_action(move |action| {
+        let Some(id) = st.borrow().selected.clone() else { return };
+        use discoverium_core::service::AppAction as A;
+        let a = match action.as_str() {
+            "skip_version" => A::SkipVersion,
+            "unskip_version" => A::UnskipVersion,
+            "mark_updated" => A::MarkUpdated,
+            "reset_install_status" => A::ResetInstallStatus,
+            "disable" => A::Disable,
+            "enable" => A::Enable,
+            "pin" => A::Pin,
+            "unpin" => A::Unpin,
+            "accept_rename" => A::AcceptRename,
+            "dismiss_rename" => A::DismissRename,
+            _ => return,
+        };
+        b.app_action(&[id], a);
+    });
     data.set_installer_tip(view::RUN_INSTALLER_TIP.into());
     data.set_rollback_installer(view::ROLLBACK_INSTALLER.into());
     data.set_rollback_settings(view::ROLLBACK_SETTINGS.into());

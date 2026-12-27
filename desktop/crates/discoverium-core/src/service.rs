@@ -41,7 +41,10 @@ mod library;
 mod source_settings;
 mod versions;
 mod app_options;
+pub mod order;
 pub use app_options::AppAction;
+/// A saved UI value, for front ends that do not depend on serde_json.
+pub use serde_json::Value as UiValue;
 pub use library::{entry_tags, tag_key_app, tag_key_program, ManualProgram, TagTarget};
 use crate::sources::config::{self, Secrets, SourceConfigView};
 use source_settings::proxy_config;

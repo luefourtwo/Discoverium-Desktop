@@ -126,8 +126,10 @@ fn app_row(
         identity: format!("{}:{}", view::os_label(a.platform), a.url).into(),
         tags,
         selected,
-        name: a.name.clone().into(),
-        author: a.author.clone().into(),
+        // A custom name or author (appName / appAuthor) is shown instead.
+        name: a.setting_str("appName").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&a.name).into(),
+        author: a.setting_str("appAuthor").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&a.author).into(),
+        group: SharedString::default(),
         platform: view::os_label(a.platform).into(),
         installed: a.installed_version.clone().unwrap_or_default().into(),
         latest: a.latest_version.clone().into(),
@@ -508,8 +510,9 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = ui.upgrade() else { return };
             let mut st = state.borrow_mut();
-            let snap = st.backend.snapshot();
+            let mut snap = st.backend.snapshot();
             sync_tray(view::close_to_tray(&snap.ui));
+            let app_groups = snap.order_apps();
             st.app_ids = snap.apps.iter().map(app_id).collect();
             let ids: HashSet<_> = st.app_ids.iter().cloned().collect();
             st.selected_apps.retain(|id| ids.contains(id));
@@ -561,7 +564,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         .then_some((i, a, tags))
                 })
                 .enumerate()
-                .map(|(visible_index, (i, a, tags))| {
+                .scan(String::new(), |last_group, (visible_index, (i, a, tags))| {
                     let selected = st.selected_apps.contains(&st.app_ids[i]);
                     let mut tags = tag_chips(tags);
                     if let Some(old) = apps_model.row_data(visible_index) {
@@ -570,6 +573,10 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     }
                     let mut row = app_row(i, a, selected, tags, repo_icon(&a.url));
+                    if *last_group != app_groups[i] {
+                        row.group = app_groups[i].as_str().into();
+                        *last_group = app_groups[i].clone();
+                    }
                     row.focused = st.selected.as_ref() == Some(&st.app_ids[i]);
                     if reports[i].has_issues()
                         && health::global_bool(&snap.ui, health::SHOW_INDICATOR)
@@ -580,7 +587,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         )
                         .into();
                     }
-                    row
+                    Some(row)
                 })
                 .collect::<Vec<_>>();
             let shown = rows.iter().filter(|r| r.selected).count();
@@ -1126,6 +1133,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 AppAction::Check => b.check_many(Some(ids)),
                 AppAction::Update => b.update_many(&ids),
                 AppAction::Download => b.download_many(&ids),
+                AppAction::Pin => b.app_action(&ids, discoverium_core::service::AppAction::Pin),
+                AppAction::Unpin => b.app_action(&ids, discoverium_core::service::AppAction::Unpin),
+                AppAction::MarkUpdated => b.app_action(&ids, discoverium_core::service::AppAction::MarkUpdated),
+                AppAction::Enable => b.app_action(&ids, discoverium_core::service::AppAction::Enable),
+                AppAction::Disable => b.app_action(&ids, discoverium_core::service::AppAction::Disable),
                 AppAction::Remove => {
                     b.remove_many(&ids);
                     let mut st = st.borrow_mut();

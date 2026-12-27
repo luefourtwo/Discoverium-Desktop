@@ -28,6 +28,8 @@ struct AppView {
     show: Vec<&'static str>,
     source_name: String,
     source_author: String,
+    /// The app's group when grouping by tag is on, else "".
+    group: String,
 }
 
 #[derive(Serialize)]
@@ -108,13 +110,15 @@ fn log_ui_error(message: String) {
 
 #[tauri::command]
 fn snapshot(b: State<'_, Backend>) -> SnapshotView {
-    let s = b.snapshot();
+    let mut s = b.snapshot();
     let tag_counts = s.tag_counts();
+    let heads = s.order_apps();
     let apps = s
         .apps
         .iter()
         .cloned()
-        .map(|mut app| {
+        .zip(heads)
+        .map(|(mut app, group)| {
             // Custom name and author (upstream `appName` / `appAuthor`) replace
             // the source's for display; the source's stay alongside.
             let source_name = app.name.clone();
@@ -135,6 +139,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
                 health_report,
                 source_name,
                 source_author,
+                group,
                 app,
             }
         })
@@ -177,6 +182,7 @@ struct ViewInfo {
     app_options: &'static [view::AppOption],
     app_options_heading: &'static str,
     min_age_hours: Vec<(i64, String)>,
+    sorts: Vec<(&'static str, &'static str)>,
     min_age_hours_label: &'static str,
     repo_rename_label: &'static str,
     /// Hue per navigation and Settings category (Vibrant).
@@ -222,6 +228,7 @@ fn view_info() -> ViewInfo {
         setting_help: view::SETTING_HELP,
         app_options: view::APP_OPTIONS,
         app_options_heading: view::APP_OPTIONS_HEADING,
+        sorts: discoverium_core::service::order::SORTS.to_vec(),
         min_age_hours: discoverium_core::service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| (*h, view::min_age_hours_label(*h))).collect(),
         min_age_hours_label: view::MIN_AGE_HOURS_LABEL,
         repo_rename_label: view::REPO_RENAME_LABEL,

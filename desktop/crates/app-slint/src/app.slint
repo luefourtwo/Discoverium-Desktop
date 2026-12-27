@@ -769,7 +769,7 @@ component Preference inherits HorizontalLayout {
 }
 
 export enum AppSelection { all, none, with-updates }
-export enum AppAction { check, update, download, remove }
+export enum AppAction { check, update, download, remove, pin, unpin, mark-updated, enable, disable }
 export enum ProgramSelection { all, none, with-repo, untracked }
 export enum ProgramAction { find, track }
 export enum TagAction { add, remove, guess }
@@ -816,6 +816,7 @@ export struct AppRow {
     icon: image,
     has-icon: bool,
     initial: string,
+    group: string,
 }
 
 export struct EntryRow {
@@ -1167,6 +1168,10 @@ export global SettingsData {
     in property <image> collapse-icon;
     in property <image> expand-icon;
     in property <[Choice]> checks;
+    in property <[Choice]> update-prefs;
+    in property <[Choice]> source-prefs;
+    in property <[Choice]> list-prefs;
+    callback pref(string, int);
     in property <[HealthItem]> flagged;
     in property <[HealthItem]> ignored;
     in property <string> health-intro;
@@ -1438,6 +1443,10 @@ component SettingsPane inherits HorizontalLayout {
                             checked: SettingsData.pre;
                             toggled => { SettingsData.toggle("show_prereleases", self.checked); }
                         }
+                        for c in SettingsData.update-prefs: VerticalLayout {
+                            SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
                     }
                     SettingHeading { text: SettingsData.tray-heading; min-height: Style.section-gap; vertical-alignment: bottom; }
                     SettingGroup {
@@ -1470,6 +1479,12 @@ component SettingsPane inherits HorizontalLayout {
                 }
                 if SettingsData.section == 2: VerticalBox {
                     Copy { text: SettingsData.sources-intro; color: Style.muted; }
+                    SettingGroup {
+                        for c[i] in SettingsData.source-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
                     if SettingsData.secrets-error != "": Copy { text: SettingsData.secrets-error; color: Style.danger; }
                     for source[i] in SettingsData.tokens: SettingGroup {
                         VerticalLayout {
@@ -1494,6 +1509,13 @@ component SettingsPane inherits HorizontalLayout {
                     }
                 }
                 if SettingsData.section == 3: appearance := VerticalBox {
+                    SettingHeading { text: "App list"; }
+                    SettingGroup {
+                        for c[i] in SettingsData.list-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
                     SettingHeading { text: SettingsData.style-heading; }
                     ChipStrip {
                         for option in SettingsData.styles: CardSurface {
@@ -1971,6 +1993,14 @@ export component MainWindow inherits Window {
                                             clicked => { root.confirm-remove = true; }
                                         }
                                     }
+                                    ChipStrip {
+                                        Text { text: "Mark"; color: Style.muted; vertical-alignment: center; }
+                                        Button { text: "Pin"; mini: true; tip: "Keep the selected apps at the top of the list"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.pin); } }
+                                        Button { text: "Unpin"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.unpin); } }
+                                        Button { text: "Mark as updated (" + root.updates-selected + ")"; mini: true; tip: "Count the latest version of each selected app as installed"; enabled: root.updates-selected > 0; clicked => { root.act-on-apps(AppAction.mark-updated); } }
+                                        Button { text: "Turn checks on"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.enable); } }
+                                        Button { text: "Turn checks off"; mini: true; danger: true; tip: "Skip the selected apps in update checks until you turn them back on"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.disable); } }
+                                    }
                                     BulkTags {
                                         selected: root.apps-selected > 0;
                                         action(action, tag) => { root.tag-selected(false, action, tag); }
@@ -1993,9 +2023,15 @@ export component MainWindow inherits Window {
                                 }
                                 ListView {
                                     for app in apps: Rectangle {
-                                        background: Style.standard ? (app.focused || row-hit.has-hover ? Style.raised : transparent)
-                                            : app.selected || app.focused ? (Style.material ? Style.btn : Style.accent.transparentize(0.82)) : transparent;
+                                        // A group heading (Group by tag) sits above the row's own area.
+                                        property <length> head-h: app.group != "" ? Style.row * 0.7 : 0px;
                                         Rectangle {
+                                            y: head-h; height: parent.height - head-h;
+                                            background: Style.standard ? (app.focused || row-hit.has-hover ? Style.raised : transparent)
+                                                : app.selected || app.focused ? (Style.material ? Style.btn : Style.accent.transparentize(0.82)) : transparent;
+                                        }
+                                        Rectangle {
+                                            y: head-h; height: parent.height - head-h;
                                             background: row-hit.pressed || row-hit.has-hover
                                                 ? (Style.material && (app.selected || app.focused) ? Style.on-secondary : Style.text)
                                                     .transparentize(Style.material ? (row-hit.pressed ? 0.88 : 0.92) : 0.96)
@@ -2010,11 +2046,18 @@ export component MainWindow inherits Window {
                                             }
                                         }
                                         row-hit := TouchArea {
+                                            y: head-h; height: parent.height - head-h;
                                             clicked => {
                                                 row-keys.focus();
                                                 root.select(app.key);
                                             }
                                         }
+                                        VerticalLayout {
+                                        if app.group != "": HorizontalLayout { padding-left: Style.cell; Text {
+                                            height: head-h; text: app.group; accessible-role: text;
+                                            vertical-alignment: bottom;
+                                            color: Style.muted; font-weight: 600;
+                                        } }
                                         HorizontalLayout {
                                             min-height: Style.row;
                                             padding: Style.cell; spacing: Style.gap; cross-axis-alignment: center;
@@ -2063,6 +2106,7 @@ export component MainWindow inherits Window {
                                                 Button { text: "Versions"; tip: "Pick a version to download, older ones included"; clicked => { root.versions(app.key); } }
                                                 if app.can-download: Button { text: "Download"; primary: Style.material; clicked => { root.download(app.key); } }
                                             }
+                                        }
                                         }
                                         ListDivider { y: parent.height - 1px; }
                                     }
@@ -2533,7 +2577,7 @@ export component MainWindow inherits Window {
                                     }
                                     if o.kind == "text": LineEdit {
                                         placeholder-text: o.placeholder; text: o.text; accessible-label: o.label;
-                                        edited(t) => { DetailData.set-option(o.key, false, t); }
+                                        edited => { DetailData.set-option(o.key, false, self.text); }
                                     }
                                 }
                                 Copy { text: "Saved as you change them, and used from the next check."; color: Style.muted; font-size: Style.font-small; }
