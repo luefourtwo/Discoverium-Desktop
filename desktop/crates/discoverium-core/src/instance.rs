@@ -113,7 +113,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.join("apps.json");
         let Instance::First(lock) = acquire(&data).unwrap() else { panic!("first launch should get the lock") };
-        // A front end that doesn't listen (egui, Slint, iced): no window to show.
+        // A front end that doesn't listen (Slint): no window to show.
         assert!(matches!(acquire(&data).unwrap(), Instance::AlreadyRunning { shown: false }));
         let shown = Arc::new(AtomicUsize::new(0));
         let s = shown.clone();

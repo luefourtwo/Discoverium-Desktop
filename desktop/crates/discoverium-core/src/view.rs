@@ -1,6 +1,6 @@
 //! What every front end shows the same way: themes and colors, Show
 //! filters, the tag row, selection text, Settings categories and their
-//! icons. One implementation, used by egui, Slint, iced and Tauri (Tauri
+//! icons. One implementation, used by Slint and Tauri (Tauri
 //! gets these through commands and the snapshot), so the four can't drift.
 
 use std::collections::{BTreeMap, BTreeSet};

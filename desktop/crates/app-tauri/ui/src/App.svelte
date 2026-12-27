@@ -101,7 +101,7 @@
     });
   });
   // [value, name, note, preview colors: background, surface, text, accent]
-  // Shared lists from the core (view.rs), the same ones egui, Slint and iced use.
+  // Shared lists from the core (view.rs), the same ones Slint uses.
   let VIEW = $state(null);
   invoke("view_info").then((v) => (VIEW = v)).catch(() => {});
   let THEMES = $derived((VIEW?.themes ?? []).map((th) => [th.key, th.name, th.note, th.key === "system" ? null : VIEW.swatches[th.key]]));

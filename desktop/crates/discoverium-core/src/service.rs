@@ -1,8 +1,8 @@
 //! The app layer shared by every front end: tracked apps, the Search
 //! catalog, update checks and downloads.
 //!
-//! Front ends call the async functions directly (Tauri, iced) or through the
-//! thread-backed [`Backend`] (egui, Slint), which keeps a snapshot that the UI
+//! Front ends call the async functions directly (Tauri) or through the
+//! thread-backed [`Backend`] (Slint), which keeps a snapshot that the UI
 //! polls each frame.
 
 use std::path::{Path, PathBuf};

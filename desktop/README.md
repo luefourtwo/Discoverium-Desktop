@@ -14,9 +14,7 @@ shows what changed upstream.
 | `discoverium-core`     | Versions, asset matching, catalog, sources. No OS calls.  |
 | `discoverium-platform` | Installed-app detection, installers, scheduler hooks.     |
 | `discoverium-tray`     | Tray icon shared by the native prototypes.                |
-| `app-egui`             | Front-end prototype: egui 0.38.                           |
 | `app-slint`            | Front-end prototype: Slint 1.19.                          |
-| `app-iced`             | Front-end prototype: iced 0.14.                           |
 | `app-tauri`            | Front-end prototype: Tauri 2 + Svelte 5 (`ui/`).          |
 
 The four prototypes share the same core and show the same three screens
@@ -53,7 +51,7 @@ deleted. If Tauri wins, round two tries React and plain TypeScript for its UI.
 
 ```sh
 cargo test
-cargo run -p app-egui     # or app-slint, app-iced
+cargo run --release -p app-slint
 # Tauri: build the web UI first (needs Node.js)
 npm --prefix crates/app-tauri/ui install
 npm --prefix crates/app-tauri/ui run build
