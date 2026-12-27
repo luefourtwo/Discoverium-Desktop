@@ -1064,7 +1064,11 @@ export component MainWindow inherits Window {
             Button { text: "Search"; primary: root.page == 1; clicked => { root.page = 1; } }
             Button { text: "Installed"; primary: root.page == 2; clicked => { root.page = 2; } }
             Rectangle { horizontal-stretch: 1; }
-            Button { icon: @image-url("icons/gear.svg"); accessible-label: "Settings"; tip: "Settings"; primary: root.page == 3; clicked => { root.page = 3; } }
+            Button { icon: @image-url("icons/gear.svg"); accessible-label: "Settings"; tip: "Settings"; primary: root.page == 3; clicked => {
+                // Settings always opens at the top (Updates).
+                if root.page != 3 { SettingsData.choose-section(0); }
+                root.page = 3;
+            } }
         }
         HorizontalLayout {
             padding-left: Style.main-x; padding-right: Style.main-x;

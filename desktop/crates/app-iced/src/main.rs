@@ -346,6 +346,10 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
             };
         }
         Message::TabSelected(t) => {
+            // Settings always opens at the top (Updates).
+            if t == Tab::Settings && s.tab != t {
+                set_ui(s, "settings_section", Value::Null);
+            }
             reload_installed = t == Tab::Installed && s.tab != t;
             s.tab = t;
         }

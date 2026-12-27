@@ -596,8 +596,9 @@ impl eframe::App for DiscoveriumApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let gear = egui::Button::new(RichText::new("⚙").size(18.0).color(if self.tab == Tab::Settings { c.on_accent } else { c.text }));
                         let gear = if self.tab == Tab::Settings { gear.fill(c.accent) } else { gear };
-                        if ui.add(gear).on_hover_text("Settings").clicked() {
-                            self.tab = Tab::Settings;
+                        // Settings always opens at the top (Updates).
+                        if ui.add(gear).on_hover_text("Settings").clicked() && self.tab != Tab::Settings {
+                            self.go_settings("updates");
                         }
                     });
                 });

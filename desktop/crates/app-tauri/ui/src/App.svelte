@@ -444,7 +444,7 @@
     <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
     <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
     <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
-    <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => (tab = "settings")}>⚙</button>
+    <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}>⚙</button>
   </header>
 
   <div class="body">
