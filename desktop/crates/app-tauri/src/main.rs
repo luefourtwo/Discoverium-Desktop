@@ -136,6 +136,9 @@ fn build_info() -> &'static str {
 #[derive(Serialize)]
 struct ViewInfo {
     themes: &'static [view::ThemeInfo],
+    styles: &'static [view::StyleInfo],
+    style_heading: &'static str,
+    style_note: &'static str,
     /// Each theme's swatch: background, surface, text, accent.
     swatches: BTreeMap<&'static str, [&'static str; 4]>,
     theme_accents: BTreeMap<&'static str, &'static str>,
@@ -166,6 +169,9 @@ fn view_info() -> ViewInfo {
     }
     ViewInfo {
         themes: &view::THEMES,
+        styles: &view::STYLES,
+        style_heading: view::STYLE_HEADING,
+        style_note: view::STYLE_NOTE,
         swatches: keys.iter().map(|k| (*k, sw(k))).collect(),
         theme_accents: keys.iter().map(|k| (*k, view::palette(k).accent)).collect(),
         accent_presets: &view::ACCENT_PRESETS,
@@ -239,6 +245,26 @@ fn show_main(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+/// The look as the core works it out for the saved style (colours, shapes,
+/// spacing, translucency); `dark` is what the web view reports for Windows.
+#[tauri::command]
+fn style_look(b: State<'_, Backend>, dark: bool) -> view::Look {
+    view::look_env(&b.snapshot().ui, dark, discoverium_platform::windows_transparency())
+}
+
+/// Windows' material behind the window (Mica, or blur on Windows 10) for
+/// the macOS-like style; returns what was applied.
+#[tauri::command]
+fn set_glass(window: tauri::WebviewWindow, on: bool, dark: bool) -> &'static str {
+    let Ok(hwnd) = window.hwnd() else { return "none" };
+    if on {
+        discoverium_platform::apply_glass(hwnd.0 as isize, dark)
+    } else {
+        discoverium_platform::clear_glass(hwnd.0 as isize);
+        "none"
     }
 }
 
@@ -541,6 +567,8 @@ fn main() {
             set_github_proxy,
             test_github_token,
             set_ui,
+            style_look,
+            set_glass,
             load_versions,
             download_version,
             open_download,

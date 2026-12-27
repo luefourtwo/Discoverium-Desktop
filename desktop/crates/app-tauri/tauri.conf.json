@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Discoverium (Tauri)", "width": 1100, "height": 720 }
+      { "title": "Discoverium (Tauri)", "width": 1100, "height": 720, "transparent": true }
     ],
     "security": { "csp": null }
   },

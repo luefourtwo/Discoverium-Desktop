@@ -22,6 +22,53 @@
     invoke("set_ui", { values: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null])) });
   }
   let iconSize = $derived(ui.compact ? 24 : 32);
+
+  // Style: the core works out colours, shapes and translucency; they are
+  // set as CSS variables (none for Default, so the stylesheet's own values
+  // stay). "glass" also asks Windows for its material behind the window.
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  let systemDark = $state(darkQuery.matches);
+  darkQuery.addEventListener("change", () => (systemDark = darkQuery.matches));
+  let glassNote = $state("");
+  const STYLE_VARS = ["--bg", "--surface", "--raised", "--btn", "--btn-hover", "--input", "--border", "--line", "--line-strong", "--text", "--muted", "--heading",
+    "--danger-border", "--danger-text", "--warn-bg", "--warn-text", "--accent-text", "--font-family", "--r", "--r-input", "--r-card", "--r-box", "--r-chip", "--r-nav",
+    "--ctl-h", "--btn-border", "--heading-weight", "--shadow", "--chrome-alpha", "--pad-btn", "--gap", "--font"];
+  let glassOn = false;
+  $effect(() => {
+    const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`;
+    invoke("style_look", { dark: systemDark }).then(async (lk) => {
+      if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`) return;
+      const r = document.documentElement, s = lk.style, p = lk.palette, d = lk.density;
+      r.dataset.style = s.key;
+      for (const v of STYLE_VARS) r.style.removeProperty(v);
+      if (s.key !== "default") {
+        const set = (k, v) => r.style.setProperty(k, v);
+        const colours = { "--bg": p.bg, "--surface": p.surface, "--raised": p.raised, "--btn": p.btn, "--btn-hover": p.btn_hover, "--input": p.input,
+          "--border": p.border, "--line": p.line, "--line-strong": p.line_strong, "--text": p.text, "--muted": p.muted, "--heading": p.heading,
+          "--danger-border": p.danger_border, "--danger-text": p.danger_text, "--warn-bg": p.warn_bg, "--warn-text": p.warn_text, "--accent-text": lk.accent_text };
+        for (const [k, v] of Object.entries(colours)) set(k, v);
+        set("--font-family", s.fonts.map((f) => `"${f}"`).join(", "));
+        const pill = s.pill_buttons ? "999px" : `${s.radius}px`;
+        set("--r", pill); set("--r-input", `${Math.min(s.radius, 12)}px`); set("--r-card", `${s.radius_card}px`); set("--r-box", `${s.radius_card}px`);
+        set("--r-chip", `${s.radius_chip}px`); set("--r-nav", s.nav_pill ? "999px" : `${s.radius}px`);
+        if (s.control_height > 0) set("--ctl-h", `${s.control_height}px`);
+        if (!s.button_border) set("--btn-border", "transparent");
+        set("--heading-weight", String(s.heading_weight));
+        if (s.shadow > 0) set("--shadow", `0 1px ${s.shadow}px rgba(0,0,0,${p.dark ? 0.45 : 0.15})`);
+        set("--chrome-alpha", `${Math.round(s.chrome_alpha * 100)}%`);
+        set("--pad-btn", `${d.btn_pad_y}px ${d.btn_pad_x}px`); set("--gap", `${d.gap}px`); set("--font", `${d.font}px`);
+      }
+      r.dataset.switches = s.switches ? "on" : "off";
+      r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
+      const wantGlass = s.backdrop === "glass";
+      if (wantGlass || glassOn) {
+        const got = await invoke("set_glass", { on: wantGlass, dark: p.dark });
+        glassOn = wantGlass && got !== "none";
+        glassNote = wantGlass ? (got === "mica" ? " Window material: Mica." : got === "blur" ? " Window material: blur (Windows 10 has no Mica)." : " Windows did not allow a see-through window here.") : "";
+      }
+      r.dataset.glass = glassOn ? "on" : "off";
+    });
+  });
   // [value, name, note, preview colours: background, surface, text, accent]
   // Shared lists from the core (view.rs), the same ones egui, Slint and iced use.
   let VIEW = $state(null);
@@ -775,6 +822,15 @@
           {#if settingsSection === "appearance"}
           <section class="setsec" id="set-appearance">
             <h3>Appearance</h3>
+          <h4>{VIEW?.style_heading ?? "Style"}</h4>
+          <div class="styles">
+            {#each VIEW?.styles ?? [] as st (st.key)}
+              <button class="stylecard" class:on={(ui.style ?? "default") === st.key} aria-pressed={(ui.style ?? "default") === st.key} onclick={() => setUi({ style: st.key === "default" ? null : st.key })}>
+                <b>{st.name}</b><small class="muted">{st.note}</small>
+              </button>
+            {/each}
+          </div>
+          <p class="muted small">{VIEW?.style_note ?? ""}{glassNote}</p>
           <h4>Theme</h4>
           <div class="themes">
             {#each THEMES as [value, name, note, colours] (value)}
@@ -976,18 +1032,18 @@
      density below ("compact" in Settings). */
   :global(:root) { --gap: 8px; --pad-btn: 6px 12px; --pad-cell: 8px; --pad-main: 12px 16px; --font: 14px; }
   :global([data-density="compact"]) { --gap: 5px; --pad-btn: 3px 8px; --pad-cell: 4px 6px; --pad-main: 8px 10px; --font: 13px; }
-  :global(body) { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: var(--font); background: var(--bg); color: var(--text); }
+  :global(body) { margin: 0; font-family: var(--font-family, "Segoe UI"), system-ui, sans-serif; font-size: var(--font); background: var(--bg); color: var(--text); }
   main { display: flex; flex-direction: column; height: 100vh; }
   header { display: flex; gap: var(--gap); align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line-strong); }
   :global([data-density="compact"]) header { padding: 6px 10px; }
   h1 { font-size: 20px; margin: 0 12px 0 0; font-weight: 600; }
-  button { background: var(--btn); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: var(--pad-btn); cursor: pointer; font: inherit; }
+  button { background: var(--btn); color: inherit; border: 1px solid var(--btn-border, var(--border)); border-radius: var(--r, 6px); padding: var(--pad-btn); cursor: pointer; font: inherit; min-height: var(--ctl-h, 0); }
   button:hover { background: var(--btn-hover); }
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.active, button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   button.danger { border-color: var(--danger-border); color: var(--danger-text); }
-  input, select { background: var(--input); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: var(--pad-btn); font: inherit; }
+  input, select { background: var(--input); color: inherit; border: 1px solid var(--border); border-radius: var(--r-input, 6px); padding: var(--pad-btn); font: inherit; }
   input { flex: 1; }
   .body { flex: 1; display: flex; min-height: 0; }
   .main { flex: 1; padding: var(--pad-main); overflow: auto; }
@@ -1009,9 +1065,9 @@
   .badge { background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 1px 8px; font-size: 11px; margin-left: 4px; white-space: nowrap; }
   .badge.held { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-text); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
-  .card { display: flex; gap: 12px; align-items: center; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px; }
+  .card { display: flex; gap: 12px; align-items: center; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-card, 10px); padding: 12px; box-shadow: var(--shadow, none); }
   :global([data-density="compact"]) .card { padding: 7px; gap: 8px; }
-  .selbar { display: flex; gap: 6px; align-items: center; margin: -4px 0 10px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; flex-wrap: wrap; }
+  .selbar { display: flex; gap: 6px; align-items: center; margin: -4px 0 10px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-box, 8px); flex-wrap: wrap; box-shadow: var(--shadow, none); }
   .selbar button.mini { margin-left: 0; }
   th.ck, td.ck { width: 22px; padding-right: 0; } input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
   .card.picked { border-color: var(--accent); }
@@ -1022,7 +1078,7 @@
   .setlayout { display: flex; gap: 20px; align-items: flex-start; min-height: 100%; }
   .setpane { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; width: 210px; flex: none; padding: 4px; border-right: 1px solid var(--line); min-height: calc(100vh - 130px); }
   .setpane.collapsed { width: 52px; }
-  .setitem { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 9px 10px; border-radius: 8px; }
+  .setitem { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 9px 10px; border-radius: var(--r-nav, 8px); }
   .setitem:hover:not(:disabled) { background: var(--btn-hover); }
   .setitem.active { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); font-weight: 600; }
   .setitem.active .seticon { color: var(--accent); }
@@ -1048,7 +1104,7 @@
   .group { display: inline-flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
   .group.on { border-color: var(--accent); background: var(--accent-soft); }
   .chipbtn { border: none; background: none; padding: 3px 8px; font-size: 13px; }
-  .tag { display: inline-flex; align-items: center; gap: 2px; background: var(--btn); border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+  .tag { display: inline-flex; align-items: center; gap: 2px; background: var(--btn); border: 1px solid var(--border); border-radius: var(--r-chip, 10px); padding: 1px 8px; font-size: 12px; }
   button.tag { cursor: pointer; } button.tag small { color: var(--muted); margin-left: 3px; }
   .tag.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .tag.on small { color: inherit; opacity: .8; }
   .tag.auto { font-style: italic; color: var(--muted); border-style: dashed; }
@@ -1057,7 +1113,7 @@
   .chips button.mini { margin-left: 0; }
   input.small { flex: 0 1 140px; padding: 2px 8px; font-size: 12px; }
   .selbar .break { flex-basis: 100%; height: 0; }
-  .form { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .form { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-box, 8px); padding: 10px; margin-bottom: 10px; box-shadow: var(--shadow, none); }
   .form .toolbar { margin: 8px 0 0; }
   .warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-text); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
   .ico { object-fit: contain; flex: none; }
@@ -1077,6 +1133,43 @@
   /* Settings */
   .settings { max-width: 760px; }
   .settings h2 { margin: 4px 0 4px; font-size: 18px; } .settings h3 { margin: 22px 0 8px; font-size: 15px; }
+  /* Styles (Settings › Appearance › Style): the values come from the core
+     (style_look) as CSS variables; Default sets none, so the rules above
+     keep today's look. */
+  :global(h2), :global(h3), :global(h4) { font-weight: var(--heading-weight, 700); }
+  :global([data-style="material"]) button:hover:not(:disabled):not(.primary):not(.active),
+  :global([data-style="material"]) .setitem:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
+  :global([data-style="material"]) button.primary:hover:not(:disabled), :global([data-style="material"]) button.active:hover { background: color-mix(in srgb, var(--accent) 92%, var(--on-accent)); }
+  :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--danger-border); }
+  :global([data-style="material"]) input, :global([data-style="material"]) select { border-width: 0 0 1px; min-height: var(--ctl-h, 0); box-sizing: border-box; }
+  :global([data-style="macos"]) button:not(.setitem):not(.theme):not(.stylecard):not(.dot):not(.link) { box-shadow: 0 0.5px 1.5px rgba(0,0,0,.25), inset 0 0.5px 0 rgba(255,255,255,.08); }
+  :global([data-style="macos"]) button.primary, :global([data-style="macos"]) button.active:not(.setitem) { background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 88%, black)); }
+  :global([data-style="macos"]) input:focus-visible, :global([data-style="macos"]) select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; }
+  /* Translucent toolbar and sidebar; with "glass" the window itself is see-through. */
+  :global([data-chrome="translucent"]) header, :global([data-chrome="translucent"]) .setpane {
+    background: color-mix(in srgb, var(--surface) var(--chrome-alpha, 100%), transparent);
+    backdrop-filter: blur(24px) saturate(1.6);
+  }
+  :global([data-glass="on"]), :global([data-glass="on"] body) { background: transparent !important; }
+  :global([data-glass="on"]) main { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+  /* On/off settings as switches (Material 3, macOS). */
+  :global([data-switches="on"]) .check input[type="checkbox"] {
+    appearance: none; width: 36px; height: 20px; border-radius: 10px; margin: 0; position: relative; cursor: pointer;
+    background: var(--btn); border: 2px solid var(--border); box-sizing: border-box; transition: background .15s;
+  }
+  :global([data-switches="on"]) .check input[type="checkbox"]::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left .15s;
+  }
+  :global([data-switches="on"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+  :global([data-switches="on"]) .check input[type="checkbox"]:checked::after { left: 18px; background: var(--on-accent); }
+  /* Only ordinary buttons take the style's button shape and height. */
+  button.mini, button.tag, .chipbtn, button.x, button.link, button.dot, .setitem, button.theme, button.stylecard { min-height: 0; }
+  button.theme, button.stylecard { border-radius: var(--r-card, 8px); border: 1px solid var(--border); }
+  button.mini, button.tag, .chipbtn { border-radius: var(--r-chip, 10px); }
+  button.dot { border-radius: 50%; }
+  .styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+  .stylecard { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; }
+  .stylecard.on { border-color: var(--accent); outline: 2px solid var(--accent); }
   .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .theme { display: flex; flex-direction: column; gap: 6px; padding: 8px; text-align: left; }
   .theme.on { border-color: var(--accent); outline: 2px solid var(--accent); }
