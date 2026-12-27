@@ -24,3 +24,4 @@ pub mod sources;
 pub mod target;
 pub mod version;
 pub mod winget;
+pub mod packages;

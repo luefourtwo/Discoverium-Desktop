@@ -21,12 +21,12 @@ read later.
 | Codeberg / Forgejo token | (source settings) | Done | – |
 | GitHub request proxy | `GHReqPrefix` | Done | – |
 | Test the GitHub token (rate limit left) | – | Done (desktop only) | – |
-| Include drafts | `includeDrafts` | Missing | 1 |
-| Filter release titles by regex, invert | `filterReleaseTitlesByRegEx`, `invertReleaseTitlesFilter` | Partial (core reads them, no UI) | 1 |
-| Filter release notes by regex, invert | `filterReleaseNotesByRegEx`, `invertReleaseNotesFilter` | Missing | 1 |
-| Sort releases by | `sortMethodChoice` | Missing | 1 |
+| Include drafts | `includeDrafts` | Done (Options for this app) | 1 |
+| Filter release titles by regex, invert | `filterReleaseTitlesByRegEx`, `invertReleaseTitlesFilter` | Done (Options for this app) | 1 |
+| Filter release notes by regex, invert | `filterReleaseNotesByRegEx`, `invertReleaseNotesFilter` | Done (Options for this app) | 1 |
+| Sort releases by | `sortMethodChoice` | Done (Options for this app) | 1 |
 | Latest asset date as release date | `useLatestAssetDateAsReleaseDate` | Missing | 1 |
-| Follow repo renames | `checkRepoRename` | Missing | 1 |
+| Follow repo renames | `checkRepoRename` | Done (Source-specific switch, banner to follow) | 1 |
 | Minimum star count (search) | `minStarCount` | Missing | 7 |
 | Other sources (F-Droid, IzzyOnDroid, APKMirror, APKPure, Aptoide, Uptodown, Huawei, Samsung, Vivo, Tencent, RuStore, CoolApk, Telegram, Farsroid, LiteAPKs, RockMods, APK4Free, NeutronCode) | – | Android only | – |
 | HTML page source, direct file link | `html`, `direct_apk_link` | Missing | 7 |
@@ -51,14 +51,14 @@ read later.
 | Item | Flutter key | Status | Batch |
 |---|---|---|---|
 | Track only (no file, just tell me) | `trackOnly` | Partial (core) | 1 |
-| Name, author, about overrides | `appName`, `appAuthor`, `about` | Partial (core) | 1 |
-| Include pre-releases | `includePrereleases` | Partial (global switch only) | 1 |
-| Fall back to older releases | `fallbackToOlderReleases` | Partial (core) | 1 |
-| Version from a regex, match group, whole page | `versionExtractionRegEx`, `matchGroupToUse`, `versionExtractWholePage` | Partial (core reads two) | 1 |
+| Name, author, about overrides | `appName`, `appAuthor`, `about` | Partial (name and author; no about) | 1 |
+| Include pre-releases | `includePrereleases` | Done (Options for this app) | 1 |
+| Fall back to older releases | `fallbackToOlderReleases` | Done (Options for this app) | 1 |
+| Version from a regex, match group, whole page | `versionExtractionRegEx`, `matchGroupToUse`, `versionExtractWholePage` | Partial (regex and match group; no whole page) | 1 |
 | Pseudo-versioning when there is no version | `defaultPseudoVersioningMethod` | Missing | 1 |
-| File filter regex, invert, by architecture | `apkFilterRegEx`, `invertAPKFilter`, `autoApkFilterByArch` | Missing | 1 |
-| Remember the chosen file | `rememberChosenApk` | Missing | 1 |
-| Minimum update age | `minimumUpdateAgeDays` | Missing | 1 |
+| File filter regex, invert, by architecture | `apkFilterRegEx`, `invertAPKFilter`, `autoApkFilterByArch` | Partial (filter and invert; not by architecture) | 1 |
+| Remember the chosen file | `rememberChosenApk` | Done (Options for this app) | 1 |
+| Minimum update age | `minimumUpdateAgeDays` | Done (Options for this app) | 1 |
 | Leave out of background checks, no notification | `exemptFromBackgroundUpdates`, `skipUpdateNotifications` | Missing | 6 |
 | Refresh before download, detection date as release date | `refreshBeforeDownload`, `detectionDateAsReleaseDate` | Missing | 1 |
 | Files inside zips / tarballs, with filters | `includeZips`, `zippedApkFilterRegEx`, `includeTarballs`, `tarballedApkFilterRegEx` | Missing | 1 |
@@ -82,7 +82,7 @@ commands for most Batch 1 rows; the UI isn't started.
 | Only check installed or track-only apps | `onlyCheckInstalledOrTrackOnlyApps` | Missing | 1 |
 | Categories left out of checks | `categoriesExcludedFromChecks` | Missing | 1 |
 | Global file filter and version regex | `globalApkFilterRegEx`, `globalVersionExtractionRegEx`, `globalMatchGroupToUse` | Missing | 1 |
-| Minimum update age (global) | `minimumUpdateAgeDays`, `minimumUpdateAgeHours` | Missing | 1 |
+| Minimum update age (global) | `minimumUpdateAgeDays`, `minimumUpdateAgeHours` | Done (Settings › Updates) | 1 |
 | Hide downgrades, show downgrade errors | `hideDowngrades`, `showAppDowngradeError` | Missing | 1 |
 | Skip the bulk update confirmation | `skipBulkUpdateConfirmation` | Missing | 1 |
 | Check updates on the detail page | `checkUpdateOnDetailPage` | Missing | 1 |
@@ -106,8 +106,8 @@ commands for most Batch 1 rows; the UI isn't started.
 | GitHub, GitLab, Codeberg URLs | Done | – |
 | Other Forgejo / Gitea hosts | Partial (core handles Forgejo) | 7 |
 | Android stores and APK sites | Android only | – |
-| winget (WinUtil catalogue seed) | Missing (desktop extra) | 2 |
-| Homebrew | Missing (desktop extra) | 3 |
+| winget (WinUtil catalogue seed) | Partial (reader and winget output parser; data file pending) | 2 |
+| Homebrew | Placeholder (provider and parser, tested on sample JSON; not tried on a Mac) | 3 |
 | Linux distro repos, third-party repos | Missing (desktop extra) | 4 |
 | Scoop | Missing (desktop extra) | 7 |
 
@@ -130,11 +130,11 @@ commands for most Batch 1 rows; the UI isn't started.
 | Select All / None / With updates, bulk check / update / download / remove | – | Done | – |
 | Show filters with counts | – | Done | – |
 | Tags, tag filter, groups | `categories` | Done | – |
-| Sort column and order | `sortColumn`, `sortOrder` | Missing | 1 |
-| Group by category, collapse groups on start | `groupBy`, `groupByCategory`, `collapseGroupsOnStartup` | Missing | 1 |
-| Non-installed apps at the bottom | `buryNonInstalled` | Missing | 1 |
-| Pin updates to the top | `pinUpdates` | Missing | 1 |
-| Bulk pin / disable / mark as updated | – | Missing | 1 |
+| Sort column and order | `sortColumn`, `sortOrder` | Done (Appearance › App list) | 1 |
+| Group by category, collapse groups on start | `groupBy`, `groupByCategory`, `collapseGroupsOnStartup` | Partial (Group by tag; groups do not collapse) | 1 |
+| Non-installed apps at the bottom | `buryNonInstalled` | Done | 1 |
+| Pin updates to the top | `pinUpdates` | Done | 1 |
+| Bulk pin / disable / mark as updated | – | Done | 1 |
 | Action banner (all / updates / none) | `actionBannerMode`, `showActionBannerForUpdateOnly` | Missing | 1 |
 | Remove dialog defaults | `removeDialogRemoveEntryDefault`, `removeDialogUninstallDefault` | Missing | 1 |
 | Density | `appListDensity` | Done (Compact) | – |
@@ -159,8 +159,8 @@ commands for most Batch 1 rows; the UI isn't started.
 
 | Item | Status | Batch |
 |---|---|---|
-| winget with the WinUtil catalogue seed, per-app runs, pin check, agreements in the app | Missing | 2 |
-| Homebrew (provider trait, tests on canned `brew` JSON) | Missing | 3 |
+| winget with the WinUtil catalogue seed, per-app runs, pin check, agreements in the app | Partial (catalogue reader, winget list/upgrade/pin parser; no runs yet) | 2 |
+| Homebrew (provider trait, tests on canned `brew` JSON) | Placeholder done | 3 |
 | Linux distro repos plus third-party repos | Missing | 4 |
 | Misc section (see misc-section-plan.md) | Missing | 5 |
 | Scoop | Missing | 7 |
