@@ -137,7 +137,11 @@ pub fn update(s: &mut State, msg: SourceMessage) {
 }
 
 pub fn navigate(s: &State, key: Named) {
-    let sections = &shared::SETTINGS_SECTIONS;
+    let sections: Vec<_> =
+        matching_sections(s, shared::settings_collapsed(&s.snap.ui, s.width)).collect();
+    if sections.is_empty() {
+        return;
+    }
     let current = shared::settings_section(&s.snap.ui);
     let i = sections
         .iter()
@@ -162,16 +166,11 @@ pub fn navigate(s: &State, key: Named) {
     );
 }
 
-fn icon(s: &State, name: &'static str, active: bool) -> Element<'static, Message> {
-    let color = if active {
-        s.look.accent.as_str()
-    } else {
-        s.look.palette.text
-    };
+pub fn glyph(s: &State, name: &str, color: &str, size: u32) -> Element<'static, Message> {
     let key = format!("settings:{name}:{color}");
     let mut handles = s.icon_handles.borrow_mut();
     if let Some(handle) = handles.get(&key) {
-        return image(handle.clone()).width(24).height(24).into();
+        return image(handle.clone()).width(size).height(size).into();
     }
     // Iced's SVG feature needs uncached dependencies. Rasterize the shared paths at 3x.
     let svg = shared::icon_svg(name, color);
@@ -193,14 +192,14 @@ fn icon(s: &State, name: &'static str, active: bool) -> Element<'static, Message
         .collect();
     let handle = image::Handle::from_rgba(72, 72, rgba);
     handles.insert(key, handle.clone());
-    image(handle).width(24).height(24).into()
+    image(handle).width(size).height(size).into()
 }
 
 pub fn view(s: &State) -> Element<'_, Message> {
     let current = shared::settings_section(&s.snap.ui);
     let collapsed = shared::settings_collapsed(&s.snap.ui, s.width);
     let narrow = s.width < shared::SETTINGS_NARROW_PX;
-    let density = s.look.density;
+    let scale = s.look.scale;
     let mut flagged = Vec::new();
     let mut ignored = Vec::new();
     for app in &s.snap.apps {
@@ -215,70 +214,91 @@ pub fn view(s: &State) -> Element<'_, Message> {
     }
     flagged.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
     ignored.sort_by(|a, b| a.name.cmp(&b.name));
-    let width = if collapsed { 56 } else { 210 };
-    let mut pane = column![].padding(6).spacing(3).width(width).height(Fill);
-    for section in &shared::SETTINGS_SECTIONS {
+    let width = if collapsed {
+        scale.pane_collapsed
+    } else {
+        scale.pane
+    };
+    let inset = if collapsed {
+        scale.gap / 2.0
+    } else {
+        scale.pad * 0.75
+    };
+    let mut pane = column![].spacing(scale.gap / 4.0);
+    if !collapsed {
+        pane = pane.push(
+            container(
+                look::small_input(s, "Search settings", &s.settings_query)
+                    .on_input(Message::SettingsQuery),
+            )
+            .padding(iced::Padding::default().bottom(scale.gap)),
+        );
+    }
+    let mut previous_group = "";
+    for section in matching_sections(s, collapsed) {
+        let group = match section.key {
+            "updates" | "health" => "Updates",
+            "sources" => "Accounts",
+            "appearance" => "Personalisation",
+            _ => "Discoverium",
+        };
+        if !collapsed && group != previous_group {
+            pane = pane.push(
+                container(
+                    look::semibold(s, group)
+                        .size(scale.font_small)
+                        .color(color(s.look.palette.muted)),
+                )
+                .padding(iced::Padding::default().top(scale.gap).left(scale.gap)),
+            );
+            previous_group = group;
+        }
+
         let active = current == section.key;
-        let glyph = icon(s, section.icon, active);
-        let glyph: Element<_> = if section.key == "health" && !flagged.is_empty() {
+        let (mut fill, mut icon_ink, radius) = look::nav_indicator(s, active);
+        let mut ink = s.look.palette.text;
+        if active && look::liquid(s) {
+            fill = color(&s.look.accent);
+            ink = s.look.on_accent;
+            icon_ink = ink;
+        } else if active && look::material(s) {
+            ink = &s.look.roles.on_secondary_container;
+        } else {
+            icon_ink = &s.look.accent_text;
+        }
+        let icon = glyph(s, section.icon, icon_ink, scale.icon as u32);
+        let count = (section.key == "health" && !flagged.is_empty()).then_some(flagged.len());
+        let icon = if let Some(count) = count {
             stack![
-                container(glyph).width(36).height(26),
-                container(badge(s, flagged.len().to_string(), true))
-                    .width(36)
-                    .height(26)
-                    .align_x(iced::Right)
-                    .align_y(iced::Bottom),
+                container(icon).center(scale.icon_large + scale.gap),
+                container(badge(s, count.to_string(), true))
+                    .align_right(scale.icon_large + scale.gap)
+                    .align_bottom(scale.icon_large + scale.gap),
             ]
             .into()
         } else {
-            container(glyph).width(36).into()
+            container(icon)
+                .center_x(scale.icon_large + scale.gap)
+                .into()
         };
-        let mut item = row![glyph].align_y(iced::Center);
-        if !collapsed {
-            let label = if active {
-                bold(s, section.name)
-            } else {
-                text(s, section.name)
-            };
-            item = item.push(label.size(density.font));
-        }
-        let label = if section.key == "health" && !flagged.is_empty() {
-            format!("{}, {} flagged", section.name, flagged.len())
-        } else {
-            section.name.into()
-        };
-        let palette = &s.look.palette;
-        let spec = s.look.style;
-        let strength = if spec.nav_pill { 0.20 } else { 0.22 };
-        let background = color(&shared::mix(palette.bg, &s.look.accent, strength));
-        let radius = if spec.nav_pill || spec.key != "default" {
-            button_radius(spec)
-        } else {
-            8.0
-        };
-        let hover = color(palette.btn_hover);
-        let base = color(palette.bg);
-        let category = button(s, item)
-            .width(Fill)
-            .padding(control_padding(s, [8, 4], density.font))
-            .style(move |theme, status| {
-                let mut style = button_style::text(theme, status);
-                style.background = if active {
-                    Some(background.into())
-                } else if status == button_style::Status::Hovered {
-                    Some(hover.into())
-                } else {
-                    None
-                };
-                if status == button_style::Status::Hovered && spec.hover_layer > 0.0 {
-                    let fill = if active { background } else { base };
-                    style.background = Some(tint(fill, style.text_color, spec.hover_layer).into());
-                }
-                style.border = border::rounded(radius);
-                style
-            })
-            .on_press(Message::Settings(section.key));
-        pane = pane.push(tip(s, category, label));
+        let label = count.map_or_else(
+            || section.name.into(),
+            |n| format!("{}, {n} flagged", section.name),
+        );
+        pane = pane.push(tip(
+            s,
+            pane_button(
+                s,
+                icon,
+                (!collapsed).then_some(section.name),
+                active,
+                fill,
+                ink,
+                radius,
+            )
+            .on_press(Message::Settings(section.key)),
+            label,
+        ));
     }
     let help = if narrow {
         "The window is too narrow for names"
@@ -287,28 +307,31 @@ pub fn view(s: &State) -> Element<'_, Message> {
     } else {
         "Icons only"
     };
-    let mut toggle = row![icon(
+    let toggle = tip(
         s,
-        if collapsed { "expand" } else { "collapse" },
-        false
-    )]
-    .spacing(density.gap)
-    .align_y(iced::Center);
-    if !collapsed {
-        toggle = toggle.push(muted(s, "Icons only"));
-    }
-    pane = pane.push(space::vertical().height(Fill)).push(tip(
-        s,
-        button(s, toggle)
-            .width(Fill)
-            .padding(control_padding(s, [6, 6], density.font))
-            .style(flat_button_skin(s))
-            .on_press_maybe((!narrow).then_some(Message::SetUi(
-                "settings_collapsed",
-                if collapsed { Value::Null } else { true.into() },
-            ))),
+        pane_button(
+            s,
+            container(glyph(
+                s,
+                if collapsed { "expand" } else { "collapse" },
+                &s.look.accent_text,
+                scale.icon as u32,
+            ))
+            .center_x(scale.icon_large + scale.gap)
+            .into(),
+            (!collapsed).then_some("Icons only"),
+            false,
+            Color::TRANSPARENT,
+            s.look.palette.muted,
+            look::button_radius(s.look.style),
+        )
+        .on_press_maybe((!narrow).then_some(Message::SetUi(
+            "settings_collapsed",
+            if collapsed { Value::Null } else { true.into() },
+        ))),
         help,
-    ));
+    );
+    let sidebar = column![scrollable(pane).height(Fill), toggle].padding([0.0, inset]);
     let name = shared::SETTINGS_SECTIONS
         .iter()
         .find(|section| section.key == current)
@@ -323,10 +346,10 @@ pub fn view(s: &State) -> Element<'_, Message> {
             muted(s, format!("Build {}", discoverium_platform::BUILD)),
             muted(s, shared::ICON_LICENCE),
         ]
-        .spacing(density.gap)
+        .spacing(scale.gap)
         .into(),
         _ => column![
-            bold(s, "Versions").size(15),
+            heading(s, "Versions"),
             setting_row(
                 s,
                 "Show pre-releases (betas, release candidates) in version lists",
@@ -335,7 +358,8 @@ pub fn view(s: &State) -> Element<'_, Message> {
                     on.into()
                 ))
             ),
-            bold(s, shared::CLOSE_TO_TRAY_HEADING).size(15),
+            container(heading(s, shared::CLOSE_TO_TRAY_HEADING))
+                .padding(iced::Padding::default().top(scale.section_gap - scale.gap)),
             setting_row(
                 s,
                 shared::CLOSE_TO_TRAY_LABEL,
@@ -344,28 +368,80 @@ pub fn view(s: &State) -> Element<'_, Message> {
                     on.into()
                 ))
             ),
-            muted(s, shared::CLOSE_TO_TRAY_NOTE).size(12),
+            muted(s, shared::CLOSE_TO_TRAY_NOTE).size(s.look.scale.font_small),
         ]
-        .spacing(density.gap)
+        .spacing(scale.gap)
         .into(),
     };
-    let body = column![
-        bold(s, name).size(15).color(color(s.look.palette.text)),
-        content
-    ]
-    .spacing(density.gap)
-    .padding([density.main_pad_y, density.main_pad_x])
-    .width(Fill)
-    .max_width(760);
+    let title = look::semibold(s, name).size(scale.font_page);
+    let body = column![title, content]
+        .spacing(scale.pad)
+        .padding([0.0, scale.pad])
+        .width(Fill)
+        .max_width(760);
+    let skin = if look::liquid(s) {
+        chrome_skin(s)
+    } else {
+        container::Style::default()
+    };
     row![
-        container(pane).height(Fill).style({
-            let skin = chrome_skin(s);
-            move |_| skin
-        }),
-        rule::vertical(1),
-        scrollable(body).width(Fill).height(Fill)
+        container(sidebar)
+            .width(width)
+            .height(Fill)
+            .style(move |_| skin),
+        scrollable(body).width(Fill).height(Fill),
     ]
     .into()
+}
+
+fn matching_sections(
+    s: &State,
+    collapsed: bool,
+) -> impl Iterator<Item = &'static shared::SettingsSection> {
+    let query = s.settings_query.trim().to_lowercase();
+    shared::SETTINGS_SECTIONS
+        .iter()
+        .filter(move |section| collapsed || section.name.to_lowercase().contains(&query))
+}
+
+fn pane_button<'a>(
+    s: &State,
+    icon: Element<'a, Message>,
+    label: Option<&'a str>,
+    active: bool,
+    fill: Color,
+    ink: &str,
+    radius: f32,
+) -> controls::Button<'a> {
+    let scale = s.look.scale;
+    let body = if let Some(label) = label {
+        let label = if active {
+            look::semibold(s, label)
+        } else {
+            text(s, label)
+        };
+        let content = row![icon, label].spacing(scale.gap).align_y(iced::Center);
+        container(content)
+            .width(Fill)
+            .center_y(Fill)
+            .padding([0.0, scale.gap / 2.0])
+    } else {
+        container(icon).center(Fill)
+    };
+    button(s, look::nav_marker(s, body.into(), active))
+        .width(Fill)
+        .height(scale.pane_item)
+        .padding(0)
+        .style(look::paint(fill, color(ink), radius, None))
+}
+
+fn heading<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    let heading = bold(s, label);
+    if look::material(s) {
+        heading.color(color(&s.look.roles.primary))
+    } else {
+        heading
+    }
 }
 
 fn health_settings<'a>(
@@ -373,10 +449,11 @@ fn health_settings<'a>(
     flagged: Vec<(&'a App, health::Report)>,
     ignored: Vec<&'a App>,
 ) -> Element<'a, Message> {
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let ui = &s.snap.ui;
     let mut body = column![muted(s, shared::HEALTH_INTRO)].spacing(gap);
-    for check in &shared::HEALTH_CHECKS {
+    let mut controls = column![];
+    for (index, check) in shared::HEALTH_CHECKS.iter().enumerate() {
         let control: Element<_> = if check.options.is_empty() {
             setting_toggle(s, shared::health_bool(ui, check), |on| {
                 Message::SetUi(check.global, on.into())
@@ -397,28 +474,28 @@ fn health_settings<'a>(
             })
             .into()
         };
-        body = body.push(
-            row![text(s, check.label).width(Fill), control]
-                .align_y(iced::Center)
-                .spacing(gap),
-        );
+        let line = setting_line(s, check.label, control);
+        if index > 0 {
+            controls = controls.push(look::hairline(s, 0));
+        }
+        controls = controls.push(line);
     }
     for (key, label) in [
         (health::SHOW_INDICATOR, "Show an indicator in the app list"),
         (health::HIDE_NON_INSTALLED, "Hide non-installed apps"),
     ] {
-        body = body.push(
-            row![
-                text(s, label).width(Fill),
-                setting_toggle(s, health::global_bool(ui, key), move |on| Message::SetUi(
-                    key.0,
-                    on.into()
-                )),
-            ]
-            .align_y(iced::Center)
-            .spacing(gap),
+        let line = setting_line(
+            s,
+            label,
+            setting_toggle(s, health::global_bool(ui, key), move |on| {
+                Message::SetUi(key.0, on.into())
+            }),
         );
+        controls = controls.push(look::hairline(s, 0)).push(line);
     }
+    body = body
+        .push(heading(s, "Checks"))
+        .push(look::card(s, controls));
     if flagged.is_empty() && ignored.is_empty() {
         body = body.push(muted(s, "No update health issues detected."));
     }
@@ -426,7 +503,7 @@ fn health_settings<'a>(
         let ids = flagged.iter().map(|(app, _)| app_id(app)).collect();
         body = body.push(
             row![
-                bold(s, format!("Detected apps ({})", flagged.len())).size(15),
+                bold(s, format!("Detected apps ({})", flagged.len())).size(s.look.scale.font_title),
                 tip(
                     s,
                     button(s, text(s, "Ignore all for this version"))
@@ -459,7 +536,7 @@ fn health_settings<'a>(
                 s,
                 s.backend.repo_icon_url(&app.url),
                 &app.name,
-                s.look.density.icon as u32
+                s.look.scale.icon_large as u32
             ),
             info,
         ]
@@ -489,10 +566,12 @@ fn health_settings<'a>(
                 .wrap(),
             );
         }
-        body = body.push(card);
+        body = body.push(look::card(s, card).padding(s.look.scale.pad));
     }
     if !ignored.is_empty() {
-        body = body.push(bold(s, format!("Ignored apps ({})", ignored.len())).size(15));
+        body = body.push(
+            bold(s, format!("Ignored apps ({})", ignored.len())).size(s.look.scale.font_title),
+        );
     }
     for app in ignored {
         body = body.push(panel(
@@ -502,7 +581,7 @@ fn health_settings<'a>(
                     s,
                     s.backend.repo_icon_url(&app.url),
                     &app.name,
-                    s.look.density.icon as u32
+                    s.look.scale.icon_large as u32
                 ),
                 column![
                     bold(s, &app.name),
@@ -531,16 +610,15 @@ fn health_settings<'a>(
 
 fn sources(s: &State) -> Element<'_, Message> {
     use SourceMessage::*;
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let state = &s.settings;
-    let density = s.look.density;
+    let scale = s.look.scale;
     let nav_width = if shared::settings_collapsed(&s.snap.ui, s.width) {
-        56.0
+        scale.pane_collapsed
     } else {
-        210.0
+        scale.pane
     };
-    let fields_width =
-        main_width(s).min(nav_width + 760.0) - nav_width - 2.0 * density.main_pad_x - 12.0;
+    let fields_width = main_width(s).min(nav_width + 760.0) - nav_width - 2.0 * scale.pad - 12.0;
     let mut body = column![muted(s, shared::SOURCES_INTRO)].spacing(gap + 4.0);
     if let Some(error) = &s.snap.sources.secrets_error {
         body = body.push(text(s, error).color(color(s.look.palette.danger_text)));
@@ -587,7 +665,7 @@ fn sources(s: &State) -> Element<'_, Message> {
             },
             draft,
         )
-        .font(look::notes_font(s))
+        .font(look::notes_font())
         .secure(!showing)
         .on_input(move |v| Message::Source(Draft(key, v)))
         .on_submit_maybe(save);
@@ -601,7 +679,7 @@ fn sources(s: &State) -> Element<'_, Message> {
         };
         let mut card = column![
             row![
-                bold(s, spec.name).size(14),
+                bold(s, spec.name),
                 badge(s, if is_set { "set" } else { "not set" }, !is_set)
             ]
             .spacing(gap),
@@ -611,7 +689,7 @@ fn sources(s: &State) -> Element<'_, Message> {
                 format!("{} ", spec.note),
                 "How to create one",
                 spec.help.into(),
-                12.0
+                scale.font_small
             ),
         ]
         .spacing(gap);
@@ -622,7 +700,7 @@ fn sources(s: &State) -> Element<'_, Message> {
     }
     let save = state.proxy.is_some().then_some(Message::Source(SaveProxy));
     let mut proxy = column![
-        bold(s, "GitHub request proxy").size(14),
+        bold(s, "GitHub request proxy"),
         row![
             text_input(
                 s,
@@ -632,7 +710,7 @@ fn sources(s: &State) -> Element<'_, Message> {
                     .as_deref()
                     .unwrap_or(&s.snap.sources.gh_req_prefix)
             )
-            .font(look::notes_font(s))
+            .font(look::notes_font())
             .on_input(|v| Message::Source(ProxyDraft(v)))
             .on_submit_maybe(save.clone()),
             button(s, text(s, "Save"))
@@ -641,37 +719,44 @@ fn sources(s: &State) -> Element<'_, Message> {
         ]
         .spacing(gap)
         .align_y(iced::Center),
-        muted(s, shared::PROXY_NOTE).size(12),
+        muted(s, shared::PROXY_NOTE).size(s.look.scale.font_small),
     ]
     .spacing(gap);
     if let Some((ok, message)) = state.messages.get("proxy") {
         proxy = proxy.push(feedback(s, *ok, message));
     }
-    body.push(proxy).into()
+    body.push(look::card(s, proxy).padding(scale.pad)).into()
 }
 
 fn feedback<'a>(s: &State, ok: bool, message: &'a str) -> iced::widget::Text<'a> {
-    text(s, message).size(12).color(color(if ok {
-        &s.look.accent_text
-    } else {
-        s.look.palette.danger_text
-    }))
+    text(s, message)
+        .size(s.look.scale.font_small)
+        .color(color(if ok {
+            &s.look.accent_text
+        } else {
+            s.look.palette.danger_text
+        }))
 }
 
 fn appearance(s: &State) -> Element<'_, Message> {
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let active = s
         .snap
         .ui
         .get("theme")
         .and_then(Value::as_str)
         .unwrap_or("system");
+    let scale = s.look.scale;
     let mut styles = row![].spacing(gap);
     for style in shared::STYLES {
-        let content = column![bold(s, style.name), muted(s, style.note).size(12)].spacing(3);
+        let content = column![
+            bold(s, style.name),
+            muted(s, style.note).size(s.look.scale.font_small)
+        ]
+        .spacing(gap / 2.0);
         styles = styles.push(
             choice_card(s, content, style.key == s.look.style.key)
-                .width(190)
+                .width(scale.pane * 0.73)
                 .on_press(Message::SetUi("style", style.key.into())),
         );
     }
@@ -679,65 +764,42 @@ fn appearance(s: &State) -> Element<'_, Message> {
     for theme in &shared::THEMES {
         let resolved = shared::resolve_theme(Some(theme.key), s.windows_dark);
         let p = shared::palette(resolved);
-        let swatches = row([p.bg, p.btn, p.text, p.accent].map(|hex| swatch(hex, 38, 36)));
-        let mut card = column![swatches, bold(s, theme.name)].spacing(3);
+        let swatches = row([p.bg, p.btn, p.text, p.accent]
+            .map(|hex| swatch(hex, scale.control + scale.gap / 4.0, scale.control)));
+        let mut card = column![swatches, bold(s, theme.name)].spacing(gap / 2.0);
         if !theme.note.is_empty() {
-            card = card.push(muted(s, theme.note).size(12));
+            card = card.push(muted(s, theme.note).size(s.look.scale.font_small));
         }
         themes = themes.push(
             choice_card(s, card, active == theme.key)
-                .width(170)
-                .height(116)
+                .width(scale.pane - 4.0 * scale.pad)
+                .height(scale.row * 2.0 + scale.gap / 2.0)
                 .on_press(Message::SetUi("theme", theme.key.into())),
         );
     }
     let mut accents = row![].spacing(gap).align_y(iced::Center);
-    let diameter = 26.0_f32.max(s.look.style.control_height);
-    let layer = s.look.style.hover_layer;
-    let foreground = color(s.look.palette.text);
+    let saved = s.snap.ui.get("accent").and_then(Value::as_str);
+    let active_accent = saved.unwrap_or(&s.look.accent);
     for hex in shared::ACCENT_PRESETS {
-        let chosen = s.look.accent == hex;
-        let bg = color(hex);
-        let line = color(s.look.palette.border);
-        let ring = color(if chosen {
-            s.look.palette.text
-        } else {
-            s.look.palette.bg
-        });
-        accents = accents.push(tip(
+        accents = accents.push(accent_swatch(
             s,
-            container(
-                button(s, space::horizontal())
-                    .width(diameter)
-                    .height(diameter)
-                    .padding(0)
-                    .style(move |_, status| button_style::Style {
-                        border: border::rounded(diameter / 2.0).width(2).color(line),
-                        ..button_style::Style::default().with_background(
-                            if status == button_style::Status::Hovered {
-                                tint(bg, foreground, layer)
-                            } else {
-                                bg
-                            },
-                        )
-                    })
-                    .on_press(Message::SetUi("accent", hex.into())),
-            )
-            .padding(2)
-            .style(move |_| {
-                container::Style::default()
-                    .border(border::rounded(diameter / 2.0 + 3.0).width(1).color(ring))
-            }),
             hex,
+            active_accent.eq_ignore_ascii_case(hex),
+            hex,
+            Message::SetUi("accent", hex.into()),
         ));
     }
+    let custom = saved.is_some()
+        && !shared::ACCENT_PRESETS
+            .iter()
+            .any(|hex| active_accent.eq_ignore_ascii_case(hex));
     accents = accents
-        .push(tip(
+        .push(accent_swatch(
             s,
-            button(s, swatch(&s.look.accent, 19, 19))
-                .padding(control_padding(s, 4, 12.0))
-                .on_press(Message::Source(SourceMessage::AccentPicker)),
+            active_accent,
+            custom,
             "Pick any colour",
+            Message::Source(SourceMessage::AccentPicker),
         ))
         .push(
             button(s, text(s, "Reset to the theme's colour")).on_press_maybe(
@@ -748,36 +810,46 @@ fn appearance(s: &State) -> Element<'_, Message> {
             ),
         );
     let mut body = column![
-        bold(s, shared::STYLE_HEADING).size(15),
+        heading(s, shared::STYLE_HEADING),
         styles.wrap(),
-        muted(s, shared::STYLE_NOTE).size(12),
-        bold(s, "Theme").size(15),
+        muted(s, shared::STYLE_NOTE).size(s.look.scale.font_small),
+        heading(s, "Theme"),
         themes.wrap(),
-        bold(s, "Accent colour").size(15),
+        heading(s, "Accent colour"),
         accents.wrap()
     ]
     .spacing(gap);
     if s.settings.picker {
-        let (r, g, b) = shared::parse_hex(&s.look.accent).expect("validated accent colour");
+        let accent = saved.unwrap_or(&s.look.accent);
+        let (r, g, b) = shared::parse_hex(accent).expect("validated accent colour");
         let components = [r, g, b];
-        let mut picker = column![muted(s, s.look.accent.clone())].spacing(gap);
+        let mut picker = column![muted(s, accent)].spacing(gap);
         for (i, (label, value)) in ["Red", "Green", "Blue"]
             .into_iter()
             .zip(components)
             .enumerate()
         {
+            let change = move |value| {
+                let mut rgb = components;
+                rgb[i] = value;
+                Message::SetUi(
+                    "accent",
+                    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]).into(),
+                )
+            };
+            let track = slider(0..=255, value, change)
+                .height(scale.icon_large)
+                .width(scale.pane - 3.0 * scale.pad);
+            let track = controls::step_control(
+                track.into(),
+                controls::focus_color(s),
+                Some(change(value.saturating_sub(1))),
+                Some(change(value.saturating_add(1))),
+            );
             picker = picker.push(
                 row![
-                    text(s, label).width(54),
-                    slider(0..=255, value, move |value| {
-                        let mut rgb = components;
-                        rgb[i] = value;
-                        Message::SetUi(
-                            "accent",
-                            format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]).into(),
-                        )
-                    })
-                    .width(180),
+                    text(s, label).width(scale.pane_collapsed),
+                    track,
                     text(s, value.to_string()),
                 ]
                 .spacing(gap)
@@ -787,36 +859,89 @@ fn appearance(s: &State) -> Element<'_, Message> {
         body = body.push(panel(s, picker, false));
     }
     body.push(muted(s, "Text on accent-coloured buttons switches between black and white, whichever is easier to read."))
-        .push(bold(s, "Layout").size(15))
+        .push(heading(s, "Layout"))
         .push(setting_row(s, "Compact: smaller spacing and icons, more rows on screen",
             setting_toggle(s, s.look.compact, |on| Message::SetUi("compact", on.into()))))
         .into()
+}
+
+fn accent_swatch<'a>(
+    s: &State,
+    hex: &str,
+    selected: bool,
+    label: &'a str,
+    action: Message,
+) -> Element<'a, Message> {
+    let scale = s.look.scale;
+    let diameter = scale.swatch;
+    let ring = color(s.look.palette.text);
+    let mark = if selected {
+        glyph(s, "check", shared::on_accent(hex), scale.icon_small as u32)
+    } else {
+        space::horizontal().into()
+    };
+    let dot = button(s, container(mark).center(diameter))
+        .width(diameter)
+        .height(diameter)
+        .padding(0)
+        .style(look::paint(
+            color(hex),
+            ring,
+            diameter / 2.0,
+            Some(Color::BLACK.scale_alpha(0.2)),
+        ))
+        .on_press(action);
+    tip(
+        s,
+        container(dot).padding(2).style(move |_| {
+            container::Style::default().border(
+                border::rounded(diameter)
+                    .width(if selected { 2 } else { 0 })
+                    .color(ring),
+            )
+        }),
+        label,
+    )
 }
 
 fn choice_card<'a>(
     s: &State,
     content: impl Into<Element<'a, Message>>,
     selected: bool,
-) -> iced::widget::Button<'a, Message> {
-    let spec = s.look.style;
-    let card = card_skin(s, 6.0);
-    let skin = button_skin(s, ButtonKind::Normal);
-    let outline = color(if selected {
-        &s.look.accent
+) -> controls::Button<'a> {
+    let m = look::material(s);
+    let r = &s.look.roles;
+    let (fill, ink) = if m && selected {
+        (
+            color(&r.secondary_container),
+            color(&r.on_secondary_container),
+        )
     } else {
-        s.look.palette.border
-    });
-    let width = if selected {
-        2
-    } else {
-        u32::from(spec.button_border)
+        (look::card_fill(s), color(s.look.palette.text))
     };
+    let card = card_skin(s, 8.0);
+    let skin = look::paint(fill, ink, 0.0, None);
+    let line = color(if m {
+        &r.outline_variant
+    } else {
+        s.look.palette.line
+    });
+    let accent = color(&s.look.accent);
     button(s, content)
-        .padding(8)
-        .style(move |theme, status| button_style::Style {
-            border: card.border.width(width).color(outline),
-            shadow: card.shadow,
-            ..skin(theme, status)
+        .height(Length::Shrink)
+        .padding(s.look.scale.gap)
+        .style(move |theme, status| {
+            let stroke = if selected && !m {
+                card.border.width(2).color(accent)
+            } else if !selected {
+                card.border.width(1).color(line)
+            } else {
+                card.border
+            };
+            button_style::Style {
+                border: stroke,
+                ..skin(theme, status)
+            }
         })
 }
 
@@ -825,13 +950,27 @@ fn setting_row<'a>(
     label: &'a str,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    row![text(s, label).width(Fill), control.into()]
-        .spacing(s.look.density.gap)
-        .align_y(iced::Center)
-        .into()
+    look::card(s, setting_line(s, label, control.into())).into()
 }
 
-fn swatch(hex: &str, width: u32, height: u32) -> Element<'static, Message> {
+fn setting_line<'a>(
+    s: &State,
+    label: &'a str,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let scale = s.look.scale;
+    row![
+        space::horizontal().width(0).height(scale.row.max(48.0)),
+        text(s, label).width(Fill),
+        control,
+    ]
+    .spacing(scale.gap)
+    .align_y(iced::Center)
+    .padding([0.0, scale.pad])
+    .into()
+}
+
+fn swatch(hex: &str, width: f32, height: f32) -> Element<'static, Message> {
     let bg = color(hex);
     container(space::horizontal())
         .width(width)

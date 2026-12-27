@@ -1,6 +1,7 @@
 use super::*;
+use crate::controls::Button;
 use iced::theme::palette::{Extended, Pair, Palette};
-use iced::widget::{text_input as input, tooltip, Button, TextInput};
+use iced::widget::{text_input as input, tooltip, TextInput};
 
 pub fn color(hex: &str) -> Color {
     let (r, g, b) = shared::parse_hex(hex).expect("validated palette colour");
@@ -9,12 +10,14 @@ pub fn color(hex: &str) -> Color {
 
 pub fn theme(look: &shared::Look) -> Theme {
     let p = &look.palette;
+    let r = &look.roles;
+    let m = look.style.key == "material";
     Theme::custom_with_fn(
         look.theme,
         Palette {
-            background: color(p.bg),
-            text: color(p.text),
-            primary: color(&look.accent),
+            background: color(if m { &r.surface } else { p.bg }),
+            text: color(if m { &r.on_surface } else { p.text }),
+            primary: color(if m { &r.primary } else { &look.accent }),
             success: color(&look.accent_text),
             warning: color(p.warn_text),
             danger: color(p.danger_border),
@@ -23,12 +26,12 @@ pub fn theme(look: &shared::Look) -> Theme {
             let mut extended = Extended::generate(palette);
             extended.is_dark = p.dark;
             extended.background.weak = Pair {
-                color: color(p.surface),
-                text: color(p.text),
+                color: color(if m { &r.surface_container } else { p.surface }),
+                text: palette.text,
             };
             extended.background.strong = Pair {
-                color: color(p.raised),
-                text: color(p.text),
+                color: color(if m { &r.surface_low } else { p.raised }),
+                text: palette.text,
             };
             extended.secondary.base = Pair {
                 color: color(p.btn),
@@ -40,7 +43,7 @@ pub fn theme(look: &shared::Look) -> Theme {
             };
             extended.primary.base = Pair {
                 color: palette.primary,
-                text: color(look.on_accent),
+                text: color(if m { &r.on_primary } else { look.on_accent }),
             };
             extended.primary.strong = extended.primary.base;
             extended.danger.base = Pair {
@@ -67,14 +70,162 @@ pub fn button_skin(
     s: &State,
     kind: ButtonKind,
 ) -> impl Fn(&Theme, button_style::Status) -> button_style::Style + 'static {
-    control_skin(s, kind, button_radius(s.look.style))
+    let base = control_skin(s, kind, button_radius(s.look.style));
+    let r = &s.look.roles;
+    let p = &s.look.palette;
+    let material_skin = match kind {
+        ButtonKind::Normal => paint(
+            color(&r.secondary_container),
+            color(&r.on_secondary_container),
+            f32::MAX,
+            None,
+        ),
+        ButtonKind::Primary => paint(color(&r.primary), color(&r.on_primary), f32::MAX, None),
+        ButtonKind::Danger => paint(
+            Color::TRANSPARENT,
+            color(p.danger_text),
+            f32::MAX,
+            Some(color(&r.outline)),
+        ),
+    };
+    let key = s.look.style.key;
+    move |theme, status| {
+        if key == "material" {
+            material_skin(theme, status)
+        } else {
+            let mut style = base(theme, status);
+            if key == "liquid" {
+                style.border = border::rounded(6);
+            }
+            style
+        }
+    }
+}
+
+pub fn material(s: &State) -> bool {
+    s.look.style.key == "material"
+}
+
+pub fn liquid(s: &State) -> bool {
+    s.look.style.key == "liquid"
+}
+
+pub fn paint(
+    fill: Color,
+    ink: Color,
+    radius: f32,
+    outline: Option<Color>,
+) -> impl Fn(&Theme, button_style::Status) -> button_style::Style + 'static {
+    move |_, status| {
+        use button_style::Status;
+        let layer = match status {
+            Status::Hovered => 0.08,
+            Status::Pressed => 0.12,
+            _ => 0.0,
+        };
+        let opacity = if status == Status::Disabled {
+            0.38
+        } else {
+            1.0
+        };
+        let bg = if fill.a == 0.0 {
+            ink.scale_alpha(layer)
+        } else {
+            tint(fill, ink, layer)
+        };
+        button_style::Style {
+            background: Some(bg.scale_alpha(opacity).into()),
+            text_color: ink.scale_alpha(opacity),
+            border: border::rounded(radius)
+                .width(u32::from(outline.is_some()))
+                .color(outline.unwrap_or(Color::TRANSPARENT).scale_alpha(opacity)),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn card_fill(s: &State) -> Color {
+    color(if material(s) {
+        &s.look.roles.surface_low
+    } else {
+        s.look.palette.raised
+    })
+}
+
+pub fn card<'a>(
+    s: &State,
+    body: impl Into<Element<'a, Message>>,
+) -> container::Container<'a, Message> {
+    let fill = card_fill(s);
+    let skin = card_skin(s, 8.0);
+    container(body)
+        .width(Fill)
+        .clip(true)
+        .style(move |_| skin.background(fill))
+}
+
+pub fn hairline(s: &State, inset: u16) -> iced::widget::Rule<'static, Theme> {
+    let color = color(if material(s) {
+        &s.look.roles.outline_variant
+    } else {
+        s.look.palette.line
+    });
+    rule::horizontal(1).style(move |_| rule::Style {
+        color,
+        radius: 0.into(),
+        fill_mode: rule::FillMode::Padded(inset),
+        snap: true,
+    })
 }
 
 pub fn chip_skin(
     s: &State,
     kind: ButtonKind,
 ) -> impl Fn(&Theme, button_style::Status) -> button_style::Style + 'static {
-    control_skin(s, kind, s.look.style.radius_chip)
+    let base = control_skin(s, kind, s.look.style.radius_chip);
+    let r = &s.look.roles;
+    let p = &s.look.palette;
+    let selected = matches!(kind, ButtonKind::Primary);
+    let m = material(s);
+    let liquid = liquid(s);
+    let skin = if m {
+        if selected {
+            paint(
+                color(&r.secondary_container),
+                color(&r.on_secondary_container),
+                8.0,
+                None,
+            )
+        } else {
+            paint(
+                Color::TRANSPARENT,
+                color(&r.on_surface),
+                8.0,
+                Some(color(&r.outline)),
+            )
+        }
+    } else if selected {
+        paint(
+            color(&s.look.accent),
+            color(s.look.on_accent),
+            f32::MAX,
+            None,
+        )
+    } else {
+        paint(
+            color(p.text).scale_alpha(0.09),
+            color(p.muted),
+            f32::MAX,
+            None,
+        )
+    };
+    move |theme, status| {
+        if m || liquid {
+            skin(theme, status)
+        } else {
+            base(theme, status)
+        }
+    }
 }
 
 fn control_skin(
@@ -111,7 +262,12 @@ fn control_skin(
         }
     };
     let spec = s.look.style;
-    let width = u32::from(spec.button_border || matches!(kind, ButtonKind::Danger));
+    let width = u32::from(spec.button_border);
+    let outline = if spec.key == "redmond" && matches!(kind, ButtonKind::Normal) {
+        color(p.line_strong)
+    } else {
+        outline
+    };
     move |_, status| {
         let bg = match status {
             Status::Hovered if spec.hover_layer > 0.0 => tint(normal, fg, spec.hover_layer),
@@ -131,22 +287,28 @@ fn control_skin(
     }
 }
 
-pub fn button<'a>(s: &State, content: impl Into<Element<'a, Message>>) -> Button<'a, Message> {
-    let density = s.look.density;
-    iced::widget::button(content)
+pub fn button<'a>(s: &State, content: impl Into<Element<'a, Message>>) -> Button<'a> {
+    Button::new(s, content)
+        .height(s.look.scale.control)
         .padding(control_padding(
             s,
-            [density.btn_pad_y, density.btn_pad_x],
-            12.0,
+            [0.0, s.look.scale.pad - s.look.scale.gap / 4.0],
+            s.look.scale.font_body,
         ))
         .style(button_skin(s, ButtonKind::Normal))
 }
 
-pub fn mini<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> Button<'a, Message> {
-    button(s, text(s, label).size(12)).padding(control_padding(s, [3, 8], 12.0))
+pub fn mini<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> Button<'a> {
+    button(
+        s,
+        container(text(s, label).size(s.look.scale.font_small))
+            .center_y(s.look.scale.control_small),
+    )
+    .height(s.look.scale.control_small)
+    .padding([0.0, s.look.scale.gap])
 }
 
-pub fn checkbox<'a>(s: &State, checked: bool) -> iced::widget::Checkbox<'a, Message> {
+pub fn checkbox<'a>(s: &State, checked: bool) -> controls::Checkbox<'a> {
     use iced::widget::checkbox::{Status, Style};
     let p = &s.look.palette;
     let (fill, hover, line, accent, muted) = (
@@ -156,8 +318,10 @@ pub fn checkbox<'a>(s: &State, checked: bool) -> iced::widget::Checkbox<'a, Mess
         color(&s.look.accent),
         color(p.muted),
     );
-    iced::widget::checkbox(checked)
-        .size(16)
+    let inner = iced::widget::checkbox(checked)
+        .size(s.look.scale.icon_small)
+        .text_size(s.look.scale.font_body)
+        .spacing(s.look.scale.gap)
         .font(s.font)
         .style(move |_, status| {
             let background = match status {
@@ -174,7 +338,8 @@ pub fn checkbox<'a>(s: &State, checked: bool) -> iced::widget::Checkbox<'a, Mess
                 border: border::rounded(3).width(1).color(line),
                 text_color: None,
             }
-        })
+        });
+    controls::Checkbox::new(s, checked, inner)
 }
 
 pub fn linked_text<'a>(
@@ -185,7 +350,8 @@ pub fn linked_text<'a>(
     size: f32,
 ) -> Element<'a, Message> {
     use iced::widget::{rich_text, span};
-    rich_text![
+    let activate = Message::OpenUrl(url.clone());
+    let link = rich_text![
         span(note).color(color(s.look.palette.muted)),
         span(label)
             .color(color(&s.look.accent_text))
@@ -196,24 +362,15 @@ pub fn linked_text<'a>(
     .font(s.font)
     .wrapping(text_widget::Wrapping::WordOrGlyph)
     .on_link_click(Message::OpenUrl)
-    .into()
+    .into();
+    controls::focusable(link, controls::focus_color(s), activate)
 }
 
 pub fn selection_box<'a>(
     s: &State,
     contents: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let surface = color(s.look.palette.surface);
-    let line = color(s.look.palette.line);
-    let skin = card_skin(s, 8.0);
-    container(contents)
-        .width(Fill)
-        .padding([6, 8])
-        .style(move |_| {
-            skin.background(surface)
-                .border(skin.border.width(1).color(line))
-        })
-        .into()
+    card(s, contents).padding(s.look.scale.gap).into()
 }
 
 pub fn divider(s: &State) -> iced::widget::Rule<'static, Theme> {
@@ -227,28 +384,55 @@ pub fn divider(s: &State) -> iced::widget::Rule<'static, Theme> {
 }
 
 pub fn text_input<'a>(s: &State, placeholder: &str, value: &str) -> TextInput<'a, Message> {
+    scaled_input(s, placeholder, value, s.look.scale.control)
+}
+
+pub fn small_input<'a>(s: &State, placeholder: &str, value: &str) -> TextInput<'a, Message> {
+    scaled_input(s, placeholder, value, s.look.scale.control_small)
+}
+
+fn scaled_input<'a>(
+    s: &State,
+    placeholder: &str,
+    value: &str,
+    height: f32,
+) -> TextInput<'a, Message> {
     let p = &s.look.palette;
-    let density = s.look.density;
-    let bg = color(p.input);
+    let r = &s.look.roles;
+    let m = material(s);
+    let liquid = liquid(s);
+    let bg = color(if m { &r.surface_high } else { p.input });
     let line = color(p.border);
-    let fg = color(p.text);
-    let muted = color(p.muted);
-    let accent = color(&s.look.accent);
-    let radius = s.look.style.radius;
+    let fg = color(if m { &r.on_surface } else { p.text });
+    let muted = color(if m { &r.on_surface_variant } else { p.muted });
+    let accent = controls::focus_color(s);
+    let radius = if m {
+        28.0
+    } else if liquid {
+        6.0
+    } else {
+        s.look.style.radius
+    };
     input(placeholder, value)
         .font(s.font)
-        .size(density.font)
-        .padding(control_padding(
-            s,
-            [density.btn_pad_y, density.btn_pad_x],
-            12.0,
-        ))
+        .size(s.look.scale.font_body)
+        .padding([
+            ((height - s.look.scale.font_body * 1.3) / 2.0).max(0.0),
+            s.look.scale.gap,
+        ])
+        .line_height(text_widget::LineHeight::Relative(1.3))
         .style(move |_, status| {
             let focused = matches!(status, input::Status::Focused { .. });
             input::Style {
                 background: bg.into(),
                 border: border::rounded(radius)
-                    .width(1)
+                    .width(if focused {
+                        2
+                    } else if m {
+                        0
+                    } else {
+                        1
+                    })
                     .color(if focused { accent } else { line }),
                 icon: muted,
                 placeholder: muted,
@@ -263,7 +447,7 @@ pub fn pick_list<'a, T, L, V>(
     options: L,
     selected: Option<V>,
     on_selected: impl Fn(T) -> Message + 'a,
-) -> iced::widget::PickList<'a, T, L, V, Message>
+) -> Element<'a, Message>
 where
     T: ToString + PartialEq + Clone + 'a,
     L: std::borrow::Borrow<[T]> + 'a,
@@ -272,30 +456,63 @@ where
     use iced::widget::pick_list::{self, Status};
 
     let spec = s.look.style;
-    iced::widget::pick_list(options, selected, on_selected)
+    let choices = options.borrow();
+    let current = selected
+        .as_ref()
+        .and_then(|value| choices.iter().position(|choice| choice == value.borrow()));
+    let before = current
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| choices.get(i))
+        .or_else(|| choices.last())
+        .cloned()
+        .map(&on_selected);
+    let after = choices
+        .get(current.map_or(0, |i| i + 1))
+        .or_else(|| choices.first())
+        .cloned()
+        .map(&on_selected);
+    let m = material(s);
+    let liquid = liquid(s);
+    let fill = color(if m {
+        &s.look.roles.surface_high
+    } else {
+        s.look.palette.input
+    });
+    let ink = color(if m {
+        &s.look.roles.on_surface
+    } else {
+        s.look.palette.text
+    });
+    let control = iced::widget::pick_list(options, selected, on_selected)
         .font(s.font)
+        .text_size(s.look.scale.font_body)
         .padding(control_padding(
             s,
-            button_style::DEFAULT_PADDING,
-            shared::NORMAL.font,
+            [0.0, s.look.scale.gap],
+            s.look.scale.font_body,
         ))
         .style(move |theme, status| {
             let mut style = pick_list::default(theme, status);
-            if spec.key != "default" {
-                style.border.radius = spec.radius.into();
-                if let (Status::Hovered, iced::Background::Color(fill)) = (status, style.background)
-                {
-                    style.background = tint(fill, style.text_color, spec.hover_layer).into();
-                }
-            }
+            style.border = border::rounded(button_radius(spec))
+                .width(u32::from(!m && !liquid))
+                .color(theme.extended_palette().secondary.strong.color);
+            style.text_color = ink;
+            let layer = if status == Status::Hovered { 0.08 } else { 0.0 };
+            style.background = tint(fill, ink, layer).into();
             style
         })
+        .into();
+    controls::step_control(control, controls::focus_color(s), before, after)
 }
 
 pub fn muted<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(s, label)
-        .size(s.look.density.font - 1.0)
-        .color(color(s.look.palette.muted))
+        .size(s.look.scale.font_small)
+        .color(color(if material(s) {
+            &s.look.roles.on_surface_variant
+        } else {
+            s.look.palette.muted
+        }))
 }
 
 pub fn panel<'a>(
@@ -303,13 +520,16 @@ pub fn panel<'a>(
     body: impl Into<Element<'a, Message>>,
     warning: bool,
 ) -> Element<'a, Message> {
+    if !warning {
+        return card(s, body).padding(s.look.scale.pad).into();
+    }
     let p = &s.look.palette;
     let bg = color(if warning { p.warn_bg } else { p.raised });
     let fg = color(if warning { p.warn_text } else { p.text });
     let line = color(p.line);
     let skin = card_skin(s, 6.0);
     container(body)
-        .padding(s.look.density.cell_pad)
+        .padding(s.look.scale.pad)
         .width(Fill)
         .style(move |_| {
             skin.background(bg)
@@ -328,9 +548,13 @@ pub fn tip<'a>(
     if label.is_empty() {
         body.into()
     } else {
-        tooltip(body, text(s, label).size(12), tooltip::Position::Bottom)
-            .style(box_skin(s))
-            .into()
+        tooltip(
+            body,
+            text(s, label).size(s.look.scale.font_small),
+            tooltip::Position::Bottom,
+        )
+        .style(box_skin(s))
+        .into()
     }
 }
 
@@ -347,8 +571,8 @@ pub fn badge<'a>(
         s.look.on_accent
     });
     let radius = s.look.style.radius_chip;
-    container(text(s, label).size(11).color(fg))
-        .padding([1, 5])
+    container(text(s, label).size(s.look.scale.font_small).color(fg))
+        .padding([s.look.scale.gap / 8.0, s.look.scale.gap / 2.0])
         .style(move |_| {
             container::Style::default()
                 .background(bg)
@@ -358,38 +582,35 @@ pub fn badge<'a>(
 }
 
 pub fn text<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> iced::widget::Text<'a> {
-    iced::widget::text(label).font(s.font)
+    iced::widget::text(label)
+        .font(s.font)
+        .size(s.look.scale.font_body)
 }
 
 pub fn bold<'a>(s: &State, label: impl text_widget::IntoFragment<'a>) -> iced::widget::Text<'a> {
-    let weight = match s.look.style.heading_weight {
-        500 => iced::font::Weight::Medium,
-        600 => iced::font::Weight::Semibold,
-        _ => iced::font::Weight::Bold,
-    };
-    text(s, label).font(iced::Font { weight, ..s.font })
+    semibold(s, label)
 }
 
-pub const DEFAULT_FONT: iced::Font = if cfg!(windows) {
-    iced::Font::with_name("Segoe UI")
-} else {
-    iced::Font::DEFAULT
-};
-
-pub fn notes_font(s: &State) -> iced::Font {
-    if s.look.style.key == "default" {
-        iced::Font::MONOSPACE
-    } else {
-        s.font
-    }
+pub fn semibold<'a>(
+    s: &State,
+    label: impl text_widget::IntoFragment<'a>,
+) -> iced::widget::Text<'a> {
+    text(s, label).font(iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..s.font
+    })
 }
 
-pub fn style_font(spec: shared::StyleSpec) -> iced::Font {
+pub fn notes_font() -> iced::Font {
+    iced::Font::MONOSPACE
+}
+
+pub fn style_font() -> iced::Font {
     use iced_graphics::text::{cosmic_text::fontdb, font_system};
 
     let mut fonts = font_system().write().expect("iced font system");
     let db = fonts.raw().db();
-    spec.fonts
+    ["Segoe UI Variable Text", "Segoe UI"]
         .iter()
         .find(|family| {
             db.query(&fontdb::Query {
@@ -411,7 +632,7 @@ pub fn control_padding(
         .to_absolute(iced::Pixels(text_size))
         .0;
     let extra =
-        (s.look.style.control_height - line_height - (padding.top + padding.bottom)).max(0.0) / 2.0;
+        (s.look.scale.control - line_height - (padding.top + padding.bottom)).max(0.0) / 2.0;
     iced::Padding {
         top: padding.top + extra,
         bottom: padding.bottom + extra,
@@ -421,10 +642,10 @@ pub fn control_padding(
 
 pub fn button_radius(spec: shared::StyleSpec) -> f32 {
     // Iced clamps quad corner radii to half the shorter side.
-    if spec.pill_buttons {
-        f32::MAX
-    } else {
-        spec.radius
+    match spec.key {
+        "material" => f32::MAX,
+        "liquid" => 6.0,
+        _ => spec.radius,
     }
 }
 
@@ -456,18 +677,16 @@ pub fn flat_button_skin(
 
 pub fn card_skin(s: &State, default_radius: f32) -> container::Style {
     let spec = s.look.style;
-    let radius = if spec.key == "default" {
-        default_radius
-    } else {
-        spec.radius_card
+    let radius = match spec.key {
+        "default" => default_radius,
+        "material" => 12.0,
+        _ => spec.radius_card,
     };
+    let stroke = if spec.key == "redmond" { 1 } else { 0 };
     container::Style {
-        border: border::rounded(radius),
-        shadow: iced::Shadow {
-            color: Color::BLACK.scale_alpha(if spec.shadow > 0.0 { 0.20 } else { 0.0 }),
-            offset: iced::Vector::new(0.0, spec.shadow / 3.0),
-            blur_radius: spec.shadow,
-        },
+        border: border::rounded(radius)
+            .width(stroke)
+            .color(color(s.look.palette.line)),
         ..container::Style::default()
     }
 }
@@ -482,11 +701,73 @@ pub fn box_skin(s: &State) -> impl Fn(&Theme) -> container::Style + 'static {
 }
 
 pub fn chrome_skin(s: &State) -> container::Style {
-    let alpha = s.look.style.chrome_alpha;
-    if alpha < 1.0 {
-        container::Style::default().background(color(s.look.palette.surface).scale_alpha(alpha))
+    let p = &s.look.palette;
+    let fill = if material(s) {
+        color(&s.look.roles.surface_container)
     } else {
-        container::Style::default()
+        color(p.surface).scale_alpha(s.look.style.chrome_alpha)
+    };
+    container::Style::default().background(fill)
+}
+
+pub fn nav_indicator(s: &State, active: bool) -> (Color, &str, f32) {
+    let p = &s.look.palette;
+    let r = &s.look.roles;
+    let radius = match s.look.style.key {
+        "material" => f32::MAX,
+        "redmond" => 4.0,
+        _ => 8.0,
+    };
+    if !active {
+        return (Color::TRANSPARENT, p.muted, radius);
+    }
+    let (fill, ink) = match s.look.style.key {
+        "material" => (
+            color(&r.secondary_container),
+            r.on_secondary_container.as_str(),
+        ),
+        "redmond" => (color(p.text).scale_alpha(0.07), s.look.accent_text.as_str()),
+        _ => (
+            color(&s.look.accent).scale_alpha(0.22),
+            s.look.accent_text.as_str(),
+        ),
+    };
+    (fill, ink, radius)
+}
+
+pub fn nav_marker<'a>(s: &State, body: Element<'a, Message>, active: bool) -> Element<'a, Message> {
+    let body = container(body).center(Fill);
+    if s.look.style.key != "redmond" || !active {
+        return body.into();
+    }
+    let accent = color(&s.look.accent);
+    let pill = container(space::horizontal())
+        .width(3)
+        .height(16)
+        .style(move |_| {
+            container::Style::default()
+                .background(accent)
+                .border(border::rounded(2))
+        });
+    iced::widget::stack![body, container(pill).width(Fill).center_y(Fill)].into()
+}
+
+pub fn chip_check(s: &State, selected: bool) -> Element<'static, Message> {
+    if material(s) && selected {
+        settings::glyph(
+            s,
+            "check",
+            &s.look.roles.on_secondary_container,
+            s.look.scale.icon_small as u32,
+        )
+    } else {
+        space::horizontal()
+            .width(if selected {
+                s.look.scale.icon_small
+            } else {
+                0.0
+            })
+            .into()
     }
 }
 
@@ -495,46 +776,71 @@ pub fn setting_toggle<'a>(
     checked: bool,
     change: impl Fn(bool) -> Message + 'a,
 ) -> Element<'a, Message> {
-    use iced::widget::{toggler, toggler::Status};
-
+    let scale = s.look.scale;
     if !s.look.style.switches {
-        return checkbox(s, checked).on_toggle(change).into();
+        return container(checkbox(s, checked).on_toggle(change))
+            .align_right(scale.switch_w)
+            .center_y(scale.switch_h)
+            .into();
     }
-
+    let r = &s.look.roles;
     let accent = color(&s.look.accent);
-    let on_accent = color(s.look.on_accent);
-    let track = color(s.look.palette.btn);
-    let outline = color(s.look.palette.muted);
-    let thumb = color(s.look.palette.text);
-    let hover_layer = s.look.style.hover_layer;
-    toggler(checked)
-        .size(20)
-        .width(Length::Shrink)
-        .on_toggle(change)
-        .style(move |_, status| {
-            let (fill, foreground) = if checked {
-                (accent, on_accent)
+    let muted = color(s.look.palette.muted);
+    let (fill, thumb, outline, inset, reduction) = match (s.look.style.key, checked) {
+        ("material", true) => (color(&r.primary), color(&r.on_primary), None, 3.0, 6.0),
+        ("material", false) => (
+            color(&r.surface_highest),
+            color(&r.outline),
+            Some(color(&r.outline)),
+            5.0,
+            12.0,
+        ),
+        ("liquid", true) => (accent, Color::WHITE, None, 2.0, 4.0),
+        ("liquid", false) => (
+            color(if s.look.palette.dark {
+                "#39393d"
             } else {
-                (track, thumb)
-            };
-            let hovered = matches!(status, Status::Hovered { .. });
-            toggler::Style {
-                background: if hovered {
-                    tint(fill, foreground, hover_layer)
-                } else {
-                    fill
-                }
-                .into(),
-                foreground: foreground.into(),
-                background_border_width: if checked { 0.0 } else { 1.0 },
-                background_border_color: outline,
-                foreground_border_width: 0.0,
-                foreground_border_color: Color::TRANSPARENT,
-                text_color: None,
-                border_radius: None,
-                padding_ratio: 0.15,
-            }
-        })
+                "#e3e3e6"
+            }),
+            Color::WHITE,
+            None,
+            2.0,
+            4.0,
+        ),
+        (_, true) => (accent, color(s.look.on_accent), None, 4.0, 8.0),
+        (_, false) => (Color::TRANSPARENT, muted, Some(muted), 4.0, 10.0),
+    };
+    let diameter = scale.switch_h - reduction;
+    let shadow = if liquid(s) {
+        iced::Shadow {
+            color: Color::BLACK.scale_alpha(0.35),
+            offset: iced::Vector::new(0.0, 1.0),
+            blur_radius: 3.0,
+        }
+    } else {
+        iced::Shadow::default()
+    };
+    let circle = container(space::horizontal())
+        .width(diameter)
+        .height(diameter)
+        .style(move |_| container::Style {
+            shadow,
+            ..container::Style::default()
+                .background(thumb)
+                .border(border::rounded(diameter / 2.0))
+        });
+    let thumb_position = container(circle)
+        .width(Fill)
+        .height(Fill)
+        .padding([0.0, inset])
+        .align_x(if checked { iced::Right } else { iced::Left })
+        .align_y(iced::Center);
+    button(s, thumb_position)
+        .width(scale.switch_w)
+        .height(scale.switch_h)
+        .padding(0)
+        .style(paint(fill, thumb, scale.switch_h / 2.0, outline))
+        .on_press(change(!checked))
         .into()
 }
 

@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
+mod controls;
 mod detail;
 mod filters;
 mod lists;
@@ -17,10 +18,9 @@ use discoverium_core::{health, view as shared};
 use filters::*;
 use lists::{apps_tab, installed_tab, search_tab};
 use look::{
-    badge, bold, box_skin, button, button_radius, button_skin, card_skin, checkbox, chip_skin,
-    chrome_skin, color, control_padding, divider, flat_button_skin, linked_text, mini, muted,
-    panel, pick_list, selection_box, setting_toggle, spinner, text, text_input, tint, tip,
-    ButtonKind,
+    badge, bold, box_skin, button, button_skin, card_skin, checkbox, chip_skin, chrome_skin, color,
+    control_padding, divider, flat_button_skin, linked_text, mini, muted, panel, pick_list,
+    selection_box, setting_toggle, spinner, text, text_input, tint, tip, ButtonKind,
 };
 use serde_json::Value;
 use std::sync::{
@@ -96,6 +96,9 @@ enum ManualField {
 
 #[derive(Clone)]
 enum Message {
+    FocusNext(bool),
+    FocusAdd,
+    SettingsQuery(String),
     Tick,
     /// The window's X: quits, or hides to the tray when that setting is on.
     Opened(iced::window::Id),
@@ -217,6 +220,7 @@ struct InstalledView {
 }
 
 struct State {
+    settings_query: String,
     backend: Backend,
     snap: Snapshot,
     tab: Tab,
@@ -263,13 +267,14 @@ fn boot(activate: Arc<AtomicBool>) -> State {
     let windows_dark = discoverium_platform::windows_dark();
     let windows_transparency = discoverium_platform::windows_transparency();
     let look = shared::look_env(&snap.ui, windows_dark, windows_transparency);
-    let font = look::style_font(look.style);
+    let font = look::style_font();
     let theme = look::theme(&look);
     let results = backend.search(platform.0, "");
     State {
         snap,
         backend,
         tab: Tab::Apps,
+        settings_query: String::new(),
         platform,
         query: String::new(),
         add_url: String::new(),
@@ -358,11 +363,7 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
         }
         Message::Opened(id) => {
             s.window = Some(id);
-            return if s.look.style.backdrop == "glass" {
-                sync_backdrop(id, Some(s.look.palette.dark))
-            } else {
-                Task::none()
-            };
+            return sync_backdrop(id, backdrop(s));
         }
         Message::CloseRequested(id) => {
             return if s.tray.is_some() {
@@ -375,9 +376,21 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
             // Settings always opens at the top (Updates).
             if t == Tab::Settings && s.tab != t {
                 set_ui(s, "settings_section", Value::Null);
+                s.settings_query.clear();
             }
             reload_installed = t == Tab::Installed && s.tab != t;
             s.tab = t;
+        }
+        Message::SettingsQuery(query) => s.settings_query = query,
+        Message::FocusNext(reverse) => return controls::traverse_focus(reverse),
+        Message::FocusAdd => {
+            return iced::widget::operation::scroll_to(
+                iced::widget::Id::new("apps-scroll"),
+                scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
+            )
+            .chain(iced::widget::operation::focus(iced::widget::Id::new(
+                "add-url",
+            )));
         }
         Message::PlatformSelected(p) => {
             s.platform = p;
@@ -938,9 +951,6 @@ fn refresh(s: &mut State, reload_installed: bool, environment_changed: bool) -> 
             != shared::resolve_theme(snap.ui.get("theme").and_then(Value::as_str), s.windows_dark)
     {
         let look = shared::look_env(&snap.ui, s.windows_dark, s.windows_transparency);
-        if look.style.key != s.look.style.key {
-            s.font = look::style_font(look.style);
-        }
         s.look = look;
         s.theme = look::theme(&s.look);
     }
@@ -954,22 +964,21 @@ fn refresh(s: &mut State, reload_installed: bool, environment_changed: bool) -> 
     Task::none()
 }
 
-fn backdrop(s: &State) -> Option<bool> {
-    (s.look.style.backdrop == "glass").then_some(s.look.palette.dark)
+fn backdrop(s: &State) -> (&'static str, bool) {
+    (s.look.style.backdrop, s.look.palette.dark)
 }
 
-fn sync_backdrop(id: iced::window::Id, dark: Option<bool>) -> Task<Message> {
+fn sync_backdrop(id: iced::window::Id, (kind, dark): (&'static str, bool)) -> Task<Message> {
     use raw_window_handle::RawWindowHandle;
 
-    // Iced's DX12 HWND swapchain only offers opaque composition. Keep the
-    // renderer background opaque even when Windows accepts a native backdrop.
+    // Windows wgpu uses an opaque HWND swapchain. Keep a solid base for the chrome.
     iced::window::run(id, move |window| {
         if let Ok(handle) = window.window_handle() {
             if let RawWindowHandle::Win32(handle) = handle.as_raw() {
-                if let Some(dark) = dark {
-                    discoverium_platform::apply_glass(handle.hwnd.get(), dark);
-                } else {
-                    discoverium_platform::clear_glass(handle.hwnd.get());
+                let hwnd = handle.hwnd.get();
+                discoverium_platform::clear_glass(hwnd);
+                if kind != "none" {
+                    discoverium_platform::apply_backdrop(hwnd, dark, kind);
                 }
             }
         }
@@ -1009,23 +1018,29 @@ fn app_icon(s: &State, url: Option<String>, name: &str, size: u32) -> Element<'s
     .into()
 }
 
-fn chip<'a>(
-    s: &State,
-    label: String,
-    selected: bool,
-    message: Message,
-) -> iced::widget::Button<'a, Message> {
-    button(s, text(s, label).size(12))
-        .padding(control_padding(s, [2, 8], 12.0))
-        .style(chip_skin(
-            s,
-            if selected {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Normal
-            },
-        ))
-        .on_press(message)
+fn chip<'a>(s: &State, label: String, selected: bool, message: Message) -> controls::Button<'a> {
+    button(
+        s,
+        container(
+            row![
+                look::chip_check(s, selected),
+                text(s, label).size(s.look.scale.font_small)
+            ]
+            .align_y(iced::Center),
+        )
+        .center_y(s.look.scale.control_small),
+    )
+    .height(s.look.scale.control_small)
+    .padding([0.0, s.look.scale.gap])
+    .style(chip_skin(
+        s,
+        if selected {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
+        },
+    ))
+    .on_press(message)
 }
 
 fn detail_width(s: &State) -> f32 {
@@ -1038,50 +1053,125 @@ fn main_width(s: &State) -> f32 {
     } else {
         0.0
     };
-    s.width - detail - 2.0 * s.look.density.main_pad_x
+    s.width - detail - s.look.scale.rail - 2.0 * s.look.scale.pad
+}
+
+fn navigation_rail(s: &State) -> Element<'_, Message> {
+    let scale = s.look.scale;
+    let tab = |page, name, icon| {
+        let active = s.tab == page;
+        let (fill, ink, radius) = look::nav_indicator(s, active);
+        let glyph = settings::glyph(s, icon, ink, scale.icon as u32);
+        let indicator = container(look::nav_marker(s, glyph, active))
+            .width(scale.rail_indicator_w)
+            .height(scale.rail_indicator_h)
+            .style(move |_| {
+                container::Style::default()
+                    .background(fill)
+                    .border(border::rounded(radius))
+            });
+        let label = look::semibold(s, name)
+            .size(scale.font_small)
+            .color(color(if active {
+                s.look.palette.text
+            } else {
+                s.look.palette.muted
+            }));
+        button(
+            s,
+            column![indicator, label]
+                .spacing(scale.gap / 2.0)
+                .align_x(iced::Center),
+        )
+        .width(scale.rail)
+        .height(Length::Shrink)
+        .padding(0)
+        .style(look::paint(Color::TRANSPARENT, color(ink), radius, None))
+        .on_press(Message::TabSelected(page))
+    };
+    let skin = chrome_skin(s);
+    container(
+        column![
+            tab(Tab::Apps, "Apps", "apps"),
+            tab(Tab::Search, "Search", "search"),
+            tab(Tab::Installed, "Installed", "installed"),
+            space::vertical().height(Fill),
+            tab(Tab::Settings, "Settings", "settings"),
+        ]
+        .spacing(scale.gap * 2.0)
+        .align_x(iced::Center)
+        .padding([scale.pad, 0.0]),
+    )
+    .width(scale.rail)
+    .height(Fill)
+    .style(move |_| skin)
+    .into()
 }
 
 fn view(s: &State) -> Element<'_, Message> {
-    let density = s.look.density;
-    let tab_btn = |label: String, tab| {
-        button(s, text(s, label).size(density.font))
-            .padding(control_padding(
-                s,
-                [density.btn_pad_y, density.btn_pad_x],
-                density.font,
-            ))
-            .style(button_skin(
-                s,
-                if s.tab == tab {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Normal
-                },
-            ))
-            .on_press(Message::TabSelected(tab))
-    };
-    let header = row![
-        bold(s, "Discoverium").size(20),
-        tab_btn(format!("Apps ({})", s.snap.apps.len()), Tab::Apps),
-        tab_btn("Search".into(), Tab::Search),
-        tab_btn("Installed".into(), Tab::Installed),
-        space::horizontal().width(Fill),
-        tip(s, tab_btn("⚙".into(), Tab::Settings), "Settings"),
-    ]
-    .spacing(density.gap)
-    .align_y(iced::Center)
-    .padding([density.main_pad_y, density.main_pad_x]);
+    let scale = s.look.scale;
+    let header = container(look::semibold(s, "Discoverium").size(scale.font_page))
+        .width(Fill)
+        .center_y(scale.bar)
+        .padding([0.0, scale.pad]);
     let main = match s.tab {
         Tab::Apps => apps_tab(s),
         Tab::Search => search_tab(s),
         Tab::Installed => installed_tab(s),
         Tab::Settings => settings::view(s),
     };
-    let mut body = row![container(main)
-        .width(Fill)
-        .height(Fill)
-        .padding([density.main_pad_y, density.main_pad_x])]
-    .height(Fill);
+    let main: Element<_> = if look::material(s) && s.tab == Tab::Apps {
+        let r = &s.look.roles;
+        let skin = look::paint(
+            color(&r.primary_container),
+            color(&r.on_primary_container),
+            16.0,
+            None,
+        );
+        let fab = button(
+            s,
+            row![
+                settings::glyph(s, "add", &r.on_primary_container, scale.icon as u32),
+                text(s, "Add app"),
+            ]
+            .spacing(scale.gap)
+            .align_y(iced::Center),
+        )
+        .height(scale.row)
+        .padding([(scale.row - scale.icon) / 2.0, scale.pad])
+        .style(move |theme, status| button_style::Style {
+            shadow: iced::Shadow {
+                color: Color::BLACK.scale_alpha(0.30),
+                offset: iced::Vector::new(0.0, 3.0),
+                blur_radius: 6.0,
+            },
+            ..skin(theme, status)
+        })
+        .on_press(Message::FocusAdd);
+        iced::widget::stack![
+            main,
+            container(fab)
+                .align_x(iced::Right)
+                .align_y(iced::Bottom)
+                .width(Fill)
+                .height(Fill)
+                .padding(scale.gap),
+        ]
+        .into()
+    } else {
+        main
+    };
+    let padding = if s.tab == Tab::Settings {
+        iced::Padding::default()
+    } else {
+        iced::Padding {
+            top: 0.0,
+            bottom: scale.pad,
+            left: scale.pad,
+            right: scale.pad,
+        }
+    };
+    let mut body = row![container(main).width(Fill).height(Fill).padding(padding)].height(Fill);
     if let Some(app) = s.selected.as_ref().and_then(|id| {
         s.snap
             .apps
@@ -1090,23 +1180,19 @@ fn view(s: &State) -> Element<'_, Message> {
     }) {
         body = body.push(detail::view(s, app));
     }
-    let mut status = row![].spacing(density.gap).align_y(iced::Center);
+    let mut status = row![].spacing(scale.gap).align_y(iced::Center);
     if s.snap.busy > 0 {
         status = status.push(spinner(s));
     }
     status = status.push(muted(s, &s.snap.status));
+    let skin = chrome_skin(s);
     column![
-        container(header).style({
-            let skin = chrome_skin(s);
-            move |_| skin
-        }),
-        divider(s),
-        body,
-        divider(s),
-        status
-            .push(space::horizontal().width(Fill))
-            .padding([6.0, density.main_pad_x])
-            .height(30),
+        row![navigation_rail(s), column![header, body].width(Fill)].height(Fill),
+        container(status)
+            .width(Fill)
+            .center_y(scale.control_small)
+            .padding([0.0, scale.pad])
+            .style(move |_| skin),
     ]
     .height(Fill)
     .into()
@@ -1122,6 +1208,14 @@ fn subscription(_: &State) -> Subscription<Message> {
         event::listen_with(|event, status, _| {
             use keyboard::key::Named;
             match (event, status) {
+                (
+                    Event::Keyboard(keyboard::Event::KeyPressed {
+                        key: keyboard::Key::Named(Named::Tab),
+                        modifiers,
+                        ..
+                    }),
+                    event::Status::Ignored,
+                ) => Some(Message::FocusNext(modifiers.shift())),
                 (
                     Event::Keyboard(keyboard::Event::KeyPressed {
                         key:
@@ -1151,8 +1245,8 @@ fn main() -> iced::Result {
         .subscription(subscription)
         .theme(|s: &State| s.theme.clone())
         .settings(iced::Settings {
-            default_font: look::DEFAULT_FONT,
-            default_text_size: iced::Pixels(shared::NORMAL.font),
+            default_font: iced::Font::DEFAULT,
+            default_text_size: iced::Pixels(shared::SCALE.font_body),
             ..iced::Settings::default()
         })
         .window_size((1100.0, 720.0))

@@ -97,27 +97,39 @@ fn counted_chip(
     italic: bool,
     selected: bool,
     message: Message,
-) -> iced::widget::Button<'static, Message> {
+) -> controls::Button<'static> {
     let style = if italic {
         iced::font::Style::Italic
     } else {
         iced::font::Style::Normal
     };
-    let count_color = if selected {
+    let m = look::material(s);
+    let count_color = if m {
+        color(if selected {
+            &s.look.roles.on_secondary_container
+        } else {
+            &s.look.roles.on_surface_variant
+        })
+    } else if selected {
         color(s.look.on_accent).scale_alpha(0.8)
     } else {
         color(s.look.palette.muted)
     };
+    let scale = s.look.scale;
     let caption = row![
+        look::chip_check(s, selected),
         text(s, label.to_owned())
-            .size(12)
+            .size(scale.font_small)
             .font(iced::Font { style, ..s.font }),
-        text(s, count.to_string()).size(10).color(count_color),
+        text(s, count.to_string())
+            .size(scale.font_small)
+            .color(count_color),
     ]
-    .spacing(4)
+    .spacing(scale.gap / 2.0)
     .align_y(iced::Center);
-    button(s, caption)
-        .padding(control_padding(s, [1, 8], 12.0))
+    button(s, container(caption).center_y(scale.control_small))
+        .height(scale.control_small)
+        .padding([0.0, scale.gap])
         .style(chip_skin(
             s,
             if selected {
@@ -151,7 +163,7 @@ pub fn show_bar(s: &State) -> Element<'_, Message> {
             Message::Show(tab, None)
         ),
     ]
-    .spacing(s.look.density.gap)
+    .spacing(s.look.scale.gap)
     .align_y(iced::Center);
     for (spec, count) in chips.iter().zip(counts) {
         bar = bar.push(tip(
@@ -211,7 +223,7 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
     let more = counts.counts.len() - visible.len();
     let change = |filter| Message::Filter(search, filter);
     let mut bar = row![muted(s, "Tags")]
-        .spacing(s.look.density.gap)
+        .spacing(s.look.scale.gap)
         .align_y(iced::Center);
     if !counts.counts.is_empty() || counts.untagged > 0 {
         bar = bar.push(tip(
@@ -219,13 +231,12 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
             chip(s, "All".into(), false, change(v::tags_select_all(&counts))),
             "Pick every tag here (and Untagged), then click off the ones you don't want",
         ));
+        let clear = mini(s, "None").style(chip_skin(s, ButtonKind::Normal));
         bar = bar.push(tip(
             s,
-            button(s, text(s, "None").size(12))
-                .padding(control_padding(s, [3, 6], 12.0))
-                .on_press_maybe(
-                    v::tag_filter_active(filter).then(|| change(v::tags_select_none(filter))),
-                ),
+            clear.on_press_maybe(
+                v::tag_filter_active(filter).then(|| change(v::tags_select_none(filter))),
+            ),
             "Clear the tag filter (Show and text filters stay)",
         ));
     }
@@ -303,7 +314,7 @@ pub fn nothing_matches(s: &State) -> Element<'_, Message> {
             text(s, "Nothing matches these filters."),
             button(s, text(s, "Clear filters")).on_press(Message::ClearFilters(s.tab)),
         ]
-        .spacing(s.look.density.gap)
+        .spacing(s.look.scale.gap)
         .align_y(iced::Center)
         .wrap(),
         false,

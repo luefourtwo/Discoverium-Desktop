@@ -18,19 +18,26 @@ const APP_GUESS_TIP: &str = "Guess again from the catalog, the name and (for app
 impl DiscoveriumApp {
     pub(crate) fn apps_tab(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let c = self.c.clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if ui.button("⟳ Check all").clicked() {
                 self.backend.check(None);
             }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.add_url).hint_text("A GitHub, GitLab or Codeberg project URL").desired_width(340.0));
+            let r = list_field(ui, &c, &mut self.add_url, "A GitHub, GitLab or Codeberg project URL", 340.0);
+            if std::mem::take(&mut self.focus_add_url) {
+                r.request_focus();
+                r.scroll_to_me(Some(egui::Align::Center));
+            }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Add").clicked() || enter) && !self.add_url.trim().is_empty() {
+            let add = if c.style.key == "material" {
+                look::primary(ui, &c, !self.add_url.trim().is_empty(), "Add")
+            } else { ui.button("Add") };
+            if (add.clicked() || enter) && !self.add_url.trim().is_empty() {
                 self.backend.add_url(self.add_url.trim(), self.platform);
                 self.add_url.clear();
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(c.scale.gap / 2.0);
         // Text and tag filters first ("base"), then Show.
         let tags: Vec<_> = snap.apps.iter().map(|a| snap.app_tags(a)).collect();
         let reports: Vec<health::Report> = snap.apps.iter().map(|a| health::report_now(a, &snap.ui)).collect();
@@ -109,12 +116,12 @@ impl DiscoveriumApp {
             self.nothing_matches(ui, Tab::Apps);
             return;
         }
-        ui.add_space(6.0);
+        ui.add_space(c.scale.gap);
         let show_indicator = health::global_bool(&snap.ui, health::SHOW_INDICATOR);
-        let outer_w = ui.available_width() - 14.0;
-        let icon = c.icon;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let w = outer_w;
+        let icon = c.scale.icon;
+        list_card(ui, &c, |ui| {
+            let w = ui.available_width().max(c.scale.pane * 3.25);
+            ui.set_min_width(w);
             let (ck, plat, inst, latest) = (28.0, 86.0, 120.0, 165.0);
             let gaps = ui.spacing().item_spacing.x * 5.0;
             // The buttons column gives way first (its buttons wrap), then the App column.
@@ -130,14 +137,14 @@ impl DiscoveriumApp {
                 header_cell(ui, &c, latest, "Latest");
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, c.line_strong));
-            ui.add_space(6.0);
+            ui.add_space(c.scale.gap);
             for &i in &shown {
                 let app = &snap.apps[i];
                 let key = id_of(app);
                 let sel = self.selected.as_ref() == Some(&key);
                 let row_id = format!("app:{}|{:?}", app.url, app.platform);
                 let mut heights = std::mem::take(&mut self.row_h);
-                let resp = table_row(ui, &mut heights, &row_id, sel, &c, |ui, h| {
+                let resp = table_row(ui, &mut heights, &row_id, Some(sel), &c, |ui, h| {
                     let mut m: f32 = 0.0;
                     m = m.max(cell(ui, ck, h, false, |ui| {
                         let mut picked = self.sel_apps.contains(&key);
@@ -154,8 +161,8 @@ impl DiscoveriumApp {
                         self.icon(ui, url, &app.name, icon);
                         crate::vcenter(ui, &format!("{row_id}#name"), |ui| {
                             ui.set_max_width(name_w - icon - 12.0);
-                            ui.label(look::bold(&app.name));
-                            ui.label(look::small_muted(&c, &app.author));
+                            ui.label(row_name(&c, &app.name));
+                            ui.label(row_support(&c, &app.author));
                             let target = TagTarget::App { url: app.url.clone(), os: app.platform };
                             self.tag_chips(ui, &tags[i], target, &row_id, APP_GUESS_TIP);
                         });
@@ -194,14 +201,19 @@ impl DiscoveriumApp {
                         if ui.button("Versions").on_hover_text("Pick a version to download, older ones included").clicked() {
                             self.show_versions(app);
                         }
-                        if app.latest_asset.is_some() && ui.button("Download").clicked() {
-                            self.backend.download(&app.url, app.platform);
+                        if app.latest_asset.is_some() {
+                            let download = if c.style.key == "material" { look::primary(ui, &c, true, "Download") }
+                                else { ui.button("Download") };
+                            if download.clicked() {
+                                self.backend.download(&app.url, app.platform);
+                            }
                         }
                     };
                     m = m.max(if one_line { cell(ui, act, h, false, actions) } else { wrap_cell(ui, act, h, actions) });
                     m
                 });
                 self.row_h = heights;
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, &app.name));
                 if resp.clicked() {
                     self.selected = Some(key.clone());
                 }
@@ -216,7 +228,7 @@ impl DiscoveriumApp {
             self.results = self.backend.search(self.platform, &self.query);
             self.results_for = Some(want);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.label("Platform");
             let before = self.platform;
@@ -225,13 +237,13 @@ impl DiscoveriumApp {
                     ui.selectable_value(&mut self.platform, os, view::os_label(os));
                 }
             });
-            let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search apps…").desired_width(320.0));
+            let r = list_field(ui, &c, &mut self.query, "Search apps…", 320.0);
             if r.changed() || before != self.platform {
                 self.sel_entries.clear();
             }
             ui.label(look::muted(&c, format!("{} apps", self.results.len())));
         });
-        ui.add_space(4.0);
+        ui.add_space(c.scale.gap / 2.0);
         let platform = self.platform;
         let results = self.results.clone();
         let tags: Vec<_> = results.iter().map(entry_tags).collect();
@@ -267,22 +279,24 @@ impl DiscoveriumApp {
             if hidden > 0 {
                 r.on_hover_text("Hidden results stay selected, but Add selected only adds the ones shown");
             }
-            ui.add_space(12.0);
+            ui.add_space(c.scale.pad);
             if look::primary(ui, &c, !chosen.is_empty(), "Add selected").clicked() {
                 self.backend.add_entries(&chosen, platform);
                 self.sel_entries.clear();
             }
         });
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for &i in &shown {
+        ui.add_space(c.scale.gap);
+        list_card(ui, &c, |ui| {
+            let columns = if ui.available_width() >= c.scale.pane * 3.25 { 2 } else { 1 };
+            let mut card = |ui: &mut egui::Ui, i: usize| {
                 let entry = &results[i];
                 let picked_now = self.sel_entries.contains(&entry.name);
                 let frame = c.card(8.0)
-                    .fill(if picked_now { look::blend(c.accent, c.surface, 0.12) } else { c.surface })
-                    .stroke(egui::Stroke::new(1.0, if picked_now { c.accent } else { c.line }))
-                    .inner_margin(egui::Margin::same(10));
-                frame.show(ui, |ui| {
+                    .fill(if picked_now && c.style.key == "material" { c.selected }
+                        else if picked_now { look::blend(c.accent, c.raised, 0.12) } else { c.raised })
+                    .stroke(if picked_now { egui::Stroke::new(1.0, c.accent) } else { c.card_stroke() })
+                    .inner_margin(egui::Margin::same(c.scale.gap as i8));
+                let mut draw = |ui: &mut egui::Ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -296,30 +310,44 @@ impl DiscoveriumApp {
                             }
                         }
                         let url = self.backend.entry_icon_url(entry);
-                        self.icon(ui, url, &entry.name, 48.0);
-                        let text_w = ui.available_width() - 90.0;
+                        self.icon(ui, url, &entry.name, c.scale.icon_large);
+                        let text_w = (ui.available_width() - c.scale.control * 2.5).max(1.0);
                         ui.vertical(|ui| {
                             ui.set_width(text_w);
+                            ui.set_max_width(text_w);
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            ui.horizontal(|ui| {
-                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                ui.label(look::heading(&c, &entry.name));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(egui::Label::new(row_name(&c, &entry.name)).truncate()).on_hover_text(&entry.name);
                                 if entry.verified {
                                     ui.label(RichText::new("✔ verified").color(c.accent_text));
                                 }
                             });
-                            ui.label(look::small_muted(&c, entry.author.as_deref().unwrap_or("")));
+                            ui.label(row_support(&c, entry.author.as_deref().unwrap_or("")));
                             ui.label(&entry.description);
-                            ui.label(look::small_muted(&c, entry.categories.join(", ")));
+                            ui.label(row_support(&c, entry.categories.join(", ")));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(!tracked[i], egui::Button::new(if tracked[i] { "Added" } else { "Add" })).clicked() {
+                            let label = if tracked[i] { "Added" } else { "Add" };
+                            let add = if c.style.key == "material" { look::primary(ui, &c, !tracked[i], label) }
+                                else { ui.add_enabled(!tracked[i], egui::Button::new(label)) };
+                            if add.clicked() {
                                 self.backend.add_entry(entry, platform);
                             }
                         });
                     });
+                };
+                frame.show(ui, |ui| {
+                    ui.set_min_height(c.scale.row);
+                    draw(ui);
                 });
-                ui.add_space(6.0);
+            };
+            for row in shown.chunks(columns) {
+                ui.columns(columns, |slots| {
+                    for (&i, slot) in row.iter().zip(slots) {
+                        slot.push_id(i, |ui| card(ui, i));
+                    }
+                });
+                ui.add_space(c.scale.gap);
             }
         });
     }
@@ -340,7 +368,7 @@ impl DiscoveriumApp {
         let base: Vec<usize> = (0..all.len()).filter(|&i| self.filter.matches(&all[i].tags.tags)).collect();
         let picked = view::show_picked(&snap.ui, "installed");
         let shown: Vec<usize> = base.iter().copied().filter(|&i| view::show_passes(&picked, &keys[i])).collect();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if ui.button("⟳ Rescan").clicked() {
                 self.backend.refresh_installed();
@@ -357,13 +385,14 @@ impl DiscoveriumApp {
                     }
                 }
             }
-            ui.add(egui::TextEdit::singleline(&mut self.installed_query).hint_text("Filter installed programs…").desired_width(280.0));
+            list_field(ui, &c, &mut self.installed_query, "Filter installed programs…", 280.0);
             ui.label(look::muted(&c, format!("{} programs", shown.len())));
-            if ui.button("+ Add program").on_hover_text("Add a program the scan missed (portable apps, programs without an uninstall entry)").clicked() {
+            let add = if c.style.key == "material" { look::primary(ui, &c, true, "+ Add program") } else { ui.button("+ Add program") };
+            if add.on_hover_text("Add a program the scan missed (portable apps, programs without an uninstall entry)").clicked() {
                 self.manual_form = Some(ManualProgram::default());
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(c.scale.gap / 2.0);
         self.manual_form(ui);
         self.groups_bar(ui, snap);
         let info = view::tag_counts(all.iter().map(|r| &r.tags.tags));
@@ -428,11 +457,11 @@ impl DiscoveriumApp {
         let targets: Vec<TagTarget> = chosen.iter().map(|k| TagTarget::Program { key: k.clone() }).collect();
         self.bulk_tags(ui, &targets, "Guess again from the catalog and the name; tags you removed stay removed");
         });
-        ui.add_space(6.0);
-        let outer_w = ui.available_width() - 14.0;
-        let icon = c.icon;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let w = outer_w;
+        ui.add_space(c.scale.gap);
+        let icon = c.scale.icon;
+        list_card(ui, &c, |ui| {
+            let w = ui.available_width().max(c.scale.pane * 3.25);
+            ui.set_min_width(w);
             let (ck, ver) = (28.0, if w < 1000.0 { 90.0 } else { 120.0 });
             let gaps = ui.spacing().item_spacing.x * 4.0;
             // Columns fit the width; the buttons column narrows first (they wrap).
@@ -447,14 +476,14 @@ impl DiscoveriumApp {
                 header_cell(ui, &c, repo_w, "Repos");
             });
             ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), egui::Stroke::new(1.0, c.line_strong));
-            ui.add_space(6.0);
+            ui.add_space(c.scale.gap);
             for &i in &shown {
                 let r = &all[i];
                 let key = r.program.key.clone();
                 let tracked = |url: &str| r.tracked.iter().any(|t| view::same_repo(&t.url, url));
                 let row_id = format!("program:{key}");
                 let mut heights = std::mem::take(&mut self.row_h);
-                table_row(ui, &mut heights, &row_id, false, &c, |ui, h| {
+                table_row(ui, &mut heights, &row_id, None, &c, |ui, h| {
                     let mut m: f32 = 0.0;
                     m = m.max(cell(ui, ck, h, false, |ui| {
                         let mut picked = self.sel_progs.contains(&key);
@@ -474,12 +503,12 @@ impl DiscoveriumApp {
                             ui.set_max_width(prog_w - icon - 12.0);
                             ui.horizontal(|ui| {
                                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                ui.label(look::bold(&r.program.name));
+                                ui.label(row_name(&c, &r.program.name));
                                 if r.manual {
                                     look::badge(ui, &c, false, "manual");
                                 }
                             });
-                            ui.label(look::small_muted(&c, r.program.publisher.as_deref().unwrap_or("")));
+                            ui.label(row_support(&c, r.program.publisher.as_deref().unwrap_or("")));
                             self.tag_chips(ui, &r.tags, TagTarget::Program { key: key.clone() }, &row_id, "Guess again from the catalog and the name; tags you removed stay removed");
                         });
                     }));
@@ -493,7 +522,7 @@ impl DiscoveriumApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                                     ui.label(RichText::new(if t.picked { "Linked" } else { "Matched by name" }).color(c.accent_text));
-                                    ui.label(RichText::new(&t.url).size(12.0));
+                                    ui.label(RichText::new(&t.url).size(c.scale.font_small));
                                     if look::danger(ui, &c, true, "Remove").on_hover_text("Stop tracking this repo").clicked() {
                                         self.backend.remove(&t.url, Os::current());
                                     }
@@ -502,7 +531,7 @@ impl DiscoveriumApp {
                             if r.tracked.is_empty() {
                                 match &r.suggestion {
                                     Some(s) => {
-                                        ui.label(RichText::new(&s.url).size(12.0));
+                                        ui.label(RichText::new(&s.url).size(c.scale.font_small));
                                         ui.label(look::small_muted(&c, view::origin_text(s.origin)));
                                     }
                                     None => {
@@ -517,7 +546,7 @@ impl DiscoveriumApp {
                                 for s in &r.suggestions {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                        ui.label(RichText::new(&s.url).size(12.0));
+                                        ui.label(RichText::new(&s.url).size(c.scale.font_small));
                                         if s.likely_official {
                                             look::badge(ui, &c, false, "likely official");
                                         }
@@ -658,6 +687,32 @@ impl DiscoveriumApp {
         if !close {
             self.manual_form = Some(m);
         }
-        ui.add_space(4.0);
+        ui.add_space(c.scale.gap / 2.0);
     }
+}
+
+
+fn list_field(ui: &mut egui::Ui, c: &look::Colors, value: &mut String, hint: &'static str, width: f32) -> egui::Response {
+    look::field(ui, c, value, hint, width.min(ui.available_width()), c.scale.control, false)
+}
+
+fn list_card(ui: &mut egui::Ui, c: &look::Colors, draw: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width();
+    let height = ui.available_height().max(c.scale.row * 2.0);
+    egui::ScrollArea::both().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+        c.card(8.0).fill(c.raised).inner_margin(egui::Margin::same(c.scale.gap as i8)).show(ui, |ui| {
+            ui.set_width((width - 2.0 * c.scale.gap - 2.0).max(1.0));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            draw(ui);
+            look::reveal_focus(ui);
+        });
+    });
+}
+
+fn row_name(c: &look::Colors, name: &str) -> RichText {
+    look::heading(c, name).size(c.scale.font_title)
+}
+
+fn row_support(c: &look::Colors, text: impl Into<String>) -> RichText {
+    look::small_muted(c, text)
 }

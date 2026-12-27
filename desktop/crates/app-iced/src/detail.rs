@@ -13,7 +13,7 @@ pub struct DetailState {
 
 pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let id = app_id(app);
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let mut actions = row![].spacing(gap).align_y(iced::Center);
     if app.latest_asset.is_some() {
         actions = actions.push(
@@ -25,7 +25,7 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                     text(s, "⬇").font(iced::Font::with_name("Segoe UI Symbol")),
                     text(s, "Download")
                 ]
-                .spacing(4),
+                .spacing(s.look.scale.gap * 4.0 / 8.0),
             )
             .style(button_skin(s, ButtonKind::Primary))
             .on_press(Message::Download(id.0.clone(), id.1)),
@@ -69,13 +69,18 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         .spacing(gap)
         .into()
     }))
-    .spacing(7);
+    .spacing(s.look.scale.gap * 7.0 / 8.0);
     let mut body = column![
         row![
-            app_icon(s, s.backend.repo_icon_url(&app.url), &app.name, 64),
-            bold(s, &app.name).size(20).width(Fill),
+            app_icon(
+                s,
+                s.backend.repo_icon_url(&app.url),
+                &app.name,
+                (s.look.scale.icon_large * 2.5) as u32
+            ),
+            bold(s, &app.name).size(s.look.scale.font_page).width(Fill),
             button(s, text(s, "✕"))
-                .padding(control_padding(s, [3, 7], 14.0))
+                .padding(control_padding(s, [3, 7], s.look.scale.font_body))
                 .style(flat_button_skin(s))
                 .on_press(Message::Select(None)),
         ]
@@ -83,9 +88,9 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         .align_y(iced::Center),
         column![
             muted(s, format!("by {}", app.author)),
-            linked_text(s, "", &app.url, app.url.clone(), s.look.density.font),
+            linked_text(s, "", &app.url, app.url.clone(), s.look.scale.font_body),
         ]
-        .spacing(2),
+        .spacing(s.look.scale.gap * 2.0 / 8.0),
         facts,
         actions.wrap(),
         health_box(s, app),
@@ -158,16 +163,17 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     body = if s.detail.versions {
         body.push(versions(s, app))
     } else {
-        body.push(bold(s, "Changelog").size(16)).push(panel(
-            s,
-            notes(s, app.changelog.as_deref().unwrap_or("—")),
-            false,
-        ))
+        body.push(bold(s, "Changelog").size(s.look.scale.font_title))
+            .push(panel(
+                s,
+                notes(s, app.changelog.as_deref().unwrap_or("—")),
+                false,
+            ))
     };
     let surface = color(s.look.palette.surface);
     let line = color(s.look.palette.line);
     let skin = card_skin(s, 0.0);
-    container(scrollable(body.padding([14.0, s.look.density.main_pad_x])).height(Fill))
+    container(scrollable(body.padding(s.look.scale.pad)).height(Fill))
         .width(detail_width(s))
         .height(Fill)
         .style(move |_| {
@@ -180,7 +186,7 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
 fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let id = app_id(app);
     let hr = health::report_now(app, &s.snap.ui);
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let mut body = column![].spacing(gap);
     if hr.has_issues() {
         let labels = column(
@@ -246,7 +252,7 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                 format!("{disclosure}  Update health settings for this app"),
             ),
         )
-        .padding(control_padding(s, [2, 0], 14.0))
+        .padding(control_padding(s, [2, 0], s.look.scale.font_body))
         .style(flat_button_skin(s))
         .on_press(Message::HealthOverrides),
     );
@@ -268,7 +274,7 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                         c.0
                     )),
                 ]
-                .spacing(3),
+                .spacing(s.look.scale.gap * 3.0 / 8.0),
             );
         }
     }
@@ -277,16 +283,16 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
 
 fn notes<'a>(s: &State, value: &'a str) -> iced::widget::Text<'a> {
     text(s, value)
-        .font(look::notes_font(s))
-        .size(12)
+        .font(look::notes_font())
+        .size(s.look.scale.font_small)
         .wrapping(text_widget::Wrapping::WordOrGlyph)
 }
 
 fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let id = app_id(app);
     let pre = ui_bool(s, "show_prereleases");
-    let gap = s.look.density.gap;
-    let mut body = column![bold(s, "Versions").size(16)].spacing(gap);
+    let gap = s.look.scale.gap;
+    let mut body = column![bold(s, "Versions").size(s.look.scale.font_title)].spacing(gap);
     if let Some(version) = &s.detail.rollback {
         body = body.push(panel(
             s,
@@ -323,7 +329,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             .filter(|r| pre || !r.prerelease || r.installed)
         {
             let mut heading = row![bold(s, &release.version)]
-                .spacing(4)
+                .spacing(s.look.scale.gap * 4.0 / 8.0)
                 .align_y(iced::Center);
             for (active, warning, label) in [
                 (release.installed, false, "installed"),
@@ -351,7 +357,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                 heading.wrap(),
                 muted(s, metadata).wrapping(text_widget::Wrapping::WordOrGlyph)
             ]
-            .spacing(3)
+            .spacing(s.look.scale.gap * 3.0 / 8.0)
             .width(Fill);
             if release.asset.is_none() {
                 info = info.push(muted(s, help.clone()));
@@ -385,7 +391,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                     .spacing(gap)
                     .align_y(iced::Center),
                 ]
-                .spacing(6),
+                .spacing(s.look.scale.gap * 6.0 / 8.0),
             );
         }
         if list.loading {

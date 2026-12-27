@@ -1,4 +1,4 @@
-//! Native window backdrop, gated on the renderer's surface alpha support.
+//! Native backdrop, gated on the renderer's surface alpha support.
 
 use discoverium_core::view::Look;
 use eframe::egui;
@@ -6,11 +6,19 @@ use eframe::egui;
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+#[derive(Clone, Copy, PartialEq)]
+#[cfg(windows)]
+struct Request {
+    hwnd: isize,
+    dark: bool,
+    kind: &'static str,
+}
+
 pub struct Glass {
     #[cfg(windows)]
     supports_alpha: bool,
     #[cfg(windows)]
-    requested: Option<(isize, bool)>,
+    requested: Option<Request>,
     #[cfg(windows)]
     transparent: Option<bool>,
     active: bool,
@@ -36,26 +44,31 @@ impl Glass {
     pub fn sync(&mut self, _ctx: &egui::Context, _frame: &eframe::Frame, _look: &Look) {
         #[cfg(windows)]
         {
-            let requested = if self.supports_alpha && _look.style.backdrop == "glass" {
+            let style = _look.style;
+            let requested = if self.supports_alpha && (style.backdrop == "mica"
+                || (style.backdrop == "glass" && style.chrome_alpha < 1.0))
+            {
                 _frame.window_handle().ok().and_then(|handle| match handle.as_raw() {
-                    RawWindowHandle::Win32(handle) => Some((handle.hwnd.get(), _look.palette.dark)),
+                    RawWindowHandle::Win32(handle) => Some(Request {
+                        hwnd: handle.hwnd.get(), dark: _look.palette.dark, kind: style.backdrop,
+                    }),
                     _ => None,
                 })
             } else {
                 None
             };
-            if let Some((hwnd, dark)) = requested {
-                if self.requested != requested {
-                    if self.requested.is_some() {
-                        discoverium_platform::clear_glass(hwnd);
-                    }
-                    self.active = discoverium_platform::apply_glass(hwnd, dark) != "none";
+            if self.requested != requested {
+                if let Some(previous) = self.requested {
+                    discoverium_platform::clear_glass(previous.hwnd);
                 }
-            } else if let Some((hwnd, _)) = self.requested {
-                discoverium_platform::clear_glass(hwnd);
-                self.active = false;
+                self.active = requested.is_some_and(|request| {
+                    if self.requested.is_none_or(|old| old.hwnd != request.hwnd) {
+                        discoverium_platform::clear_glass(request.hwnd);
+                    }
+                    discoverium_platform::apply_backdrop(request.hwnd, request.dark, request.kind) != "none"
+                });
+                self.requested = requested;
             }
-            self.requested = requested;
             if self.transparent != Some(self.active) {
                 _ctx.send_viewport_cmd(egui::ViewportCommand::Transparent(self.active));
                 self.transparent = Some(self.active);

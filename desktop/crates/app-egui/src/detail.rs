@@ -28,15 +28,15 @@ impl DiscoveriumApp {
         let id = (app.url.clone(), app.platform);
         let key = app_key(&app.url, app.platform);
         egui::Panel::right("detail")
-            .min_size(340.0)
-            .default_size(380.0)
-            .frame(c.card(0.0).fill(self.content_fill(c.surface)).inner_margin(egui::Margin::same(14)).stroke(egui::Stroke::new(1.0, c.line)))
+            .min_size(c.scale.pane + c.scale.rail)
+            .default_size(c.scale.pane + c.scale.rail + c.scale.pad * 3.0)
+            .frame(c.card(0.0).fill(c.surface).inner_margin(egui::Margin::same(c.scale.pad as i8)).stroke(egui::Stroke::new(1.0, c.line)))
             .show(root, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let url = self.backend.repo_icon_url(&app.url);
-                        self.icon(ui, url, &app.name, 64.0);
-                        ui.label(look::heading(&c, &app.name).size(20.0).color(c.heading));
+                        self.icon(ui, url, &app.name, c.scale.icon_large);
+                        ui.label(look::heading(&c, &app.name).size(c.scale.font_page).color(c.heading));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(egui::Button::new(RichText::new("✕").color(c.muted)).frame(false)).clicked() {
                                 self.selected = None;
@@ -45,7 +45,7 @@ impl DiscoveriumApp {
                     });
                     ui.label(look::muted(&c, format!("by {}", app.author)));
                     ui.hyperlink(&app.url);
-                    ui.add_space(6.0);
+                    ui.add_space(c.scale.gap);
                     egui::Grid::new("facts").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
                         let mut row = |k: &str, v: String| {
                             ui.label(look::muted(&c, k));
@@ -58,7 +58,7 @@ impl DiscoveriumApp {
                         row("Released", app.release_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default());
                         row("Download", view::asset_text(app));
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(c.scale.gap);
                     ui.horizontal_wrapped(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         if app.latest_asset.is_some() && look::primary(ui, &c, true, "⬇ Download").clicked() {
@@ -124,14 +124,14 @@ impl DiscoveriumApp {
                             }
                         });
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(c.scale.gap);
                     if self.versions_open {
                         self.versions(ui, snap, app);
                     } else {
-                        ui.label(look::heading(&c, "Changelog").size(16.0).color(c.heading));
-                        c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui.label(look::heading(&c, "Changelog").size(c.scale.font_title).color(c.heading));
+                        c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(c.scale.gap as i8)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(RichText::new(app.changelog.as_deref().unwrap_or("—")).monospace().size(12.0));
+                            ui.label(RichText::new(app.changelog.as_deref().unwrap_or("—")).monospace().size(c.scale.font_small));
                         });
                     }
                 });
@@ -202,7 +202,7 @@ impl DiscoveriumApp {
         let key = app_key(&app.url, app.platform);
         let vl = snap.versions.get(&key);
         let pre = snap.ui.get("show_prereleases").and_then(|v| v.as_bool()).unwrap_or(false);
-        ui.label(look::heading(&c, "Versions").size(16.0).color(c.heading));
+        ui.label(look::heading(&c, "Versions").size(c.scale.font_title).color(c.heading));
         if let Some(v) = self.confirm_version.clone() {
             look::warn_box(ui, &c, |ui| {
                 ui.label(look::bold(format!("Going back from {} to {v}.", app.installed_version.as_deref().unwrap_or(""))));
@@ -273,13 +273,13 @@ impl DiscoveriumApp {
                     });
                 });
                 if self.open_notes.as_deref() == Some(v.version.as_str()) {
-                    c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(c.scale.gap as i8)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(v.notes.as_deref().filter(|n| !n.is_empty()).unwrap_or("No release notes.")).monospace().size(12.0));
+                        ui.label(RichText::new(v.notes.as_deref().filter(|n| !n.is_empty()).unwrap_or("No release notes.")).monospace().size(c.scale.font_small));
                     });
                 }
             });
-            ui.add_space(4.0);
+            ui.add_space(c.scale.gap / 2.0);
         }
         match vl {
             Some(v) if v.loading => {

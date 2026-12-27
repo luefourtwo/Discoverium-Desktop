@@ -17,9 +17,9 @@ fn icon(name: &str, color: &str) -> Image {
 #[derive(Default)]
 pub(super) struct Backdrop {
     #[cfg(windows)]
-    requested: std::cell::Cell<Option<bool>>,
+    requested: std::cell::Cell<Option<(bool, &'static str)>>,
     #[cfg(windows)]
-    applied: std::cell::Cell<Option<(isize, bool, bool)>>,
+    applied: std::cell::Cell<Option<(isize, bool, &'static str, bool)>>,
     #[cfg(windows)]
     alpha_renderer: std::cell::OnceCell<bool>,
 }
@@ -47,8 +47,8 @@ impl Backdrop {
                     };
                     let hwnd = handle.hwnd.get();
                     let previous = self.applied.get();
-                    let Some(dark) = requested else {
-                        if previous.is_some_and(|(old, _, _)| old == hwnd) {
+                    let Some((dark, kind)) = requested else {
+                        if previous.is_some_and(|(old, _, _, _)| old == hwnd) {
                             discoverium_platform::clear_glass(hwnd);
                             window.set_transparent(false);
                         }
@@ -63,20 +63,18 @@ impl Backdrop {
                     {
                         return false;
                     }
-                    if let Some((old, old_dark, active)) = previous {
-                        if old == hwnd && old_dark == dark {
+                    if let Some((old, old_dark, old_kind, active)) = previous {
+                        if old == hwnd && old_dark == dark && old_kind == kind {
                             return active;
                         }
-                        if old == hwnd {
-                            discoverium_platform::clear_glass(hwnd);
-                        }
                     }
+                    discoverium_platform::clear_glass(hwnd);
                     window.set_transparent(true);
-                    let active = discoverium_platform::apply_glass(hwnd, dark) != "none";
+                    let active = discoverium_platform::apply_backdrop(hwnd, dark, kind) != "none";
                     if !active {
                         window.set_transparent(false);
                     }
-                    self.applied.set(Some((hwnd, dark, active)));
+                    self.applied.set(Some((hwnd, dark, kind, active)));
                     active
                 })
                 .unwrap_or(false);
@@ -113,56 +111,124 @@ pub(super) fn appearance(
     backdrop: &Backdrop,
 ) {
     let look = view::look_env(&snap.ui, windows_dark, transparency);
+    let spec = look.style;
+    let material = spec.key == "material";
+    let liquid = spec.key == "liquid";
+    let redmond = spec.key == "redmond";
+    let roles = &look.roles;
     let p = &look.palette;
-    let d = &look.density;
+    let scale = look.scale;
     let style = ui.global::<Style>();
     style.set_dark(p.dark);
-    style.set_compact(look.compact);
-    style.set_bg(color(p.bg));
-    style.set_surface(color(p.surface));
-    style.set_raised(color(p.raised));
-    style.set_btn(color(p.btn));
+    style.set_bg(color(if material { &roles.surface } else { p.bg }));
+    style.set_surface(color(if material {
+        &roles.surface_container
+    } else {
+        p.surface
+    }));
+    style.set_raised(color(if material {
+        &roles.surface_low
+    } else {
+        p.raised
+    }));
+    style.set_btn(color(if material {
+        &roles.secondary_container
+    } else {
+        p.btn
+    }));
     style.set_hover(color(p.btn_hover));
-    style.set_input(color(p.input));
-    style.set_border(color(p.border));
-    style.set_line(color(p.line));
-    style.set_line_strong(color(p.line_strong));
-    style.set_text(color(p.text));
-    style.set_muted(color(p.muted));
-    style.set_heading(color(p.heading));
+    style.set_input(color(if material {
+        &roles.surface_high
+    } else {
+        p.input
+    }));
+    style.set_border(color(if material { &roles.outline } else { p.border }));
+    style.set_line(color(if material {
+        &roles.outline_variant
+    } else {
+        p.line
+    }));
+    style.set_line_strong(color(if material {
+        &roles.outline
+    } else {
+        p.line_strong
+    }));
+    style.set_text(color(if material { &roles.on_surface } else { p.text }));
+    style.set_muted(color(if material {
+        &roles.on_surface_variant
+    } else {
+        p.muted
+    }));
+    style.set_heading(color(if material {
+        &roles.on_surface
+    } else {
+        p.heading
+    }));
     style.set_danger(color(p.danger_text));
     style.set_warn_bg(color(p.warn_bg));
     style.set_warn_text(color(p.warn_text));
-    style.set_accent(color(&look.accent));
-    style.set_on_accent(color(look.on_accent));
+    style.set_accent(color(if material {
+        &roles.primary
+    } else {
+        &look.accent
+    }));
+    style.set_on_accent(color(if material {
+        &roles.on_primary
+    } else {
+        look.on_accent
+    }));
     style.set_accent_text(color(&look.accent_text));
-    style.set_gap(d.gap);
-    style.set_pad_x(d.btn_pad_x);
-    style.set_pad_y(d.btn_pad_y);
-    style.set_cell(d.cell_pad);
-    style.set_main_x(d.main_pad_x);
-    style.set_main_y(d.main_pad_y);
-    style.set_font(d.font);
-    style.set_icon(d.icon);
-    let spec = look.style;
+    style.set_gap(scale.gap);
+    style.set_pad(scale.pad);
+    style.set_section_gap(scale.section_gap);
+    style.set_font(scale.font_body);
+    style.set_font_small(scale.font_small);
+    style.set_font_title(scale.font_title);
+    style.set_font_page(scale.font_page);
+    style.set_icon_small(scale.icon_small);
+    style.set_icon(scale.icon);
+    style.set_icon_large(scale.icon_large);
+    style.set_control_height(scale.control);
+    style.set_control_small(scale.control_small);
+    style.set_row(scale.row);
+    style.set_rail(scale.rail);
+    style.set_indicator_width(scale.rail_indicator_w);
+    style.set_indicator_height(scale.rail_indicator_h);
+    style.set_bar(scale.bar);
+    style.set_pane(scale.pane);
+    style.set_pane_collapsed(scale.pane_collapsed);
+    style.set_pane_item(scale.pane_item);
+    style.set_switch_width(scale.switch_w);
+    style.set_switch_height(scale.switch_h);
+    style.set_swatch(scale.swatch);
     style.set_standard(spec.key == "default");
-    style.set_radius(spec.radius);
-    style.set_radius_card(spec.radius_card);
+    style.set_material(material);
+    style.set_liquid(liquid);
+    style.set_redmond(redmond);
+    style.set_primary_container(color(&roles.primary_container));
+    style.set_on_primary_container(color(&roles.on_primary_container));
+    style.set_on_secondary(color(&roles.on_secondary_container));
+    style.set_surface_highest(color(&roles.surface_highest));
+    style.set_radius(if liquid { 6.0 } else { spec.radius });
+    style.set_radius_card(if material { 12.0 } else { spec.radius_card });
     style.set_radius_chip(spec.radius_chip);
     style.set_pill_buttons(spec.pill_buttons);
     style.set_button_border(spec.button_border);
-    style.set_control_height(spec.control_height);
     style.set_switches(spec.switches);
     style.set_nav_pill(spec.nav_pill);
-    style.set_heading_weight(i32::from(spec.heading_weight));
-    style.set_shadow(spec.shadow);
+    style.set_shadow(if material || liquid || redmond {
+        0.0
+    } else {
+        spec.shadow
+    });
     style.set_chrome_alpha(spec.chrome_alpha);
     style.set_hover_layer(spec.hover_layer);
-    ui.set_font_family(style_font(spec).into());
+    ui.set_font_family(style_font(view::style_spec("default")).into());
     #[cfg(windows)]
-    backdrop
-        .requested
-        .set((spec.backdrop == "glass").then_some(p.dark));
+    backdrop.requested.set(
+        (spec.backdrop != "none" && transparency && (!liquid || spec.chrome_alpha < 1.0))
+            .then_some((p.dark, spec.backdrop)),
+    );
     backdrop.sync(ui);
     let data = ui.global::<SettingsData>();
     data.set_style_key(spec.key.into());
@@ -173,8 +239,15 @@ pub(super) fn appearance(
             .map_or("system", |t| t.key)
             .into(),
     );
-    data.set_accent(look.accent.as_str().into());
-    let (red, green, blue) = view::parse_hex(&look.accent).unwrap_or_default();
+    let accent = snap
+        .ui
+        .get("accent")
+        .and_then(|value| value.as_str())
+        .filter(|value| view::parse_hex(value).is_some())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| look.accent.clone());
+    data.set_accent(accent.as_str().into());
+    let (red, green, blue) = view::parse_hex(&accent).unwrap_or_default();
     data.set_red(red.into());
     data.set_green(green.into());
     data.set_blue(blue.into());
@@ -221,14 +294,15 @@ pub(super) fn appearance(
         .iter()
         .map(|s| SectionItem {
             name: s.name.into(),
-            icon: icon(
-                s.icon,
-                if section == s.key {
-                    &look.accent
-                } else {
-                    p.text
-                },
-            ),
+            group: match s.key {
+                "updates" => "Updates",
+                "sources" => "Accounts",
+                "appearance" => "Personalisation",
+                "about" => "Discoverium",
+                _ => "",
+            }
+            .into(),
+            icon: icon(s.icon, "#ffffff"),
             count: if s.key == "health" { flagged } else { 0 },
         })
         .collect();
@@ -348,6 +422,10 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     data.set_secrets_error(snap.sources.secrets_error.as_deref().unwrap_or("").into());
 }
 
+fn category_matches(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(&query.trim().to_lowercase())
+}
+
 pub(super) fn wire(
     ui: &MainWindow,
     backend: &Backend,
@@ -355,6 +433,42 @@ pub(super) fn wire(
     refresh: Rc<impl Fn() + 'static>,
 ) {
     let data = ui.global::<SettingsData>();
+    let style = ui.global::<Style>();
+    style.set_nav_icons(model(
+        ["apps", "search", "installed", "settings"]
+            .into_iter()
+            .map(|name| icon(name, "#ffffff"))
+            .collect(),
+    ));
+    style.set_add_icon(icon("add", "#ffffff"));
+    style.set_check_icon(icon("check", "#ffffff"));
+    style.set_chevron_icon(icon("chevron", "#ffffff"));
+    data.on_category_matches(|name, query| category_matches(&name, &query));
+    data.on_category_target(|query, from, step, include_collapse| {
+        let count = view::SETTINGS_SECTIONS.len() as i32;
+        let candidates: Vec<_> = (0..count + i32::from(include_collapse))
+            .filter(|&i| {
+                i == count || category_matches(view::SETTINGS_SECTIONS[i as usize].name, &query)
+            })
+            .collect();
+        let first = candidates.first().copied().unwrap_or(from);
+        let last = candidates.last().copied().unwrap_or(from);
+        match step {
+            -2 => first,
+            2 => last,
+            -1 => candidates
+                .iter()
+                .rev()
+                .copied()
+                .find(|&i| i < from)
+                .unwrap_or(last),
+            _ => candidates
+                .iter()
+                .copied()
+                .find(|&i| i > from)
+                .unwrap_or(first),
+        }
+    });
     data.set_health_intro(view::HEALTH_INTRO.into());
     data.set_sources_intro(view::SOURCES_INTRO.into());
     data.set_proxy_note(view::PROXY_NOTE.into());
@@ -368,6 +482,7 @@ pub(super) fn wire(
             .map(|v| AccentItem {
                 value: (*v).into(),
                 paint: color(v),
+                mark: color(view::on_accent(v)),
             })
             .collect(),
     ));

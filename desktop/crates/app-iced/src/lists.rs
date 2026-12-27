@@ -7,21 +7,21 @@ fn group_editor<'a>(s: &State, editor: &'a GroupEditor, can_save: bool) -> Eleme
     let save = (can_save && !editor.name.trim().is_empty()).then_some(Message::SaveGroup);
     row![
         text_input(s, "Group name", &editor.name)
-            .size(12)
+            .size(s.look.scale.font_small)
             .width(135)
             .on_input(Message::GroupNameChanged)
             .on_submit_maybe(save.clone()),
-        button(s, text(s, "Save").size(12)).on_press_maybe(save),
+        button(s, text(s, "Save").size(s.look.scale.font_small)).on_press_maybe(save),
         chip(s, "Cancel".into(), false, Message::CancelGroup),
     ]
-    .spacing(4)
+    .spacing(s.look.scale.gap * 4.0 / 8.0)
     .align_y(iced::Center)
     .into()
 }
 
 fn groups_bar(s: &State) -> Element<'_, Message> {
     let mut groups = row![muted(s, "Groups")]
-        .spacing(s.look.density.gap)
+        .spacing(s.look.scale.gap)
         .align_y(iced::Center);
     if s.snap.groups.is_empty() {
         groups = groups.push(muted(
@@ -54,19 +54,19 @@ fn groups_bar(s: &State) -> Element<'_, Message> {
                     tip(
                         s,
                         button(s, text(s, "✎"))
-                            .padding(control_padding(s, [2, 5], 14.0))
+                            .padding(control_padding(s, [2, 5], s.look.scale.font_body))
                             .on_press(Message::OpenGroupEditor(Some(g.name.clone()))),
                         "Rename"
                     ),
                     tip(
                         s,
                         button(s, text(s, "✕"))
-                            .padding(control_padding(s, [2, 5], 14.0))
+                            .padding(control_padding(s, [2, 5], s.look.scale.font_body))
                             .on_press(Message::DeleteGroup(g.name.clone())),
                         "Delete group"
                     ),
                 ]
-                .spacing(2)
+                .spacing(s.look.scale.gap * 2.0 / 8.0)
                 .align_y(iced::Center),
             );
         }
@@ -82,26 +82,44 @@ fn groups_bar(s: &State) -> Element<'_, Message> {
             Message::OpenGroupEditor(None),
         ));
     }
-    column![groups.padding([4, 8]).wrap(), divider(s)]
-        .width(Fill)
-        .into()
+    column![
+        groups
+            .padding([s.look.scale.gap / 2.0, s.look.scale.gap])
+            .wrap(),
+        divider(s)
+    ]
+    .width(Fill)
+    .into()
 }
 
 fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Message> {
-    let mut chips = row![].spacing(4).align_y(iced::Center);
+    let mut chips = row![]
+        .spacing(s.look.scale.gap * 4.0 / 8.0)
+        .align_y(iced::Center);
     let p = &s.look.palette;
     let (fill, line, quiet) = (color(p.btn), color(p.border), color(p.muted));
-    let radius = s.look.style.radius_chip;
+    let (fill, radius, stroke) = match s.look.style.key {
+        "material" => (Color::TRANSPARENT, 8.0, 1),
+        "liquid" => (color(p.text).scale_alpha(0.09), f32::MAX, 0),
+        _ => (fill, s.look.style.radius_chip, 1),
+    };
+    let line = if look::material(s) {
+        color(&s.look.roles.outline)
+    } else {
+        line
+    };
     for tag in &tags.tags {
         let auto = tags.is_auto(tag);
-        let label = text(s, tag.clone()).size(12).font(if auto {
-            iced::Font {
-                style: iced::font::Style::Italic,
-                ..s.font
-            }
-        } else {
-            s.font
-        });
+        let label = text(s, tag.clone())
+            .size(s.look.scale.font_small)
+            .font(if auto {
+                iced::Font {
+                    style: iced::font::Style::Italic,
+                    ..s.font
+                }
+            } else {
+                s.font
+            });
         let label = if auto { label.color(quiet) } else { label };
         chips = chips.push(
             container(
@@ -109,21 +127,22 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
                     tip(s, label, if auto { "guessed" } else { "added by you" }),
                     tip(
                         s,
-                        button(s, text(s, "×").size(12).color(quiet))
-                            .padding(control_padding(s, [0, 3], 12.0))
+                        button(s, text(s, "×").size(s.look.scale.font_small).color(quiet))
+                            .height(Length::Shrink)
+                            .padding([0.0, s.look.scale.gap / 2.0])
                             .style(flat_button_skin(s))
                             .on_press(Message::RemoveTag(target.clone(), tag.clone())),
                         "Remove tag"
                     ),
                 ]
-                .spacing(2)
+                .spacing(s.look.scale.gap * 2.0 / 8.0)
                 .align_y(iced::Center),
             )
-            .padding([1, 7])
+            .padding([s.look.scale.gap / 8.0, s.look.scale.gap * 0.875])
             .style(move |_| {
                 container::Style::default()
                     .background(fill)
-                    .border(border::rounded(radius).width(1).color(line))
+                    .border(border::rounded(radius).width(stroke).color(line))
             }),
         );
     }
@@ -131,18 +150,17 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
         let save = normalize(&editor.value).map(|_| Message::AddTag);
         chips = chips.push(
             row![
-                text_input(s, "New tag", &editor.value)
-                    .size(12)
+                look::small_input(s, "New tag", &editor.value)
                     .width(112)
                     .on_input(Message::TagChanged)
                     .on_submit_maybe(save.clone()),
                 button(s, text(s, "Add"))
-                    .padding(control_padding(s, [3, 6], 14.0))
+                    .padding(control_padding(s, [3, 6], s.look.scale.font_body))
                     .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(save),
                 chip(s, "Cancel".into(), false, Message::CancelTag),
             ]
-            .spacing(4)
+            .spacing(s.look.scale.gap * 4.0 / 8.0)
             .align_y(iced::Center),
         );
     } else {
@@ -166,7 +184,7 @@ fn bulk_tag_bar<'a>(
     row![
         text(s, "Tags"),
         text_input(s, "tag", value)
-            .size(12).padding(control_padding(s, [2, 8], 12.0)).width(164)
+            .width(164)
             .on_input(move |v| Message::BulkTagChanged(installed, v)),
         mini(s, "Add tag to selected")
             .on_press_maybe(can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Add))),
@@ -180,7 +198,7 @@ fn bulk_tag_bar<'a>(
             if installed { "" } else { "Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed" },
         ),
     ]
-    .spacing(s.look.density.gap)
+    .spacing(s.look.scale.gap)
     .align_y(iced::Center)
     .wrap()
     .into()
@@ -223,8 +241,7 @@ fn right_actions<'a>(
 fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let key = app_id(app);
     let columns = app_columns(s);
-    let gap = s.look.density.gap;
-    let cell = s.look.density.cell_pad;
+    let gap = s.look.scale.gap;
     let picked = s.selected.as_ref() == Some(&key);
     let accent = color(&s.look.accent_text);
     let mut latest = row![text(
@@ -235,14 +252,13 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             &app.latest_version
         }
     )
-    .size(s.look.density.font)
     .wrapping(text_widget::Wrapping::WordOrGlyph)
     .color(if has_update(app) {
         accent
     } else {
         color(s.look.palette.text)
     })]
-    .spacing(4)
+    .spacing(s.look.scale.gap * 4.0 / 8.0)
     .align_y(iced::Center);
     if has_update(app) {
         latest = latest.push(badge(s, "update", false));
@@ -254,10 +270,10 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             button(
                 s,
                 text(s, "health")
-                    .size(11)
+                    .size(s.look.scale.font_small)
                     .color(color(s.look.palette.warn_text)),
             )
-            .padding(control_padding(s, [1, 5], 11.0))
+            .padding(control_padding(s, [1, 5], s.look.scale.font_small))
             .on_press(Message::Settings("health")),
             format!(
                 "{}\n(click for Settings › Update health)",
@@ -265,10 +281,9 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             ),
         ));
     }
-    let mut installed =
-        row![text(s, app.installed_version.as_deref().unwrap_or("—")).size(s.look.density.font)]
-            .spacing(4)
-            .align_y(iced::Center);
+    let mut installed = row![text(s, app.installed_version.as_deref().unwrap_or("—"))]
+        .spacing(s.look.scale.gap * 4.0 / 8.0)
+        .align_y(iced::Center);
     if app.held {
         installed = installed.push(tip(
             s,
@@ -298,9 +313,20 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             os: key.1,
         },
     );
+    let selected = picked || s.app_selection.contains(&key);
+    let ink = color(if look::material(s) && selected {
+        &s.look.roles.on_secondary_container
+    } else {
+        s.look.palette.text
+    });
+    let name = button(s, bold(s, &app.name))
+        .height(Length::Shrink)
+        .padding(0)
+        .style(look::paint(Color::TRANSPARENT, ink, 4.0, None))
+        .on_press(Message::Select(Some(key.clone())));
     let center = row![
         checkbox(s, s.app_selection.contains(&key))
-            .width(22)
+            .width(s.look.scale.switch_h)
             .on_toggle({
                 let key = key.clone();
                 move |on| Message::AppToggled(key.clone(), on)
@@ -310,49 +336,30 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                 s,
                 s.backend.repo_icon_url(&app.url),
                 &app.name,
-                s.look.density.icon as u32
+                s.look.scale.icon_large as u32
             ),
-            column![
-                bold(s, &app.name).size(s.look.density.font),
-                muted(s, &app.author),
-                tags
-            ]
-            .spacing(3)
-            .width(Fill),
+            column![name, muted(s, &app.author), tags]
+                .spacing(s.look.scale.gap * 3.0 / 8.0)
+                .width(Fill),
         ]
         .spacing(gap)
         .align_y(iced::Center)
         .width(columns.identity),
-        text(s, shared::os_label(app.platform))
-            .size(s.look.density.font)
-            .width(columns.platform),
+        text(s, shared::os_label(app.platform)).width(columns.platform),
         installed.width(columns.installed).wrap(),
         container(latest.wrap()).width(Fill),
         right_actions(actions, columns.actions),
     ]
     .spacing(gap)
     .align_y(iced::Center);
-    let surface = color(s.look.palette.bg);
-    let selected = color(s.look.palette.raised);
-    let body = column![
-        divider(s),
-        container(center).padding(cell).width(Fill).style(move |_| {
-            container::Style::default().background(if picked { selected } else { surface })
-        })
-    ];
-    iced::widget::mouse_area(body)
+    iced::widget::mouse_area(list_row(s, center, selected))
         .on_press(Message::Select(Some(key)))
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
 }
 
-fn action<'a>(s: &State, label: &'a str) -> iced::widget::Button<'a, Message> {
-    let density = s.look.density;
-    button(s, text(s, label).size(density.font)).padding(control_padding(
-        s,
-        [density.btn_pad_y, density.btn_pad_x],
-        density.font,
-    ))
+fn action<'a>(s: &State, label: &'a str) -> controls::Button<'a> {
+    button(s, text(s, label))
 }
 
 fn app_selection_bar(s: &State) -> Element<'_, Message> {
@@ -368,7 +375,7 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
                     .on_press_maybe((count > 0).then_some(Message::RemoveSelected)),
                 button(s, text(s, "Cancel")).on_press(Message::CancelRemoveSelected),
             ]
-            .spacing(8)
+            .spacing(s.look.scale.gap)
             .align_y(iced::Center)
             .wrap(),
         );
@@ -387,7 +394,7 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
         mini(s, "With updates").on_press(Message::SelectApps { updates_only: true }),
         selection_label(s, count, s.app_selection.len(), false),
     ]
-    .spacing(6)
+    .spacing(s.look.scale.gap * 6.0 / 8.0)
     .align_y(iced::Center);
     let actions = row![
         button(s, text(s, "Check selected"))
@@ -400,7 +407,7 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
             .style(button_skin(s, ButtonKind::Danger))
             .on_press_maybe((count > 0).then_some(Message::ConfirmRemoveSelected)),
     ]
-    .spacing(6)
+    .spacing(s.look.scale.gap * 6.0 / 8.0)
     .align_y(iced::Center);
     selection_box(
         s,
@@ -408,7 +415,7 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
             selection_line(s, selection, actions),
             bulk_tag_bar(s, &s.app_bulk_tag, count, false),
         ]
-        .spacing(10),
+        .spacing(s.look.scale.gap * 10.0 / 8.0),
     )
 }
 
@@ -417,13 +424,13 @@ fn selection_line<'a>(
     left: iced::widget::Row<'a, Message>,
     actions: iced::widget::Row<'a, Message>,
 ) -> Element<'a, Message> {
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     if main_width(s) < 570.0 {
         column![left.wrap(), right_actions(actions, Fill)]
             .spacing(gap)
             .into()
     } else {
-        let top = (s.look.density.btn_pad_y - 1.0).max(2.0);
+        let top = gap / 2.0;
         row![
             container(left).padding(iced::Padding {
                 top,
@@ -460,13 +467,19 @@ fn selection_label(
 }
 
 pub(super) fn apps_tab(s: &State) -> Element<'_, Message> {
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
+    let mut add = action(s, "Add").on_press(Message::AddUrl);
+    if look::material(s) {
+        add = add.style(button_skin(s, ButtonKind::Primary));
+    }
+    let url = text_input(s, "A GitHub, GitLab or Codeberg project URL", &s.add_url)
+        .on_input(Message::AddUrlChanged)
+        .on_submit(Message::AddUrl)
+        .id(iced::widget::Id::new("add-url"));
     let toolbar = row![
         action(s, "⟳ Check all").on_press(Message::CheckAll),
-        text_input(s, "A GitHub, GitLab or Codeberg project URL", &s.add_url)
-            .on_input(Message::AddUrlChanged)
-            .on_submit(Message::AddUrl),
-        action(s, "Add").on_press(Message::AddUrl),
+        url,
+        add,
     ]
     .spacing(gap)
     .align_y(iced::Center);
@@ -481,21 +494,26 @@ pub(super) fn apps_tab(s: &State) -> Element<'_, Message> {
         } else {
             let columns = app_columns(s);
             let headings = row![
-                space::horizontal().width(22),
-                muted(s, "App").width(columns.identity),
-                muted(s, "Platform").width(columns.platform),
-                muted(s, "Installed").width(columns.installed),
-                muted(s, "Latest").width(Fill),
+                space::horizontal().width(s.look.scale.switch_h),
+                column_label(s, "App", columns.identity),
+                column_label(s, "Platform", columns.platform),
+                column_label(s, "Installed", columns.installed),
+                column_label(s, "Latest", Fill),
                 space::horizontal().width(columns.actions),
             ]
             .spacing(gap)
-            .padding([0.0, s.look.density.cell_pad]);
+            .padding([0.0, s.look.scale.pad]);
             let rows = column(shown.map(|app| app_row(s, app)));
-            body = body.push(table(s, column![headings, rows].spacing(6)));
+            let contents = column![container(headings).center_y(s.look.scale.control), rows];
+            body = body.push(table(s, contents));
         }
     }
     // The scrollbar gets its own gutter instead of covering the right edge.
-    scrollable(body).spacing(4).height(Fill).into()
+    scrollable(body.push(space::vertical().height(s.look.scale.row + s.look.scale.gap)))
+        .id(iced::widget::Id::new("apps-scroll"))
+        .spacing(gap / 2.0)
+        .height(Fill)
+        .into()
 }
 
 pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
@@ -505,7 +523,7 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
         text_input(s, "Search apps…", &s.query).on_input(Message::QueryChanged),
         muted(s, format!("{} apps", s.results.len())),
     ]
-    .spacing(8)
+    .spacing(s.look.scale.gap)
     .align_y(iced::Center);
     let selected = selected_results(s).count();
     let selection = row![
@@ -514,74 +532,78 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
         mini(s, "None").on_press(Message::ClearSearchResults),
         selection_label(s, selected, s.search_selection.len(), true),
     ]
-    .spacing(6)
+    .spacing(s.look.scale.gap * 6.0 / 8.0)
     .align_y(iced::Center);
     let actions = row![button(s, text(s, "Add selected"))
         .style(button_skin(s, ButtonKind::Primary))
         .on_press_maybe((selected > 0).then_some(Message::AddSelected)),]
     .align_y(iced::Center);
     let selection = selection_box(s, selection_line(s, selection, actions));
-    let items = shown_results(s).map(|(i, e)| {
+    let items = shown_results(s).map(|(i, e)| -> Element<'_, Message> {
         let tracked = s.backend.is_tracked(e, s.platform.0);
-        let mut title = row![bold(s, &e.name).size(16)].spacing(6);
-        let skin = card_skin(s, 10.0);
+        let name = bold(s, &e.name);
+        let mut title = row![name].spacing(s.look.scale.gap * 6.0 / 8.0);
         if e.verified {
             title = title.push(
                 text(s, "✔ verified")
-                    .size(12)
+                    .size(s.look.scale.font_small)
                     .color(color(&s.look.accent_text)),
             );
         }
         let picked = s.search_selection.contains(&e.name);
-        let bg = color(s.look.palette.raised);
-        let line = color(if picked {
-            &s.look.accent
-        } else {
-            s.look.palette.line_strong
-        });
-        container(
-            row![
-                tip(
-                    s,
-                    checkbox(s, tracked || s.search_selection.contains(&e.name)).on_toggle_maybe(
-                        (!tracked).then(|| {
-                            let name = e.name.clone();
-                            move |checked| Message::SearchResultToggled(name.clone(), checked)
-                        })
-                    ),
-                    if tracked { "Already tracked" } else { "Select" }
+        let bg = row_fill(s, picked);
+        let content = row![
+            tip(
+                s,
+                checkbox(s, tracked || s.search_selection.contains(&e.name)).on_toggle_maybe(
+                    (!tracked).then(|| {
+                        let name = e.name.clone();
+                        move |checked| Message::SearchResultToggled(name.clone(), checked)
+                    })
                 ),
-                app_icon(s, s.backend.entry_icon_url(e), &e.name, 48),
-                column![
-                    title,
-                    text(s, e.author.clone().unwrap_or_default())
-                        .size(12)
-                        .color(color(s.look.palette.muted)),
-                    text(s, &e.description),
-                    text(s, e.categories.join(", "))
-                        .size(11)
-                        .color(color(s.look.palette.muted)),
-                ]
-                .spacing(2)
-                .width(Fill),
-                if tracked {
-                    button(s, text(s, "Added"))
-                } else {
-                    button(s, text(s, "Add")).on_press(Message::AddEntry(i))
-                },
+                if tracked { "Already tracked" } else { "Select" }
+            ),
+            app_icon(
+                s,
+                s.backend.entry_icon_url(e),
+                &e.name,
+                (s.look.scale.icon_large * 2.0) as u32
+            ),
+            column![
+                title,
+                muted(s, e.author.clone().unwrap_or_default()).size(s.look.scale.font_small),
+                text(s, &e.description),
+                text(s, e.categories.join(", "))
+                    .size(s.look.scale.font_small)
+                    .color(color(s.look.palette.muted)),
             ]
-            .spacing(10)
-            .align_y(iced::Center),
-        )
-        .padding(s.look.density.cell_pad + 4.0)
-        .width(Fill)
-        .style(move |_| skin.background(bg).border(skin.border.width(1).color(line)))
+            .spacing(s.look.scale.gap * 2.0 / 8.0)
+            .width(Fill),
+            if tracked {
+                button(s, text(s, "Added"))
+            } else {
+                let add = button(s, text(s, "Add")).on_press(Message::AddEntry(i));
+                if look::material(s) {
+                    add.style(button_skin(s, ButtonKind::Primary))
+                } else {
+                    add
+                }
+            },
+        ]
+        .spacing(s.look.scale.gap * 10.0 / 8.0)
+        .align_y(iced::Center);
+        let skin = card_skin(s, 10.0);
+        container(content)
+            .padding(s.look.scale.gap)
+            .width(Fill)
+            .style(move |_| skin.background(bg))
+            .into()
     });
-    let mut body = column![bar, tag_bar(s), show_bar(s)].spacing(s.look.density.gap);
+    let mut body = column![bar, tag_bar(s), show_bar(s)].spacing(s.look.scale.gap);
     if !s.results.is_empty() && shown_results(s).next().is_none() {
         body = body.push(nothing_matches(s));
     }
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let columns = ((main_width(s) + gap) / (420.0 + gap)).floor().max(1.0) as usize;
     let mut cards = column![].spacing(gap).width(Fill);
     let mut items = items.peekable();
@@ -598,7 +620,10 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
     }
     body = body.push(selection).push(cards);
     // The scrollbar gets its own gutter instead of covering the right edge.
-    scrollable(body).spacing(4).height(Fill).into()
+    scrollable(body)
+        .spacing(s.look.scale.gap * 4.0 / 8.0)
+        .height(Fill)
+        .into()
 }
 
 const PROGRAM_WIDTH: Length = Length::FillPortion(2);
@@ -623,18 +648,18 @@ fn repo_candidate<'a>(
     suggestion: &'a RepoSuggestion,
 ) -> Element<'a, Message> {
     let mut heading = row![text(s, &suggestion.url)
-        .size(12)
+        .size(s.look.scale.font_small)
         .wrapping(text_widget::Wrapping::WordOrGlyph)
         .width(Fill),]
-    .spacing(6)
+    .spacing(s.look.scale.gap * 6.0 / 8.0)
     .align_y(iced::Center);
     if suggestion.likely_official {
         heading = heading.push(badge(s, "likely official", false));
     }
     if !repo_is_tracked(p, &suggestion.url) {
         heading = heading.push(
-            button(s, text(s, "Track").size(12))
-                .padding(control_padding(s, [2, 6], 12.0))
+            button(s, text(s, "Track").size(s.look.scale.font_small))
+                .padding(control_padding(s, [2, 6], s.look.scale.font_small))
                 .on_press(Message::LinkInstalled(
                     p.program.key.clone(),
                     suggestion.url.clone(),
@@ -648,25 +673,29 @@ fn repo_candidate<'a>(
     let mut info = column![
         heading,
         text(s, metadata)
-            .size(12)
+            .size(s.look.scale.font_small)
             .color(color(s.look.palette.muted))
     ]
-    .spacing(2);
+    .spacing(s.look.scale.gap * 2.0 / 8.0);
     if let Some(description) = &suggestion.description {
         info = info.push(
             text(s, description)
-                .size(12)
+                .size(s.look.scale.font_small)
                 .color(color(s.look.palette.muted))
                 .wrapping(text_widget::Wrapping::WordOrGlyph),
         );
     }
-    column![rule::horizontal(1), info].spacing(4).into()
+    column![rule::horizontal(1), info]
+        .spacing(s.look.scale.gap * 4.0 / 8.0)
+        .into()
 }
 
 fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> {
     let key = &p.program.key;
     let open = s.installed.candidates_for.as_ref() == Some(key);
-    let mut repos = column![].spacing(6).width(REPOS_WIDTH);
+    let mut repos = column![]
+        .spacing(s.look.scale.gap * 6.0 / 8.0)
+        .width(REPOS_WIDTH);
     for link in &p.tracked {
         repos = repos.push(
             row![
@@ -679,23 +708,23 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                             "Matched by name"
                         }
                     )
-                    .size(12)
+                    .size(s.look.scale.font_small)
                     .color(color(&s.look.accent_text)),
                     text(s, &link.url)
-                        .size(12)
+                        .size(s.look.scale.font_small)
                         .wrapping(text_widget::Wrapping::WordOrGlyph),
                 ]
                 .width(Fill),
                 tip(
                     s,
-                    button(s, text(s, "Remove").size(12))
-                        .padding(control_padding(s, [2, 6], 12.0))
+                    button(s, text(s, "Remove").size(s.look.scale.font_small))
+                        .padding(control_padding(s, [2, 6], s.look.scale.font_small))
                         .style(button_skin(s, ButtonKind::Danger))
                         .on_press(Message::Remove(link.url.clone(), s.backend.target().os)),
                     "Stop tracking this repo",
                 ),
             ]
-            .spacing(6)
+            .spacing(s.look.scale.gap * 6.0 / 8.0)
             .align_y(iced::Center),
         );
     }
@@ -703,10 +732,10 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
         if let Some(best) = &p.suggestion {
             repos = repos.push(column![
                 text(s, &best.url)
-                    .size(12)
+                    .size(s.look.scale.font_small)
                     .wrapping(text_widget::Wrapping::WordOrGlyph),
                 text(s, shared::origin_text(best.origin))
-                    .size(12)
+                    .size(s.look.scale.font_small)
                     .color(color(s.look.palette.muted)),
             ]);
         } else {
@@ -719,7 +748,7 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                         "No repo found"
                     },
                 )
-                .size(12)
+                .size(s.look.scale.font_small)
                 .color(color(s.look.palette.muted)),
             );
         }
@@ -735,7 +764,7 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                         "No candidates yet: try Find repo."
                     },
                 )
-                .size(12)
+                .size(s.look.scale.font_small)
                 .color(color(s.look.palette.muted)),
             );
         } else {
@@ -745,7 +774,7 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                         .iter()
                         .map(|suggestion| repo_candidate(s, p, suggestion)),
                 )
-                .spacing(6),
+                .spacing(s.look.scale.gap * 6.0 / 8.0),
             );
         }
     }
@@ -755,29 +784,33 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
         repos = repos.push(
             row![
                 text_input(s, "https://github.com/owner/repo", &s.installed.repo_url)
-                    .size(12)
+                    .size(s.look.scale.font_small)
                     .on_input(Message::RepoUrlChanged)
                     .on_submit_maybe(link.clone()),
-                button(s, text(s, "Link").size(12))
+                button(s, text(s, "Link").size(s.look.scale.font_small))
                     .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(link),
-                button(s, text(s, "Cancel").size(12)).on_press(Message::CancelRepo),
+                button(s, text(s, "Cancel").size(s.look.scale.font_small))
+                    .on_press(Message::CancelRepo),
             ]
-            .spacing(4)
+            .spacing(s.look.scale.gap * 4.0 / 8.0)
             .align_y(iced::Center),
         );
     }
 
     let mut actions = row![]
-        .spacing(s.look.density.gap)
+        .spacing(s.look.scale.gap)
         .align_y(iced::Center)
         .width(installed_actions_width(s));
     if let Some(best) = &p.suggestion {
         if best.likely_official && !repo_is_tracked(p, &best.url) {
             actions = actions.push(
-                button(s, text(s, "Track official repo").size(12))
-                    .style(button_skin(s, ButtonKind::Primary))
-                    .on_press(Message::LinkInstalled(key.clone(), best.url.clone())),
+                button(
+                    s,
+                    text(s, "Track official repo").size(s.look.scale.font_small),
+                )
+                .style(button_skin(s, ButtonKind::Primary))
+                .on_press(Message::LinkInstalled(key.clone(), best.url.clone())),
             );
         }
     }
@@ -792,7 +825,7 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                     "Find repo"
                 },
             )
-            .size(12),
+            .size(s.look.scale.font_small),
         )
         .on_press(Message::FindRepos(key.clone())),
     );
@@ -803,7 +836,8 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
             p.suggestions.len()
         );
         actions = actions.push(
-            button(s, text(s, label).size(12)).on_press(Message::ToggleCandidates(key.clone())),
+            button(s, text(s, label).size(s.look.scale.font_small))
+                .on_press(Message::ToggleCandidates(key.clone())),
         );
     }
     let edit_label = if p.tracked.is_empty() {
@@ -811,16 +845,18 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     } else {
         "Add another repo"
     };
-    actions = actions
-        .push(button(s, text(s, edit_label).size(12)).on_press(Message::EditRepo(key.clone())));
+    actions = actions.push(
+        button(s, text(s, edit_label).size(s.look.scale.font_small))
+            .on_press(Message::EditRepo(key.clone())),
+    );
     if p.manual {
         actions = actions
             .push(
-                button(s, text(s, "Edit").size(12))
+                button(s, text(s, "Edit").size(s.look.scale.font_small))
                     .on_press(Message::OpenManual(Some(key.clone()))),
             )
             .push(
-                button(s, text(s, "Remove program").size(12))
+                button(s, text(s, "Remove program").size(s.look.scale.font_small))
                     .style(button_skin(s, ButtonKind::Danger))
                     .on_press(Message::RemoveManual(key.clone())),
             );
@@ -831,13 +867,16 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
         .as_deref()
         .or_else(|| p.suggestion.as_ref().map(|best| best.url.as_str()));
     let icon_url = repo.and_then(|url| s.backend.repo_icon_url(url));
+    let name = bold(s, &p.program.name);
     let mut identity = column![
-        bold(s, &p.program.name)
-            .size(s.look.density.font)
-            .wrapping(text_widget::Wrapping::WordOrGlyph),
+        name.wrapping(text_widget::Wrapping::WordOrGlyph),
         text(s, p.program.publisher.as_deref().unwrap_or_default())
-            .size(12)
-            .color(color(s.look.palette.muted)),
+            .size(s.look.scale.font_small)
+            .color(color(if look::material(s) {
+                &s.look.roles.on_surface_variant
+            } else {
+                s.look.palette.muted
+            })),
     ]
     .width(Fill);
     if p.manual {
@@ -845,31 +884,26 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     }
     let tags = row_tags(s, &p.tags, TagTarget::Program { key: key.clone() });
     let program = row![
-        app_icon(s, icon_url, &p.program.name, s.look.density.icon as u32),
+        app_icon(s, icon_url, &p.program.name, s.look.scale.icon_large as u32),
         identity.push(tags),
     ]
-    .spacing(s.look.density.gap)
+    .spacing(s.look.scale.gap)
     .align_y(iced::Center)
     .width(PROGRAM_WIDTH);
-    column![
-        rule::horizontal(1),
-        row![
-            checkbox(s, s.installed.selection.contains(key))
-                .width(PROGRAM_CHECKBOX_WIDTH)
-                .on_toggle(|checked| Message::ProgramToggled(key.clone(), checked)),
-            program,
-            text(s, p.program.version.as_deref().unwrap_or("—"))
-                .size(13)
-                .wrapping(text_widget::Wrapping::WordOrGlyph)
-                .width(VERSION_WIDTH),
-            repos,
-            actions.wrap().align_x(iced::Right),
-        ]
-        .spacing(s.look.density.gap)
-        .align_y(iced::Center),
+    let content = row![
+        checkbox(s, s.installed.selection.contains(key))
+            .width(PROGRAM_CHECKBOX_WIDTH)
+            .on_toggle(|checked| Message::ProgramToggled(key.clone(), checked)),
+        program,
+        text(s, p.program.version.as_deref().unwrap_or("—"))
+            .wrapping(text_widget::Wrapping::WordOrGlyph)
+            .width(VERSION_WIDTH),
+        repos,
+        actions.wrap().align_x(iced::Right),
     ]
-    .spacing(8)
-    .into()
+    .spacing(s.look.scale.gap)
+    .align_y(iced::Center);
+    list_row(s, content, s.installed.selection.contains(key))
 }
 
 fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> {
@@ -885,7 +919,7 @@ fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> 
                 button(s, text(s, "Pick .exe…")).on_press(Message::PickManualPath(true)),
                 button(s, text(s, "Pick folder…")).on_press(Message::PickManualPath(false)),
             ]
-            .spacing(s.look.density.gap),
+            .spacing(s.look.scale.gap),
             row![
                 text_input(s, "Name", &editor.name)
                     .on_input(|v| Message::ManualChanged(ManualField::Name, v))
@@ -899,24 +933,24 @@ fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> 
                 text_input(s, "Publisher", &editor.publisher)
                     .on_input(|v| Message::ManualChanged(ManualField::Publisher, v)),
             ]
-            .spacing(s.look.density.gap),
+            .spacing(s.look.scale.gap),
             row![
                 button(s, text(s, if editing { "Save" } else { "Add" }))
                     .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(save),
                 button(s, text(s, "Cancel")).on_press(Message::CancelManual),
             ]
-            .spacing(8),
+            .spacing(s.look.scale.gap),
         ]
-        .spacing(8),
+        .spacing(s.look.scale.gap),
     )
-    .padding(8)
+    .padding(s.look.scale.gap)
     .style(box_skin(s))
     .into()
 }
 
 pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
-    let gap = s.look.density.gap;
+    let gap = s.look.scale.gap;
     let shown = shown_programs(s);
     let count = shown.clone().count();
     let find: Element<_> = match s.snap.finding {
@@ -946,7 +980,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
         mini(s, "Untracked").on_press(Message::SelectPrograms(InstalledSelection::Untracked)),
         selection_label(s, selected, s.installed.selection.len(), false),
     ]
-    .spacing(6)
+    .spacing(s.look.scale.gap * 6.0 / 8.0)
     .align_y(iced::Center);
     let find_actions = row![
         tip(s, button(s, text(s, "Find repo for selected"))
@@ -954,7 +988,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
             "Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above."),
         tip(s, checkbox(s, s.installed.include_all).label("Include all").on_toggle(Message::IncludeAll),
             "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"),
-    ].spacing(6).align_y(iced::Center);
+    ].spacing(s.look.scale.gap * 6.0 / 8.0).align_y(iced::Center);
     let track = tip(s, button(s, text(s, "Track official repo for selected"))
             .on_press_maybe((selected > 0).then_some(Message::TrackSelected)),
             "Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped");
@@ -965,7 +999,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
             track,
             bulk_tag_bar(s, &s.installed.bulk_tag, selected, true),
         ]
-        .spacing(8),
+        .spacing(s.look.scale.gap),
     );
     let mut body = column![toolbar].spacing(gap);
     if let Some(editor) = &s.installed.manual {
@@ -992,21 +1026,29 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
     if count > 0 {
         let headings = row![
             space::horizontal().width(PROGRAM_CHECKBOX_WIDTH),
-            muted(s, "Program").width(PROGRAM_WIDTH),
-            muted(s, "Version").width(VERSION_WIDTH),
-            muted(s, "Repos").width(REPOS_WIDTH),
+            column_label(s, "Program", PROGRAM_WIDTH),
+            column_label(s, "Version", VERSION_WIDTH),
+            column_label(s, "Repos", REPOS_WIDTH),
             space::horizontal().width(installed_actions_width(s)),
         ]
         .spacing(gap);
-        let rows = column(shown.map(|p| installed_row(s, p))).spacing(gap);
-        body = body.push(table(s, column![headings, rows].spacing(6)));
+        let rows = column(shown.map(|p| installed_row(s, p)));
+        let headings = container(headings)
+            .center_y(s.look.scale.control)
+            .padding([0.0, s.look.scale.pad]);
+        let contents = column![headings, rows];
+        body = body.push(table(s, contents));
     }
     // The scrollbar gets its own gutter instead of covering the right edge.
-    scrollable(body).spacing(4).height(Fill).into()
+    scrollable(body)
+        .spacing(s.look.scale.gap * 4.0 / 8.0)
+        .height(Fill)
+        .into()
 }
 
 fn table<'a>(s: &State, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     const MIN_WIDTH: f32 = 600.0;
+    let body = look::card(s, body);
     if main_width(s) < MIN_WIDTH {
         scrollable(container(body).width(MIN_WIDTH))
             .direction(scrollable::Direction::Horizontal(
@@ -1017,4 +1059,47 @@ fn table<'a>(s: &State, body: impl Into<Element<'a, Message>>) -> Element<'a, Me
     } else {
         body.into()
     }
+}
+
+fn column_label<'a>(s: &State, label: &'a str, width: impl Into<Length>) -> Element<'a, Message> {
+    muted(s, label).width(width).into()
+}
+
+fn row_fill(s: &State, selected: bool) -> Color {
+    let base = look::card_fill(s);
+    if !selected {
+        return base;
+    }
+    match s.look.style.key {
+        "material" => color(&s.look.roles.secondary_container),
+        "redmond" => tint(base, color(s.look.palette.text), 0.07),
+        _ => tint(base, color(&s.look.accent), 0.18),
+    }
+}
+
+fn list_row<'a>(
+    s: &State,
+    body: impl Into<Element<'a, Message>>,
+    selected: bool,
+) -> Element<'a, Message> {
+    let fill = row_fill(s, selected);
+    let ink = (look::material(s) && selected).then(|| color(&s.look.roles.on_secondary_container));
+    let scale = s.look.scale;
+    let content = row![
+        space::horizontal().width(0).height(scale.row),
+        container(body)
+            .width(Fill)
+            .padding([scale.gap / 2.0, scale.pad]),
+    ]
+    .align_y(iced::Center);
+    column![
+        look::hairline(s, 0),
+        container(content)
+            .width(Fill)
+            .style(move |_| container::Style {
+                text_color: ink,
+                ..container::Style::default().background(fill)
+            }),
+    ]
+    .into()
 }

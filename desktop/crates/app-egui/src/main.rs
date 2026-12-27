@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chrome;
 mod detail;
 mod glass;
 mod lists;
@@ -101,6 +102,8 @@ pub struct DiscoveriumApp {
     token_msg: Messages,
     token_testing: Arc<std::sync::atomic::AtomicBool>,
     proxy_draft: Option<String>,
+    settings_query: String,
+    focus_add_url: bool,
     /// Row heights from the last frame, so cells can be centred.
     row_h: HashMap<String, f32>,
     look: Look,
@@ -162,6 +165,8 @@ impl DiscoveriumApp {
             token_msg: Messages::default(),
             token_testing: Default::default(),
             proxy_draft: None,
+            settings_query: String::new(),
+            focus_add_url: false,
             row_h: HashMap::new(),
             c: Colors::of(&first),
             look: first,
@@ -174,8 +179,12 @@ impl DiscoveriumApp {
         self.backend.set_ui([(key.to_string(), value)].into_iter().collect());
     }
 
-    fn content_fill(&self, color: egui::Color32) -> egui::Color32 {
-        if self.glass.active() { color.gamma_multiply(0.92) } else { color }
+    fn backdrop_fill(&self, color: egui::Color32, alpha: f32) -> egui::Color32 {
+        if self.glass.active() {
+            color.gamma_multiply(if self.c.style.key == "redmond" { 0.86 } else { alpha })
+        } else {
+            color
+        }
     }
 
     fn go_settings(&mut self, section: &str) {
@@ -380,14 +389,14 @@ impl DiscoveriumApp {
     }
 
     fn nothing_matches(&mut self, ui: &mut egui::Ui, tab: Tab) {
-        ui.add_space(16.0);
+        ui.add_space(self.c.scale.pad);
         ui.vertical_centered(|ui| {
             ui.label("Nothing matches these filters.");
             if ui.button("Clear filters").clicked() {
                 self.clear_filters(tab);
             }
         });
-        ui.add_space(16.0);
+        ui.add_space(self.c.scale.pad);
     }
 
     /// An item's tags as chips (guessed ones in italics) with × to remove,
@@ -401,22 +410,31 @@ impl DiscoveriumApp {
                 let auto = ts.is_auto(t);
                 // Painted behind the name and its ×, so the row still wraps.
                 let bg = ui.painter().add(egui::Shape::Noop);
-                ui.add_space(4.0);
+                ui.add_space(c.scale.gap / 2.0);
                 let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 1.0);
-                let text = RichText::new(t).size(12.0);
-                let text = if auto { text.italics().color(c.muted) } else { text.color(c.text) };
+                let tag_size = c.scale.font_small;
+                let text = RichText::new(t).size(tag_size);
+                let text = if auto { text.italics().color(c.muted) } else { text.color(if c.style.key == "liquid" { c.muted } else { c.text }) };
                 let name = ui.label(text).on_hover_text(if auto { "guessed" } else { "added by you" });
-                let x = ui.add(egui::Button::new(RichText::new("×").size(12.0).color(c.muted)).frame(false)).on_hover_text("Remove tag");
+                let x = ui.add(egui::Button::new(RichText::new("×").size(tag_size).color(c.muted)).small().frame(false)).on_hover_text("Remove tag");
+                look::focus_ring(ui, &x, c.control_radius(), c.focus());
                 if x.clicked() {
                     self.backend.remove_tag(std::slice::from_ref(&target), t);
                 }
                 ui.spacing_mut().item_spacing.x = gap;
                 if (name.rect.center().y - x.rect.center().y).abs() < 8.0 {
                     let r = name.rect.union(x.rect);
-                    let half_height = if c.style.key == "default" { 9.0 } else { r.height().max(18.0) / 2.0 };
+                    let half_height = c.scale.control_small / 2.0;
                     let r = egui::Rect::from_min_max(egui::pos2(r.left() - 7.0, r.center().y - half_height), egui::pos2(r.right() + 1.0, r.center().y + half_height));
-                    ui.painter().set(bg, egui::Shape::rect_filled(r, c.style.radius_chip, c.btn));
-                    ui.painter().add(egui::Shape::rect_stroke(r, c.style.radius_chip, egui::Stroke::new(1.0, c.border), egui::StrokeKind::Inside));
+                    let fill = match c.style.key {
+                        "material" => c.raised,
+                        "liquid" => c.text.gamma_multiply(0.09),
+                        _ => c.btn,
+                    };
+                    ui.painter().set(bg, egui::Shape::rect_filled(r, c.chip_radius(), fill));
+                    if c.style.key != "liquid" {
+                        ui.painter().add(egui::Shape::rect_stroke(r, c.chip_radius(), egui::Stroke::new(1.0, c.border), egui::StrokeKind::Inside));
+                    }
                 }
             }
             if self.tag_input_for.as_deref() == Some(row) {
@@ -485,12 +503,15 @@ pub fn table_row(
     ui: &mut egui::Ui,
     heights: &mut HashMap<String, f32>,
     id: &str,
-    selected: bool,
+    selected: Option<bool>,
     c: &Colors,
     cells: impl FnOnce(&mut egui::Ui, f32) -> f32,
 ) -> egui::Response {
-    let h = heights.get(id).copied().unwrap_or(34.0);
-    let r = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(egui::Sense::click()), |ui| {
+    let minimum = c.scale.row;
+    let h = heights.get(id).copied().unwrap_or(minimum).max(minimum);
+    let sense = if selected.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+    let selected = selected.unwrap_or(false);
+    let r = ui.scope_builder(egui::UiBuilder::new().id_salt(id).sense(sense), |ui| {
         let bg = ui.painter().add(egui::Shape::Noop);
         BLOCKS.with(|b| b.borrow_mut().1 = 0.0);
         let cells_h = ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| cells(ui, h)).inner;
@@ -498,19 +519,24 @@ pub fn table_row(
         (bg, measured)
     });
     let (bg, measured) = r.inner;
-    let rect = r.response.rect.expand2(egui::vec2(4.0, 3.0));
-    if selected {
-        ui.painter().set(bg, egui::Shape::rect_filled(rect, 4.0, look::blend(c.accent, c.bg, 0.18)));
-    } else if r.response.hovered() {
-        ui.painter().set(bg, egui::Shape::rect_filled(rect, 4.0, c.surface));
-    }
-    ui.painter().hline(rect.x_range(), rect.bottom() + 1.0, egui::Stroke::new(1.0, c.line));
-    let next = measured.max(24.0);
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), r.response.rect.top()),
+        egui::pos2(ui.max_rect().right().max(r.response.rect.right()), r.response.rect.bottom()),
+    );
+    let base = match (c.style.key, selected) {
+        ("material", true) => c.selected,
+        ("redmond", true) => look::blend(c.text, c.raised, 0.07),
+        (_, true) => look::blend(c.accent, c.raised, 0.18),
+        _ => c.raised,
+    };
+    ui.painter().set(bg, egui::Shape::rect_filled(rect, 0.0, look::state_fill(&r.response, c.text, base)));
+    ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, c.line));
+    look::focus_ring(ui, &r.response, c.style.radius, c.focus());
+    let next = measured.max(minimum);
     if (next - h).abs() > 0.5 {
         heights.insert(id.to_string(), next);
         ui.ctx().request_repaint();
     }
-    ui.add_space(4.0);
     r.response
 }
 
@@ -537,12 +563,13 @@ pub fn wrap_cell(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::
 }
 
 pub fn header_cell(ui: &mut egui::Ui, c: &Colors, w: f32, text: &str) {
-    ui.allocate_ui_with_layout(egui::vec2(w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(egui::vec2(w, c.scale.control), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(w);
-        ui.label(look::heading(c, text).color(c.muted).size(13.0));
+        ui.label(look::heading(c, text).color(c.muted).size(c.scale.font_small));
     });
 }
 
+// Determine the palette and scale for the current system and app settings.
 fn current_look(ctx: &egui::Context, snap: &Snapshot) -> Look {
     let windows_dark = ctx.system_theme() != Some(egui::Theme::Light);
     view::look_env(&snap.ui, windows_dark, discoverium_platform::windows_transparency())
@@ -557,6 +584,9 @@ impl eframe::App for DiscoveriumApp {
             if self.look.style.fonts != lk.style.fonts {
                 look::install_fonts(ctx, lk.style);
                 ctx.request_repaint();
+            }
+            if self.look.scale != lk.scale {
+                self.row_h.clear();
             }
             look::apply(ctx, &lk);
             self.c = Colors::of(&lk);
@@ -598,11 +628,8 @@ impl eframe::App for DiscoveriumApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if self.glass.active() {
             [0.0; 4]
-        } else if self.c.style.chrome_alpha < 1.0 {
-            self.c.bg.to_normalized_gamma_f32()
         } else {
-            let [r, g, b, _] = egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
-            [r, g, b, 1.0]
+            self.c.bg.to_normalized_gamma_f32()
         }
     }
 
@@ -611,72 +638,64 @@ impl eframe::App for DiscoveriumApp {
         root.reset_style();
         let snap = self.backend.snapshot();
         let c = self.c.clone();
-        let d = self.look.density;
-        let toolbar = if c.style.key == "default" { c.bg } else { c.chrome() };
-        egui::Panel::top("tabs")
-            .frame(c.card(0.0).fill(toolbar).inner_margin(egui::Margin::symmetric(16, 10)).stroke(egui::Stroke::new(1.0, c.line_strong)))
-            .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    ui.label(look::heading(&c, "Discoverium").size(20.0).color(c.heading));
-                    ui.add_space(8.0);
-                    let tabs = [(Tab::Apps, format!("Apps ({})", snap.apps.len())), (Tab::Search, "Search".into()), (Tab::Installed, "Installed".into())];
-                    for (t, label) in tabs {
-                        if look::toggle(ui, &c, self.tab == t, &label).clicked() {
-                            self.tab = t;
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let gear = egui::Button::new(RichText::new("⚙").size(18.0).color(if self.tab == Tab::Settings { c.on_accent } else { c.text }));
-                        let gear = if self.tab == Tab::Settings {
-                            look::filled(ui, &c, true, gear, c.accent, c.on_accent)
-                        } else {
-                            ui.add(gear)
-                        };
-                        // Settings always opens at the top (Updates).
-                        if gear.on_hover_text("Settings").clicked() && self.tab != Tab::Settings {
-                            self.go_settings("updates");
-                        }
-                    });
-                });
-            });
+        let scale = c.scale;
         egui::Panel::bottom("status")
-            .frame(c.card(0.0).fill(self.content_fill(c.bg)).inner_margin(egui::Margin::symmetric(16, 6)).stroke(egui::Stroke::new(1.0, c.line_strong)))
+            .frame(c.card(0.0).fill(c.bg).inner_margin(egui::Margin::symmetric(scale.pad as i8, (scale.gap / 2.0) as i8)).stroke(if c.style.key == "default" { egui::Stroke::new(1.0, c.line_strong) } else { egui::Stroke::new(1.0, egui::Color32::TRANSPARENT) }))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     if snap.busy > 0 {
                         ui.spinner();
                     }
-                    ui.label(look::muted(&c, &snap.status));
+                    ui.label(look::small_muted(&c, &snap.status));
                 });
             });
+        self.chrome(root);
         let selected = self.selected.as_ref().and_then(|(u, o)| snap.apps.iter().find(|a| &a.url == u && a.platform == *o).cloned());
         if let Some(app) = selected {
             self.detail_panel(root, &snap, &app);
         }
-        let margin = egui::Margin::symmetric(d.main_pad_x as i8, d.main_pad_y as i8);
-        let main_fill = if self.tab == Tab::Settings && c.style.chrome_alpha < 1.0 {
+        let margin = if self.tab == Tab::Settings {
+            egui::Margin::ZERO
+        } else {
+            egui::Margin { top: 0, ..egui::Margin::same(scale.pad as i8) }
+        };
+        let main_fill = if self.tab == Tab::Settings {
             egui::Color32::TRANSPARENT
         } else {
-            self.content_fill(c.bg)
+            self.backdrop_fill(c.bg, 1.0)
         };
-        let main_frame = if main_fill == egui::Color32::TRANSPARENT {
-            egui::Frame::new()
-        } else {
-            c.card(0.0).fill(main_fill)
-        };
+        let main_frame = egui::Frame::new().fill(main_fill);
         egui::CentralPanel::default().frame(main_frame.inner_margin(margin)).show(root, |ui| {
             // A child that is not allocated in the panel, so a wide row can't
             // make the panel (which remembers its size) wider than the window.
             let rect = ui.available_rect_before_wrap();
-            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
-            inner.set_clip_rect(rect.intersect(ui.clip_rect()));
-            match self.tab {
-                Tab::Apps => self.apps_tab(&mut inner, &snap),
-                Tab::Search => self.search_tab(&mut inner, &snap),
-                Tab::Installed => self.installed_tab(&mut inner, &snap),
-                Tab::Settings => self.settings_tab(&mut inner, &snap),
+            let fab = c.style.key == "material" && self.tab == Tab::Apps;
+            let content = if fab {
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), (rect.bottom() - scale.row - scale.gap).max(rect.top())))
+            } else {
+                rect
+            };
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
+            inner.set_clip_rect(content.intersect(ui.clip_rect()));
+            let draw = |this: &mut Self, ui: &mut egui::Ui| match this.tab {
+                Tab::Apps => this.apps_tab(ui, &snap),
+                Tab::Search => this.search_tab(ui, &snap),
+                Tab::Installed => this.installed_tab(ui, &snap),
+                Tab::Settings => this.settings_tab(ui, &snap),
+            };
+            if self.tab != Tab::Settings && content.height() < 9.0 * scale.row {
+                egui::ScrollArea::vertical().id_salt(self.tab.key()).auto_shrink([false, false])
+                    .show(&mut inner, |ui| {
+                        draw(self, ui);
+                        look::reveal_focus(ui);
+                    });
+            } else {
+                draw(self, &mut inner);
+                look::reveal_focus(&inner);
+            }
+            if fab {
+                self.add_fab(ui, rect);
             }
             ui.allocate_rect(rect, egui::Sense::hover());
         });
@@ -700,7 +719,8 @@ fn main() -> eframe::Result {
         });
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Discoverium (egui)").with_inner_size([1100.0, 720.0]).with_transparent(cfg!(windows)),
+        // Enable transparency only after the renderer confirms surface alpha support.
+        viewport: egui::ViewportBuilder::default().with_title("Discoverium (egui)").with_inner_size([1100.0, 720.0]),
         ..Default::default()
     };
     let result = eframe::run_native(
