@@ -159,6 +159,7 @@ struct ViewInfo {
     color_use_heading: &'static str,
     color_elements: &'static [(&'static str, &'static str, &'static str)],
     preview_heading: &'static str,
+    setting_help: &'static [(&'static str, &'static str)],
     /// Hue per navigation and Settings category (Vibrant).
     category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
@@ -199,6 +200,7 @@ fn view_info() -> ViewInfo {
         color_use_heading: view::COLOR_USE_HEADING,
         color_elements: &view::COLOR_ELEMENTS,
         preview_heading: view::PREVIEW_HEADING,
+        setting_help: view::SETTING_HELP,
         category_hues: ["apps", "search", "installed", "settings", "updates", "health", "sources", "appearance", "about"]
             .into_iter()
             .filter_map(|c| view::category_hue(c).map(|h| (c, h)))

@@ -1311,6 +1311,32 @@ pub const HEALTH_CHECKS: [HealthCheck; 7] = [
 
 pub const HEALTH_INTRO: &str = "Flags tracked apps that may have quietly stopped updating, or whose settings may be hiding updates. Checked after each update check; disabled apps are left out.";
 
+/// Help for a Settings row, shown behind its (i) icon as a tooltip and as the
+/// row's accessible description. Keyed by the setting's stored key.
+pub const SETTING_HELP: &[(&str, &str)] = &[
+    ("show_prereleases", "Betas and release candidates appear in each app's version list, marked as pre-releases. Update checks still only offer full releases."),
+    (CLOSE_TO_TRAY, "Closing the window hides it and leaves Discoverium in the tray, where you can open it again, check for updates or quit. Off: closing the window quits."),
+    (h::STALE_RELEASE_DAYS.0, "The project's newest release is older than this, so it may no longer be maintained."),
+    (h::STALE_VERSION_DAYS.0, "The version you have has not changed for this long, although checks run. Filters or a moved project can hide updates."),
+    (h::FAILED_CHECKS.0, "Update checks for the app failed this many times in a row, for example because the project moved or was deleted."),
+    (h::ARCHIVED.0, "The repository is archived (read-only), so no new releases are expected."),
+    (h::FILTERED_RELEASES.0, "This many newer releases exist but your filters for the app hide them all, so you may be missing updates."),
+    (h::MISSING_CHECKSUM.0, "The release publishes no checksum for the file, so a changed or swapped download would not be noticed."),
+    (h::MULTIPLE_FILES.0, "More than one file in the release fits the app equally well, so the wrong one may be picked."),
+    ("showUpdateHealthIndicator", "Apps with a health warning get a badge in the Apps list; clicking it opens Update health."),
+    ("updateHealthHideNonInstalled", "Leaves apps that are tracked but not installed out of Update health."),
+    ("color_controls", "Switches that are off get a red background, warning buttons are filled red, and checked checkboxes, focused fields and selections use the accent color."),
+    ("color_icons", "Each category gets its own color in the rail and the Settings sidebar."),
+    ("color_status", "Update, up-to-date and failed badges are filled, and each tag gets its own color."),
+    ("color_header", "The title bar takes the accent color."),
+    ("compact", "Smaller gaps, text and icons, so more fits in the window."),
+];
+
+/// The help for a setting (see [`SETTING_HELP`]); empty when it has none.
+pub fn setting_help(key: &str) -> &'static str {
+    SETTING_HELP.iter().find(|(k, _)| *k == key).map_or("", |(_, t)| t)
+}
+
 /// "Off", "1 day", "30 days".
 pub fn health_unit(n: i64, unit: &str) -> String {
     if n < 1 {

@@ -210,6 +210,7 @@
   // data-tip (so Windows doesn't draw its own) and stays its accessible
   // description through aria-description.
   let tip = $state(null);
+  let HELP = $derived(Object.fromEntries(VIEW?.setting_help ?? []));
   let tipTimer = 0;
   function tipFor(el) {
     const t = el?.closest?.("[title], [data-tip]");
@@ -468,6 +469,12 @@
       : "no file for this platform";
 </script>
 
+{#snippet help(key)}
+  <!-- (i) behind a Settings row: the row's help as a tooltip and as its
+       accessible description. A click on it doesn't toggle the row. -->
+  {#if HELP[key]}<span class="help" role="img" tabindex="0" aria-label="Help" aria-description={HELP[key]} title={HELP[key]}
+    onclick={(e) => e.preventDefault()} onkeydown={(e) => e.key === " " && e.preventDefault()}>i</span>{/if}
+{/snippet}
 {#snippet icon(url, name, size)}
   {#if url && !brokenIcons[url]}
     <img class="ico" src={url} alt="" width={size} height={size} style="border-radius:{size / 5}px"
@@ -837,9 +844,9 @@
           <section class="setsec" id="set-updates">
             <h3>Updates</h3>
           <h4>Versions</h4>
-          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
+          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> <span>Show pre-releases (betas, release candidates) in version lists {@render help("show_prereleases")}</span></label>
           <h4>Window</h4>
-          <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> Keep running in the tray when the window is closed</label>
+          <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>
           </section>
           {/if}
@@ -849,7 +856,7 @@
           <p class="muted">{VIEW?.health_intro ?? ""}</p>
           <div class="healthset">
             {#each HEALTH_CHECKS as [key, def, , text, opts, unit] (key)}
-              <label>{text}
+              <label><span>{text} {@render help(key)}</span>
                 {#if opts}
                   <Select label={text} value={String(healthGlobal(key, def))} options={opts.map((n) => ({ value: String(n), label: healthUnit(n, unit) }))}
                     onchange={(v) => setUi({ [key]: Number(v) })} />
@@ -858,8 +865,8 @@
                 {/if}
               </label>
             {/each}
-            <label>Show an indicator in the app list <input type="checkbox" checked={ui.showUpdateHealthIndicator ?? true} onchange={(e) => setUi({ showUpdateHealthIndicator: e.currentTarget.checked })} /></label>
-            <label>Hide non-installed apps <input type="checkbox" checked={!!ui.updateHealthHideNonInstalled} onchange={(e) => setUi({ updateHealthHideNonInstalled: e.currentTarget.checked })} /></label>
+            <label><span>Show an indicator in the app list {@render help("showUpdateHealthIndicator")}</span> <input type="checkbox" checked={ui.showUpdateHealthIndicator ?? true} onchange={(e) => setUi({ showUpdateHealthIndicator: e.currentTarget.checked })} /></label>
+            <label><span>Hide non-installed apps {@render help("updateHealthHideNonInstalled")}</span> <input type="checkbox" checked={!!ui.updateHealthHideNonInstalled} onchange={(e) => setUi({ updateHealthHideNonInstalled: e.currentTarget.checked })} /></label>
           </div>
           {#if !healthFlagged.length && !healthIgnored.length}
             <p class="muted">No update health issues detected.</p>
@@ -1003,7 +1010,7 @@
           </div>
           <p class="muted">Text on accent-colored buttons switches between black and white, whichever is easier to read.</p>
           <h4>Layout</h4>
-          <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
+          <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> <span>Compact: smaller spacing and icons, more rows on screen {@render help("compact")}</span></label>
           </section>
           {/if}
           {#if settingsSection === "about"}
@@ -1095,7 +1102,7 @@
             {#each HEALTH_CHECKS as [key, def, over, text, opts, unit] (over)}
               {@const cur = detail.settings?.[over] ?? ""}
               {@const g = healthGlobal(key, def)}
-              <label>{text}
+              <label><span>{text} {@render help(key)}</span>
                 <Select label={text} value={String(cur)}
                   options={[{ value: "", label: `Use global (${opts ? healthUnit(g, unit) : g ? "on" : "off"})` }, { value: "off", label: "Off" },
                     ...(opts ? opts.filter((n) => n > 0).map((n) => ({ value: String(n), label: healthUnit(n, unit) })) : [{ value: "on", label: "On" }])]}
@@ -1756,6 +1763,14 @@
   :global(html[data-style]) button.dot { border-width: 2px !important; }
   :global(html[data-style]) h1 { margin: 0 !important; padding: 0 var(--pad, 16px) !important; align-self: stretch; display: flex; align-items: center; height: auto; }
   :global(html[data-style]) .stylenote { min-height: 32px; line-height: 16px; }
+  /* (i) help icon: one 16 px box in every style; only its colors and corners change. */
+  .help { display: inline-grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; margin-left: 4px; vertical-align: -3px;
+    border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font: italic 600 11px/1 Georgia, "Times New Roman", serif; cursor: help; user-select: none; }
+  .help:hover, .help:focus-visible { color: var(--text); border-color: var(--text); outline: none; }
+  .help:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+  :global([data-style="material"]) .help { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; font-style: normal; font-family: inherit; }
+  :global([data-style="liquid"]) .help { background: color-mix(in srgb, var(--text) 14%, transparent); border-color: transparent; color: var(--text); font-style: normal; font-family: inherit; }
+  :global([data-style="redmond"]) .help { border-radius: 3px; font-style: normal; font-family: inherit; }
   /* Material's ✓ on selected filter chips: the ✓ space is kept in every
      style and every state, and only drawn in Material on a selected chip. */
   .tagbar button.tag::before { content: "✓"; display: inline-block; width: 12px; margin-right: 4px; text-align: center; font-weight: 700; visibility: hidden; }

@@ -520,7 +520,45 @@ component Panel inherits CardSurface {
 }
 
 export struct Choice {
-    key: string, label: string, note: string, checked: bool, enabled: bool, choices: [string], index: int,
+    key: string, label: string, note: string, checked: bool, enabled: bool, choices: [string], index: int, help: string,
+}
+
+// (i) behind a Settings row: its help as a tooltip and as the accessible
+// description. One 16 px box in every style; only colors and corners change.
+component HelpIcon inherits Rectangle {
+    in property <string> text;
+    width: 16px; height: 16px;
+    border-radius: Style.redmond ? 3px : self.height / 2;
+    border-width: Style.material || Style.liquid ? 0px : 1px;
+    border-color: area.has-hover || keys.has-focus ? Style.text : Style.muted;
+    background: Style.material ? Style.btn : Style.liquid ? Style.text.transparentize(0.86) : transparent;
+    accessible-role: image;
+    accessible-label: "Help";
+    accessible-description: root.text;
+    Text {
+        text: "i"; font-size: 11px; font-weight: 600;
+        font-italic: !Style.material && !Style.liquid && !Style.redmond;
+        color: area.has-hover || keys.has-focus || Style.liquid ? Style.text : Style.muted;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    area := TouchArea { mouse-cursor: help; }
+    keys := FocusScope { }
+    if keys.has-focus: Rectangle {
+        x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px;
+        border-radius: parent.border-radius + 2px; border-width: 2px; border-color: Style.focus;
+    }
+    if area.has-hover || keys.has-focus: Tooltip { Hint { text: root.text; } }
+}
+
+// A row's label with its (i) right after the text.
+component RowLabel inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> help;
+    spacing: 4px;
+    cross-axis-alignment: center;
+    Copy { text: root.text; vertical-alignment: center; horizontal-stretch: 0; }
+    if root.help != "": HelpIcon { text: root.help; }
+    Rectangle { horizontal-stretch: 1; }
 }
 
 component FormBox inherits CardSurface {
@@ -559,21 +597,21 @@ component SettingHeading inherits Heading {
 
 component SettingToggle inherits HorizontalLayout {
     in property <string> text;
+    in property <string> help;
     in property <string> label: text;
     in property <string> note;
     in property <bool> enabled: true;
     in-out property <bool> checked;
     callback toggled();
-    alignment: start;
+    alignment: stretch;
     min-height: Style.row;
     padding-left: root.text == "" ? 0px : Style.pad;
     padding-right: self.padding-left;
     spacing: Style.gap;
     cross-axis-alignment: center;
-    if root.text != "" && root.note == "": Copy {
-        text: root.text;
+    if root.text != "" && root.note == "": RowLabel {
+        text: root.text; help: root.help;
         horizontal-stretch: 1;
-        vertical-alignment: center;
         opacity: root.enabled ? 1 : 0.55;
     }
     if root.note != "": VerticalLayout {
@@ -717,10 +755,7 @@ component Preference inherits HorizontalLayout {
     min-height: Style.row;
     padding-left: Style.pad;
     padding-right: self.padding-left;
-    Copy {
-        text: root.choice.label; horizontal-stretch: 1; vertical-alignment: center;
-        font-size: Style.font;
-    }
+    RowLabel { text: root.choice.label; help: root.choice.help; horizontal-stretch: 1; }
     if root.choice.choices.length == 0: SettingToggle {
         label: root.choice.label; checked: root.choice.checked;
         toggled => { root.changed-value(self.checked ? 1 : 0); }
@@ -1124,6 +1159,9 @@ export global SettingsData {
     in property <bool> tray;
     in property <string> tray-heading;
     in property <string> tray-label;
+    in property <string> help-prereleases;
+    in property <string> help-tray;
+    in property <string> help-compact;
     in property <string> tray-note;
     in property <bool> compact;
     in property <string> style-key;
@@ -1381,6 +1419,7 @@ component SettingsPane inherits HorizontalLayout {
                     SettingGroup {
                         SettingToggle {
                             text: "Show pre-releases (betas, release candidates) in version lists";
+                            help: SettingsData.help-prereleases;
                             checked: SettingsData.pre;
                             toggled => { SettingsData.toggle("show_prereleases", self.checked); }
                         }
@@ -1389,6 +1428,7 @@ component SettingsPane inherits HorizontalLayout {
                     SettingGroup {
                         SettingToggle {
                             text: SettingsData.tray-label;
+                            help: SettingsData.help-tray;
                             checked: SettingsData.tray;
                             toggled => { SettingsData.toggle("close_to_tray", self.checked); }
                         }
@@ -1564,7 +1604,7 @@ component SettingsPane inherits HorizontalLayout {
                     SettingHeading { text: "Layout"; }
                     SettingGroup {
                         Preference {
-                            choice: { label: "Compact: smaller spacing and icons, more rows on screen", checked: SettingsData.compact };
+                            choice: { label: "Compact: smaller spacing and icons, more rows on screen", checked: SettingsData.compact, help: SettingsData.help-compact };
                             changed-value(value) => { SettingsData.toggle("compact", value != 0); }
                         }
                     }

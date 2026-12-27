@@ -52,6 +52,7 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, selected: Option<&App>) 
                 } else {
                     model(choices.into_iter().map(|(_, label)| label.into()).collect())
                 },
+                help: view::setting_help(check.global).into(),
                 ..Default::default()
             }
         })

@@ -350,6 +350,9 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     data.set_tray(view::close_to_tray(&snap.ui));
     data.set_tray_heading(view::CLOSE_TO_TRAY_HEADING.into());
     data.set_tray_label(view::CLOSE_TO_TRAY_LABEL.into());
+    data.set_help_prereleases(view::setting_help("show_prereleases").into());
+    data.set_help_tray(view::setting_help(view::CLOSE_TO_TRAY).into());
+    data.set_help_compact(view::setting_help("compact").into());
     data.set_tray_note(view::CLOSE_TO_TRAY_NOTE.into());
     data.set_pre(
         snap.ui
@@ -363,6 +366,7 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
             let current = view::health_number(&snap.ui, c);
             Choice {
                 key: c.global.into(),
+                help: view::setting_help(c.global).into(),
                 note: Default::default(),
                 enabled: true,
                 label: c.label.into(),
@@ -384,6 +388,7 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
         checks.push(Choice {
             key: key.0.into(),
             label: label.into(),
+            help: view::setting_help(key.0).into(),
             checked: health::global_bool(&snap.ui, key),
             ..Default::default()
         });
