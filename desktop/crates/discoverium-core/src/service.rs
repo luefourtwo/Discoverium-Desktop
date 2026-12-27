@@ -113,6 +113,8 @@ impl Store {
             }
             store.migrate();
         }
+        // Style keys renamed in place (no schema change): "macos" is now "liquid".
+        crate::view::migrate_style(&mut store.ui);
         store
     }
 

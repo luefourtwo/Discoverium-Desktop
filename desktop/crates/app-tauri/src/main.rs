@@ -256,16 +256,14 @@ fn style_look(b: State<'_, Backend>, dark: bool) -> view::Look {
 }
 
 /// Windows' material behind the window (Mica, or blur on Windows 10) for
-/// the macOS-like style; returns what was applied.
+/// Liquid (Mica, else blur) and Redmond (Mica only); returns what was applied.
 #[tauri::command]
-fn set_glass(window: tauri::WebviewWindow, on: bool, dark: bool) -> &'static str {
+fn set_glass(window: tauri::WebviewWindow, kind: String, dark: bool) -> &'static str {
     let Ok(hwnd) = window.hwnd() else { return "none" };
-    if on {
-        discoverium_platform::apply_glass(hwnd.0 as isize, dark)
-    } else {
-        discoverium_platform::clear_glass(hwnd.0 as isize);
-        "none"
-    }
+    // Clear first, so going from blur to a Mica-only style on Windows 10
+    // leaves a solid window rather than the old blur.
+    discoverium_platform::clear_glass(hwnd.0 as isize);
+    discoverium_platform::apply_backdrop(hwnd.0 as isize, dark, &kind)
 }
 
 #[tauri::command]

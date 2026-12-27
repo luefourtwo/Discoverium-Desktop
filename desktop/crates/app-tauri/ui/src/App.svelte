@@ -35,6 +35,11 @@
     "--ctl-h", "--btn-border", "--heading-weight", "--shadow", "--chrome-alpha", "--pad-btn", "--gap", "--font",
     "--secondary-container", "--on-secondary-container", "--primary-container", "--on-primary-container", "--outline", "--outline-variant",
     "--sc-low", "--sc-high", "--sc-highest"];
+  // The core's Scale, the same for every style (Compact has its own).
+  const SCALE_VARS = { "--fs-s": "font_small", "--fs": "font_body", "--fs-t": "font_title", "--fs-p": "font_page", "--ic-s": "icon_small", "--ic": "icon",
+    "--ic-l": "icon_large", "--ctl": "control", "--ctl-s": "control_small", "--row": "row", "--pad": "pad", "--sec": "section_gap", "--rail": "rail",
+    "--ind-w": "rail_indicator_w", "--ind-h": "rail_indicator_h", "--bar": "bar", "--pane": "pane", "--pane-c": "pane_collapsed", "--pane-i": "pane_item",
+    "--sw-w": "switch_w", "--sw-h": "switch_h", "--swatch": "swatch", "--font": "font_body", "--gap": "gap" };
   let glassOn = false;
   $effect(() => {
     const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`;
@@ -43,6 +48,7 @@
       const r = document.documentElement, s = lk.style, p = lk.palette, d = lk.density;
       r.dataset.style = s.key;
       for (const v of STYLE_VARS) r.style.removeProperty(v);
+      for (const [k, f] of Object.entries(SCALE_VARS)) r.style.setProperty(k, `${lk.scale[f]}px`);
       if (s.key !== "default") {
         const set = (k, v) => r.style.setProperty(k, v);
         const colours = { "--bg": p.bg, "--surface": p.surface, "--raised": p.raised, "--btn": p.btn, "--btn-hover": p.btn_hover, "--input": p.input,
@@ -63,16 +69,16 @@
         set("--heading-weight", String(s.heading_weight));
         if (s.shadow > 0) set("--shadow", `0 1px ${s.shadow}px rgba(0,0,0,${p.dark ? 0.45 : 0.15})`);
         set("--chrome-alpha", `${Math.round(s.chrome_alpha * 100)}%`);
-        set("--pad-btn", `${d.btn_pad_y}px ${d.btn_pad_x}px`); set("--gap", `${d.gap}px`); set("--font", `${d.font}px`);
       }
       r.dataset.theme = p.dark ? "dark" : "light";
       r.dataset.switches = s.switches ? "on" : "off";
       r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
-      const wantGlass = s.backdrop === "glass";
+      const wantGlass = s.backdrop !== "none";
       if (wantGlass || glassOn) {
-        const got = await invoke("set_glass", { on: wantGlass, dark: p.dark });
+        const got = await invoke("set_glass", { kind: s.backdrop, dark: p.dark });
         glassOn = wantGlass && got !== "none";
-        glassNote = wantGlass ? (got === "mica" ? " Window material: Mica." : got === "blur" ? " Window material: blur (Windows 10 has no Mica)." : " Windows did not allow a see-through window here.") : "";
+        glassNote = !wantGlass ? "" : got === "mica" ? " Window material: Mica." : got === "blur" ? " Window material: blur (Windows 10 has no Mica)."
+          : s.backdrop === "mica" ? " Mica needs Windows 11, so the window stays solid here." : " Windows did not allow a see-through window here.";
       }
       r.dataset.glass = glassOn ? "on" : "off";
     });
@@ -1168,168 +1174,6 @@
   :global([data-glass="on"]), :global([data-glass="on"] body) { background: transparent !important; }
   :global([data-glass="on"]) .main, :global([data-glass="on"]) aside, :global([data-glass="on"]) footer { background: var(--bg); }
   :global([data-glass="on"]) main { background: transparent; }
-  /* Default look: the tab icons, settings search/groups and FAB are hidden. */
-  .tabs { display: contents; }
-  .tabicon, .gear .tablabel, .tabgap, .setsearch, .setgroup, .fab { display: none; }
-  .tabicon :global(svg) { display: block; }
-
-  /* ---------------------------------------------------------- Material 3 --
-     Rail navigation, top app bar, tonal surfaces, list cards, pill buttons,
-     chips with checks, segmented Show filters, 52x32 switches, FAB. */
-  :global([data-style="material"]) main { display: grid; grid-template-columns: 80px 1fr; grid-template-rows: 64px 1fr auto; }
-  :global([data-style="material"]) header { display: contents; }
-  :global([data-style="material"]) h1 { grid-column: 2; grid-row: 1; align-self: center; margin: 0 24px; font: 400 22px/28px var(--font-family); color: var(--text); }
-  :global([data-style="material"]) .tabs { display: flex; flex-direction: column; align-items: center; gap: 12px; grid-column: 1; grid-row: 1 / 3; padding: 12px 0; background: var(--surface); }
-  :global([data-style="material"]) .tabgap { display: block; flex: 1; }
-  :global([data-style="material"]) .tab, :global([data-style="material"]) .tab.gear {
-    display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; min-height: 0; padding: 0; margin: 0;
-    background: none !important; border: 0; color: var(--muted); font: 500 12px/16px var(--font-family);
-  }
-  :global([data-style="material"]) .tab .tabicon { display: grid; place-items: center; width: 56px; height: 32px; border-radius: 16px; color: var(--muted); }
-  :global([data-style="material"]) .tab:hover .tabicon { background: color-mix(in srgb, var(--text) 8%, transparent); }
-  :global([data-style="material"]) .tab.active .tabicon { background: var(--secondary-container); color: var(--on-secondary-container); }
-  :global([data-style="material"]) .tab.active { color: var(--text); font-weight: 700; }
-  :global([data-style="material"]) .tabcount, :global([data-style="material"]) .gearglyph { display: none; }
-  :global([data-style="material"]) .gear .tablabel { display: inline; }
-  :global([data-style="material"]) .body { grid-column: 2; grid-row: 2; }
-  :global([data-style="material"]) footer { grid-column: 1 / 3; border-top: 0; background: var(--surface); }
-  :global([data-style="material"]) .main { padding: 8px 24px 96px; }
-  :global([data-style="material"]) button { border: 0; border-radius: 20px; min-height: 40px; padding: 0 24px; font-weight: 500; letter-spacing: .1px; }
-  :global([data-style="material"]) button.mini, :global([data-style="material"]) .chips button.mini { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; }
-  :global([data-style="material"]) button:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
-  :global([data-style="material"]) button:active:not(:disabled) { background: color-mix(in srgb, var(--btn) 88%, var(--text)); }
-  :global([data-style="material"]) button.primary, :global([data-style="material"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); }
-  :global([data-style="material"]) button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 92%, var(--on-accent)); }
-  :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--outline); color: var(--danger-text); }
-  :global([data-style="material"]) button:disabled { opacity: .38; }
-  :global([data-style="material"]) button.link { min-height: 0; padding: 0; border-radius: 0; background: none; }
-  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="material"]) select {
-    min-height: 56px; border: 0; border-radius: 28px; padding: 0 24px; background: var(--sc-high); box-sizing: border-box; }
-  :global([data-style="material"]) input.small:not([type="checkbox"]) { min-height: 40px; height: 40px; border-radius: 20px; padding: 0 16px; }
-  :global([data-style="material"]) .toolbar button:last-child { background: var(--accent); color: var(--on-accent); }
-  :global([data-style="material"]) .tag { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; font-size: 14px; font-weight: 500; box-sizing: border-box; }
-  :global([data-style="material"]) .tag.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
-  :global([data-style="material"]) button.tag.on::before { content: "✓"; margin-right: 6px; }
-  :global([data-style="material"]) .tagbar, :global([data-style="material"]) .groups { gap: 8px; margin-bottom: 12px; }
-  /* Show filters as one segmented button. */
-  :global([data-style="material"]) .showbar { gap: 0; }
-  :global([data-style="material"]) .showbar .tag { border-radius: 0; margin-left: -1px; min-height: 40px; padding: 0 16px; }
-  :global([data-style="material"]) .showbar .tag:nth-child(2) { border-radius: 20px 0 0 20px; margin-left: 8px; }
-  :global([data-style="material"]) .showbar .tag:last-child { border-radius: 0 20px 20px 0; }
-  :global([data-style="material"]) .showbar > .muted { margin-right: 0; }
-  :global([data-style="material"]) .selbar, :global([data-style="material"]) .form { background: var(--sc-low); border: 0; border-radius: 16px; padding: 12px 16px; box-shadow: none; }
-  /* Lists as cards of 72 px items. */
-  :global([data-style="material"]) table { border-collapse: separate; border-spacing: 0; background: var(--sc-low); border-radius: 12px; overflow: hidden; }
-  :global([data-style="material"]) th { padding: 12px 16px; font: 500 14px/20px var(--font-family); color: var(--muted); }
-  :global([data-style="material"]) td { padding: 8px 16px; min-height: 72px; height: 72px; border-top: 1px solid var(--outline-variant); }
-  :global([data-style="material"]) tr:hover td { background: color-mix(in srgb, var(--text) 8%, var(--sc-low)); }
-  :global([data-style="material"]) tr.sel td { background: var(--secondary-container); color: var(--on-secondary-container); }
-  :global([data-style="material"]) .who b { font: 400 16px/24px var(--font-family); }
-  :global([data-style="material"]) .who small { font-size: 14px; }
-  :global([data-style="material"]) .card { background: var(--sc-low); border: 0; border-radius: 12px; padding: 16px; }
-  :global([data-style="material"]) aside { background: var(--sc-low); border-left: 0; border-radius: 16px 0 0 16px; padding: 16px 20px; }
-  :global([data-style="material"]) .badge { border-radius: 8px; padding: 2px 8px; background: var(--primary-container); color: var(--on-primary-container); font-weight: 500; }
-  /* Settings: a drawer of 56 px fully rounded items; sections as cards. */
-  :global([data-style="material"]) .setpane { width: 280px; border-right: 0; padding: 12px; gap: 0; }
-  :global([data-style="material"]) .setitem { min-height: 56px; border-radius: 28px; padding: 0 16px 0 16px; font: 500 14px/20px var(--font-family); color: var(--muted); }
-  :global([data-style="material"]) .setitem.active { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 700; }
-  :global([data-style="material"]) .setitem.active .seticon { color: var(--on-secondary-container); }
-  :global([data-style="material"]) .settings h3, :global([data-style="material"]) .setsec > h3 { font: 400 22px/28px var(--font-family); margin: 8px 0 16px; }
-  :global([data-style="material"]) .settings h4 { font: 500 14px/20px var(--font-family); color: var(--accent); margin: 20px 0 8px; }
-  :global([data-style="material"]) .setsec .check { min-height: 56px; padding: 0 16px; margin: 0; background: var(--sc-low); flex-direction: row-reverse; justify-content: space-between; font-size: 16px; }
-  :global([data-style="material"]) .setsec h4 + .check { border-radius: 12px 12px 0 0; }
-  :global([data-style="material"]) .setsec .check:not(:has(+ .check)) { border-radius: 0 0 12px 12px; }
-  :global([data-style="material"]) .setsec h4 + .check:not(:has(+ .check)) { border-radius: 12px; }
-  :global([data-style="material"]) .setsec .check + .check { border-top: 1px solid var(--outline-variant); }
-  :global([data-style="material"]) .theme, :global([data-style="material"]) .stylecard { background: var(--sc-low); border: 1px solid var(--outline-variant); border-radius: 12px; padding: 12px; }
-  :global([data-style="material"]) .theme.on, :global([data-style="material"]) .stylecard.on { background: var(--secondary-container); color: var(--on-secondary-container); outline: 0; border-color: transparent; }
-  /* 52x32 switch: outlined track, 16 px thumb off; primary track, 24 px thumb on. */
-  :global([data-style="material"]) .check input[type="checkbox"] {
-    appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; position: relative; cursor: pointer;
-    background: var(--sc-highest); border: 2px solid var(--outline); box-sizing: border-box; transition: background .15s, border-color .15s; }
-  :global([data-style="material"]) .check input[type="checkbox"]::after {
-    content: ""; position: absolute; top: 50%; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline);
-    transform: translateY(-50%); transition: left .15s, width .15s, height .15s, background .15s; }
-  :global([data-style="material"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
-  :global([data-style="material"]) .check input[type="checkbox"]:checked::after { left: 22px; width: 24px; height: 24px; background: var(--on-accent); }
-  :global([data-style="material"]) .check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  :global([data-style="material"]) .fab {
-    display: flex; align-items: center; gap: 12px; position: fixed; right: 24px; bottom: 40px; z-index: 5; min-height: 56px; padding: 0 20px 0 16px;
-    border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); box-shadow: 0 3px 6px rgba(0,0,0,.3); font-weight: 500; }
-  :global([data-style="material"]) .fab:hover { background: color-mix(in srgb, var(--primary-container) 92%, var(--on-primary-container)) !important; }
-
-  /* ------------------------------------------------------------ macOS 27 --
-     Segmented tab bar, translucent sidebar with search and groups, grouped
-     inset sections with hairlines, switches, small 6 px buttons. */
-  :global([data-style="macos"]) header { padding: 10px 16px; border-bottom: 1px solid var(--line); gap: 12px; }
-  :global([data-style="macos"]) h1 { font-size: 15px; font-weight: 600; }
-  :global([data-style="macos"]) .tabs { display: flex; flex: 1; align-items: center; gap: 2px; }
-  :global([data-style="macos"]) .tab:not(.gear) { min-height: 0; padding: 3px 14px; border-radius: 6px; background: transparent; box-shadow: none !important; font-size: 13px; }
-  :global([data-style="macos"]) .tabs { background: none; }
-  :global([data-style="macos"]) .tab:first-child { margin-left: 4px; }
-  :global([data-style="macos"]) .tab.active:not(.gear) { background: var(--accent) !important; color: var(--on-accent); }
-  :global([data-style="macos"]) .tab:not(.gear):not(.active):hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
-  :global([data-style="macos"]) .tabgap { display: block; flex: 1; }
-  :global([data-style="macos"]) .tab.gear { background: transparent; box-shadow: none !important; padding: 4px; border-radius: 7px; min-height: 0; }
-  :global([data-style="macos"]) .tab.gear .tabicon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
-  :global([data-style="macos"]) .tab.gear.active .tabicon { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
-  :global([data-style="macos"]) .tab.gear.active { background: transparent !important; }
-  :global([data-style="macos"]) .gearglyph { display: none; }
-  :global([data-style="macos"]) button { border: 0; border-radius: 6px; background: var(--btn); font-size: 13px; padding: 3px 10px; }
-  :global([data-style="macos"]) button.mini { padding: 1px 8px; font-size: 11px; border-radius: 5px; }
-  :global([data-style="macos"]) button:hover:not(:disabled) { background: var(--btn-hover); }
-  :global([data-style="macos"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="macos"]) select { border: 0; border-radius: 6px; background: var(--input); box-shadow: inset 0 0 0 0.5px var(--border); padding: 4px 10px; font-size: 13px; }
-  :global([data-style="macos"]) .tag { border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 9%, transparent); padding: 1px 8px; font-size: 11px; color: var(--muted); }
-  :global([data-style="macos"]) .tag.on { background: var(--accent); color: var(--on-accent); }
-  :global([data-style="macos"]) .badge { border-radius: 8px; font-size: 10px; padding: 1px 7px; }
-  :global([data-style="macos"]) .selbar, :global([data-style="macos"]) .form, :global([data-style="macos"]) .card { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none; padding: 12px 14px; }
-  :global([data-style="macos"]) .main { padding: 18px 24px; }
-  :global([data-style="macos"]) table { border-collapse: separate; border-spacing: 0; background: var(--raised); border-radius: 12px; overflow: hidden; }
-  :global([data-style="macos"]) th { font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 8px 14px; background: var(--bg); }
-  :global([data-style="macos"]) td { padding: 10px 14px; border-top: 0; box-shadow: inset 0 1px 0 var(--line); }
-  :global([data-style="macos"]) td:first-child { box-shadow: inset 52px 1px 0 -51px var(--line); }
-  :global([data-style="macos"]) tbody tr:first-child td { box-shadow: none; }
-  :global([data-style="macos"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
-  :global([data-style="macos"]) tr.sel td { background: color-mix(in srgb, var(--accent) 18%, var(--raised)); }
-  :global([data-style="macos"]) .who b { font-size: 13px; font-weight: 600; }
-  :global([data-style="macos"]) .who small { font-size: 12px; }
-  :global([data-style="macos"]) aside { border-left: 1px solid var(--line); }
-  /* Settings sidebar. */
-  :global([data-style="macos"]) .setlayout { gap: 0; margin: -18px -24px; min-height: calc(100vh - 92px); }
-  :global([data-style="macos"]) .setpane { width: 240px; padding: 12px 10px; border-right: 0; min-height: calc(100vh - 92px); gap: 1px; box-sizing: border-box; }
-  :global([data-style="macos"]) .setpane.collapsed { width: 60px; }
-  :global([data-style="macos"]) .setsearch { display: block; flex: none; height: 28px; min-height: 0 !important; width: 100%; box-sizing: border-box; margin: 0 0 10px; border-radius: 8px !important; background: color-mix(in srgb, var(--text) 9%, transparent) !important; box-shadow: none !important; padding: 5px 10px 5px 28px !important;
-    background-image: radial-gradient(circle at 12px 50%, transparent 4px, var(--muted) 4.5px, transparent 5.5px) !important; }
-  :global([data-style="macos"]) .setpane.collapsed .setsearch, :global([data-style="macos"]) .setpane.collapsed .setgroup { display: none; }
-  :global([data-style="macos"]) .setgroup { display: block; margin: 10px 10px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
-  :global([data-style="macos"]) .setitem { padding: 5px 10px; border-radius: 7px; font-size: 13px; gap: 8px; background: transparent; }
-  :global([data-style="macos"]) .setitem .seticon { color: var(--accent); }
-  :global([data-style="macos"]) .setitem .seticon :global(svg) { width: 16px; height: 16px; }
-  :global([data-style="macos"]) .setitem.active { background: var(--accent); color: var(--on-accent); font-weight: 400; }
-  :global([data-style="macos"]) .setitem.active .seticon { color: var(--on-accent); }
-  :global([data-style="macos"]) .setbody { padding: 24px 28px; max-width: 720px; }
-  :global([data-style="macos"]) .settings h3, :global([data-style="macos"]) .setsec > h3 { font-size: 17px; font-weight: 600; margin: 0 0 14px; }
-  :global([data-style="macos"]) .settings h4 { font-size: 13px; font-weight: 600; margin: 22px 0 6px 4px; color: var(--text); }
-  /* Grouped inset rows: each run of rows under a heading is one card. */
-  :global([data-style="macos"]) .setsec .check { margin: 0; padding: 10px 14px; background: var(--raised); flex-direction: row-reverse; justify-content: space-between; font-size: 13px; }
-  :global([data-style="macos"]) .setsec h4 + .check { border-radius: 12px 12px 0 0; }
-  :global([data-style="macos"]) .setsec .check:not(:has(+ .check)) { border-radius: 0 0 12px 12px; }
-  :global([data-style="macos"]) .setsec h4 + .check:not(:has(+ .check)) { border-radius: 12px; }
-  :global([data-style="macos"]) .setsec .check + .check { box-shadow: inset 0 1px 0 var(--line); }
-  :global([data-style="macos"]) .setsec p.muted { font-size: 11px; margin: 6px 4px; }
-  :global([data-style="macos"]) .theme, :global([data-style="macos"]) .stylecard { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none !important; }
-  :global([data-style="macos"]) .theme.on, :global([data-style="macos"]) .stylecard.on { outline: 2px solid var(--accent); outline-offset: 0; }
-  /* Switches: pill track, white thumb with a soft shadow. */
-  :global([data-style="macos"]) .check input[type="checkbox"] {
-    appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; position: relative; cursor: pointer;
-    background: var(--switch-off, #39393d); border: 0; transition: background .15s; }
-  :global([data-style="macos"]) .check input[type="checkbox"]::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: left .15s; }
-  :global([data-style="macos"]) .check input[type="checkbox"]:checked { background: var(--accent); }
-  :global([data-style="macos"]) .check input[type="checkbox"]:checked::after { left: 18px; }
-  :global([data-style="macos"]) .check input[type="checkbox"]:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; }
-  :global([data-style="macos"][data-theme="light"]) { --switch-off: #e3e3e6; }
   /* Only ordinary buttons take the style's button shape and height. */
   button.mini, button.tag, .chipbtn, button.x, button.link, button.dot, .setitem, button.theme, button.stylecard { min-height: 0; }
   button.theme, button.stylecard { border-radius: var(--r-card, 8px); border: 1px solid var(--border); }
@@ -1346,14 +1190,6 @@
   .accents { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dot { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
   .dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
-  /* Accent swatches: always circles, whatever the style's button rules say. */
-  button.dot { flex: none; box-sizing: border-box; aspect-ratio: 1; min-width: 0; min-height: 0 !important; padding: 0 !important; border-radius: 50% !important; position: relative; }
-  :global([data-style="material"]) button.dot { width: 40px; height: 40px; border: 0; }
-  :global([data-style="material"]) button.dot.on { outline: 3px solid var(--text); outline-offset: 3px; }
-  :global([data-style="material"]) button.dot.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--on-accent); font-size: 18px; font-weight: 700; text-shadow: 0 0 2px rgba(0,0,0,.5); }
-  :global([data-style="macos"]) button.dot { width: 20px; height: 20px; border: 0; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.25) !important; }
-  :global([data-style="macos"]) button.dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
-  :global([data-style="macos"]) button.dot.on::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff; }
   input[type="color"] { flex: none; width: 44px; height: 30px; padding: 2px; }
   .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
   .token { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 14px; }
@@ -1367,4 +1203,214 @@
   .versions li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
   .versions li.off { opacity: .55; }
   .versions .v { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  /* =================================================================
+     Layout and sizes shared by every style. Sizes come from the core's
+     Scale (style_look → --fs, --ctl, --row …), the same for all styles,
+     so a style only changes colours, materials, corners, borders,
+     shadows and the shape of controls. Compact has its own scale.
+     ================================================================= */
+  main { display: grid; grid-template-columns: var(--rail, 80px) minmax(0, 1fr); grid-template-rows: var(--bar, 56px) minmax(0, 1fr) auto; }
+  header { display: contents; }
+  h1 { grid-column: 2; grid-row: 1; align-self: center; margin: 0 var(--pad, 16px); font-size: var(--fs-p, 20px); font-weight: 600; }
+  .body { grid-column: 2; grid-row: 2; }
+  footer { grid-column: 1 / 3; font-size: var(--fs-s, 12px); }
+  .main { padding: 0 var(--pad, 16px) var(--pad, 16px); }
+  /* Navigation rail: Apps, Search, Installed; Settings at the bottom. */
+  .tabs { display: flex; flex-direction: column; align-items: center; gap: calc(var(--gap, 8px) * 2); grid-column: 1; grid-row: 1 / 3; padding: var(--pad, 16px) 0; background: var(--surface); }
+  .tabgap { display: block; flex: 1; }
+  .tab, .tab.gear { display: flex; flex-direction: column; align-items: center; gap: 4px; width: var(--rail, 80px); min-height: 0; margin: 0; padding: 0;
+    background: none; border: 0; border-radius: 0; color: var(--muted); font-size: var(--fs-s, 12px); font-weight: 600; }
+  button.tab, button.tab.active, button.tab:hover:not(:disabled) { background: none !important; border: 0 !important; box-shadow: none !important; color: var(--muted); }
+  button.tab.active { color: var(--text); }
+  .tab .tabicon { display: grid; place-items: center; position: relative; width: var(--ind-w, 56px); height: var(--ind-h, 32px); border-radius: var(--r-ind, 8px); color: var(--muted); }
+  .tab .tabicon :global(svg) { width: var(--ic, 20px); height: var(--ic, 20px); }
+  .tab:hover .tabicon { background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .tab.active { color: var(--text); }
+  .tab.active .tabicon { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-text); }
+  .tab:focus-visible { outline: none; } .tab:focus-visible .tabicon { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tabcount, .gearglyph { display: none; }
+  .gear .tablabel { display: inline; }
+  .fab { display: none; }
+  /* Controls. */
+  button { min-height: var(--ctl, 36px); padding: 0 14px; font-size: var(--fs, 14px); box-sizing: border-box; }
+  button.mini, .chips button.mini { min-height: var(--ctl-s, 28px); padding: 0 10px; font-size: var(--fs-s, 12px); margin-left: 0; }
+  button.link, button.x, .chipbtn { min-height: 0; padding: 0 4px; }
+  button.badge { min-height: 0; padding: 1px 8px; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select { height: var(--ctl, 36px); box-sizing: border-box; padding: 0 12px; font-size: var(--fs, 14px); }
+  input.small:not([type="checkbox"]) { height: var(--ctl-s, 28px); font-size: var(--fs-s, 12px); }
+  .tag, button.tag { min-height: var(--ctl-s, 28px); box-sizing: border-box; padding: 0 10px; font-size: var(--fs-s, 12px); }
+  .chips .tag, .chips button.tag { min-height: 24px; padding: 0 8px; }
+  .groups, .tagbar { gap: var(--gap, 8px); margin-bottom: var(--gap, 8px); }
+  .toolbar { gap: var(--gap, 8px); margin-bottom: var(--pad, 16px); }
+  .selbar { padding: 10px var(--pad, 16px); gap: var(--gap, 8px); margin: 0 0 var(--pad, 16px); }
+  .badge { font-size: 11px; padding: 1px 8px; }
+  /* Lists: one card, rows of one height. */
+  table { border-collapse: separate; border-spacing: 0; background: var(--raised); border-radius: var(--r-card, 8px); overflow: hidden; }
+  th { height: 36px; padding: 0 var(--pad, 16px); font-size: var(--fs-s, 12px); font-weight: 600; color: var(--muted); }
+  td { height: var(--row, 56px); padding: 8px var(--pad, 16px); }
+  .who b { font-size: var(--fs, 14px); font-weight: 600; }
+  .who small { font-size: var(--fs-s, 12px); }
+  .card { padding: var(--pad, 16px); gap: 12px; }
+  .card p { font-size: var(--fs-s, 12px); }
+  /* Settings: a sidebar with a search field, groups and an "Icons only" toggle. */
+  .setlayout { gap: 0; margin: 0 calc(-1 * var(--pad, 16px)) calc(-1 * var(--pad, 16px)); min-height: calc(100vh - var(--bar, 56px) - 30px); align-items: stretch; }
+  .setpane { width: var(--pane, 240px); padding: 0 12px 12px; gap: 2px; border-right: 0; background: transparent; box-sizing: border-box; min-height: 0; height: calc(100vh - var(--bar, 56px) - 30px); top: 0; }
+  .setpane.collapsed { width: var(--pane-c, 56px); padding: 0 6px 12px; }
+  .setsearch { display: block; flex: none; width: 100%; height: var(--ctl-s, 28px) !important; margin: 0 0 var(--gap, 8px); box-sizing: border-box;
+    padding: 0 10px 0 30px !important; border-radius: var(--r, 6px); font-size: var(--fs, 14px) !important; border: 1px solid var(--border);
+    background: var(--input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='%23888'%3E%3Cpath d='M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") no-repeat 9px 50%; }
+  .setgroup { display: block; margin: var(--gap, 8px) 10px 2px; font-size: var(--fs-s, 12px); font-weight: 600; color: var(--muted); }
+  .setpane.collapsed .setsearch, .setpane.collapsed .setgroup { display: none; }
+  .setitem { min-height: var(--pane-i, 36px); padding: 0 10px; gap: 10px; font-size: var(--fs, 14px); font-weight: 400; border-radius: var(--r-nav, 6px); position: relative; }
+  .setitem .seticon { color: var(--accent-text); }
+  .setitem .seticon :global(svg) { width: var(--ic, 20px); height: var(--ic, 20px); }
+  .setitem.active { font-weight: 600; }
+  .setpane.collapsed .setitem { padding: 0; }
+  .setbody { padding: 0 var(--pad, 16px) var(--pad, 16px) 12px; max-width: 760px; }
+  .settings h3, .setsec > h3 { font-size: var(--fs-p, 20px); font-weight: 600; margin: 0 0 var(--pad, 16px); }
+  .settings h4 { font-size: var(--fs, 14px); font-weight: 600; margin: var(--sec, 24px) 0 var(--gap, 8px); }
+  .settings h3 + h4 { margin-top: 0; }
+  :global(h2), :global(h3), :global(h4) { font-weight: 600; }
+  .setsec p.muted, .settings .small { font-size: var(--fs-s, 12px); }
+  /* On/off settings: grouped rows, label left, control right. */
+  .setsec .check { display: flex; align-items: center; justify-content: space-between; flex-direction: row-reverse; gap: var(--pad, 16px);
+    min-height: 48px; margin: 0; padding: 8px var(--pad, 16px); box-sizing: border-box; background: var(--raised); font-size: var(--fs, 14px); }
+  .setsec h4 + .check { border-radius: var(--r-card, 8px) var(--r-card, 8px) 0 0; }
+  .setsec .check:not(:has(+ .check)) { border-radius: 0 0 var(--r-card, 8px) var(--r-card, 8px); }
+  .setsec h4 + .check:not(:has(+ .check)) { border-radius: var(--r-card, 8px); }
+  .setsec .check + .check { box-shadow: inset 0 1px 0 var(--line); }
+  /* Switches (every style but Default): one size, each style its own shape. */
+  :global([data-switches="on"]) .check input[type="checkbox"] {
+    appearance: none; flex: none; width: var(--sw-w, 40px); height: var(--sw-h, 22px); margin: 0; border-radius: 999px; position: relative; cursor: pointer;
+    box-sizing: border-box; background: var(--sw-off, var(--btn)); border: 1px solid var(--sw-off-border, transparent); transition: background .15s, border-color .15s; }
+  :global([data-switches="on"]) .check input[type="checkbox"]::after {
+    content: ""; position: absolute; top: 50%; left: 3px; width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); border-radius: 50%;
+    background: var(--sw-thumb-off, #fff); transform: translateY(-50%); transition: left .15s, background .15s; box-shadow: var(--sw-shadow, none); }
+  :global([data-switches="on"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+  :global([data-switches="on"]) .check input[type="checkbox"]:checked::after { left: calc(100% - var(--sw-h, 22px) + 5px); background: var(--sw-thumb-on, var(--on-accent)); }
+  :global([data-switches="on"]) .check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Style and theme cards, accent swatches: same sizes in every style. */
+  .stylecard, .theme { border-radius: var(--r-card, 8px); }
+  .stylecard b, .theme b { font-size: var(--fs, 14px); } .stylecard small, .theme small { font-size: var(--fs-s, 12px); }
+  button.dot { flex: none; box-sizing: border-box; width: var(--swatch, 28px); height: var(--swatch, 28px); min-width: 0; min-height: 0 !important; padding: 0 !important;
+    border-radius: 50% !important; border: 0; position: relative; box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
+  button.dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+  button.dot.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--dot-check, #fff); font-size: 14px; font-weight: 700; text-shadow: 0 0 2px rgba(0,0,0,.6); }
+
+  /* -------------------------------------------------------------- Default */
+  :global([data-style="default"]) { --r-ind: 8px; }
+
+  /* ------------------------------------------------------------- Material
+     Tonal surfaces from the accent, pill shapes, state layers. */
+  :global([data-style="material"]) { --r-ind: 999px; --r-nav: 999px; --sw-off: var(--sc-highest); --sw-off-border: var(--outline); --sw-thumb-off: var(--outline); }
+  :global([data-style="material"]) .tab.active .tabicon { background: var(--secondary-container); color: var(--on-secondary-container); }
+  :global([data-style="material"]) button { border: 0; border-radius: 999px; font-weight: 500; }
+  :global([data-style="material"]) button:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
+  :global([data-style="material"]) button:active:not(:disabled) { background: color-mix(in srgb, var(--btn) 88%, var(--text)); }
+  :global([data-style="material"]) button.primary, :global([data-style="material"]) button.active:not(.tab):not(.setitem),
+  :global([data-style="material"]) .toolbar > button:last-child { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--outline); color: var(--danger-text); }
+  :global([data-style="material"]) button.mini { background: transparent; border: 1px solid var(--outline); border-radius: 8px; }
+  :global([data-style="material"]) button:disabled { opacity: .38; }
+  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="material"]) select { border: 0; border-radius: 999px; background: var(--sc-high); }
+  :global([data-style="material"]) .setsearch { border: 0; background-color: var(--sc-high); border-radius: 999px; }
+  :global([data-style="material"]) .tag { border: 1px solid var(--outline); background: transparent; border-radius: 8px; font-weight: 500; }
+  :global([data-style="material"]) .tag.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+  :global([data-style="material"]) button.tag.on::before { content: "✓"; margin-right: 4px; }
+  :global([data-style="material"]) .showbar { gap: 0; }
+  :global([data-style="material"]) .showbar .tag { border-radius: 0; margin-left: -1px; }
+  :global([data-style="material"]) .showbar .tag:nth-child(2) { border-radius: 999px 0 0 999px; margin-left: var(--gap, 8px); }
+  :global([data-style="material"]) .showbar .tag:last-child { border-radius: 0 999px 999px 0; }
+  :global([data-style="material"]) .selbar, :global([data-style="material"]) .form, :global([data-style="material"]) .card { background: var(--sc-low); border: 0; border-radius: 12px; box-shadow: none; }
+  :global([data-style="material"]) table { background: var(--sc-low); border-radius: 12px; }
+  :global([data-style="material"]) td { border-top: 1px solid var(--outline-variant); }
+  :global([data-style="material"]) tr:hover td { background: color-mix(in srgb, var(--text) 8%, var(--sc-low)); }
+  :global([data-style="material"]) tr.sel td { background: var(--secondary-container); color: var(--on-secondary-container); }
+  :global([data-style="material"]) aside { background: var(--sc-low); border-left: 0; }
+  :global([data-style="material"]) .badge { border-radius: 8px; background: var(--primary-container); color: var(--on-primary-container); }
+  :global([data-style="material"]) .setitem.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+  :global([data-style="material"]) .setitem.active .seticon { color: var(--on-secondary-container); }
+  :global([data-style="material"]) .settings h4 { color: var(--accent); }
+  :global([data-style="material"]) .setsec .check { background: var(--sc-low); }
+  :global([data-style="material"]) .setsec { --r-card: 12px; }
+  :global([data-style="material"]) .setsec .check + .check { box-shadow: inset 0 1px 0 var(--outline-variant); }
+  :global([data-style="material"][data-switches="on"]) .check input[type="checkbox"]:not(:checked)::after { left: 5px; width: calc(var(--sw-h, 22px) - 12px); height: calc(var(--sw-h, 22px) - 12px); }
+  :global([data-style="material"]) .theme, :global([data-style="material"]) .stylecard { background: var(--sc-low); border: 1px solid var(--outline-variant); border-radius: 12px; }
+  :global([data-style="material"]) .theme.on, :global([data-style="material"]) .stylecard.on { background: var(--secondary-container); color: var(--on-secondary-container); outline: 0; border-color: transparent; }
+  :global([data-style="material"]) .fab { display: flex; align-items: center; gap: 12px; position: fixed; right: 24px; bottom: 40px; z-index: 5; min-height: 56px; padding: 0 20px 0 16px;
+    border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); box-shadow: 0 3px 6px rgba(0,0,0,.3); }
+  :global([data-style="material"]) .fab:hover { background: color-mix(in srgb, var(--primary-container) 92%, var(--on-primary-container)) !important; }
+
+  /* --------------------------------------------------------------- Liquid
+     Soft greys, translucent sidebar and rail, grouped rounded sections. */
+  :global([data-style="liquid"]) { --r-ind: 8px; --sw-off: #39393d; --sw-shadow: 0 1px 3px rgba(0,0,0,.35); --sw-thumb-on: #fff; }
+  :global([data-style="liquid"][data-theme="light"]) { --sw-off: #e3e3e6; }
+  :global([data-style="liquid"]) button { border: 0; border-radius: 6px; background: var(--btn); }
+  :global([data-style="liquid"]) button:hover:not(:disabled) { background: var(--btn-hover); }
+  :global([data-style="liquid"]) button.primary, :global([data-style="liquid"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="liquid"]) .tab, :global([data-style="liquid"]) .setitem { background: transparent; }
+  :global([data-style="liquid"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="liquid"]) select { border: 0; border-radius: 6px; background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
+  :global([data-style="liquid"]) .setsearch { border: 0; border-radius: 8px; background-color: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none; }
+  :global([data-style="liquid"]) .tag { border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); }
+  :global([data-style="liquid"]) .tag.on { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="liquid"]) .selbar, :global([data-style="liquid"]) .form, :global([data-style="liquid"]) .card { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none; }
+  :global([data-style="liquid"]) table, :global([data-style="liquid"]) .setsec { --r-card: 12px; }
+  :global([data-style="liquid"]) table { border-radius: 12px; }
+  :global([data-style="liquid"]) th { text-transform: uppercase; letter-spacing: .4px; background: var(--bg); }
+  :global([data-style="liquid"]) td { border-top: 0; box-shadow: inset 0 1px 0 var(--line); }
+  :global([data-style="liquid"]) tbody tr:first-child td { box-shadow: none; }
+  :global([data-style="liquid"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
+  :global([data-style="liquid"]) tr.sel td { background: color-mix(in srgb, var(--accent) 18%, var(--raised)); }
+  :global([data-style="liquid"]) .setitem.active { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="liquid"]) .setitem.active .seticon { color: var(--on-accent); }
+  :global([data-style="liquid"]) .badge { border-radius: 999px; }
+  :global([data-style="liquid"]) .theme, :global([data-style="liquid"]) .stylecard { background: var(--raised); border: 0; border-radius: 12px; }
+  :global([data-style="liquid"]) .theme.on, :global([data-style="liquid"]) .stylecard.on { outline: 2px solid var(--accent); outline-offset: 0; }
+  /* Translucent rail and Settings sidebar; with glass Windows draws its
+     material behind them. Solid when Transparency effects are off or the
+     theme is High contrast (the core then sends chrome_alpha 1). */
+  :global([data-chrome="translucent"]) .tabs, :global([data-chrome="translucent"]) .setpane {
+    background: color-mix(in srgb, var(--surface) var(--chrome-alpha, 100%), transparent); backdrop-filter: blur(24px) saturate(1.6); }
+  :global([data-chrome="translucent"]) .setpane { margin: 0 0 0 0; padding-top: 12px; }
+  :global([data-glass="on"]), :global([data-glass="on"] body) { background: transparent !important; }
+  :global([data-glass="on"]) main { background: transparent; }
+  :global([data-glass="on"]) h1, :global([data-glass="on"]) .main, :global([data-glass="on"]) aside, :global([data-glass="on"]) footer { background: var(--bg); }
+  :global([data-glass="on"]) h1 { margin: 0; padding: 0 var(--pad, 16px); height: 100%; display: flex; align-items: center; align-self: stretch; }
+  :global([data-glass="on"]) .setbody { background: var(--bg); }
+
+  /* -------------------------------------------------------------- Redmond
+     Windows 10 and 11 (WinUI 3): 4 px controls, 8 px cards with a hairline
+     stroke, an accent pill beside the selected item, Windows' toggle. */
+  :global([data-style="redmond"]) { --r-ind: 4px; --r-nav: 4px; --sw-off: transparent; --sw-off-border: var(--muted); --sw-thumb-off: var(--muted); }
+  :global([data-style="redmond"]) button { border: 1px solid var(--line-strong); border-bottom-color: color-mix(in srgb, var(--line-strong) 70%, #000); border-radius: 4px; background: var(--btn); }
+  :global([data-style="redmond"][data-theme="dark"]) button { border-color: #353535; border-top-color: #3d3d3d; }
+  :global([data-style="redmond"]) button:hover:not(:disabled) { background: var(--btn-hover); }
+  :global([data-style="redmond"]) button.primary, :global([data-style="redmond"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); border-color: color-mix(in srgb, var(--accent) 80%, #000); }
+  :global([data-style="redmond"]) .tab, :global([data-style="redmond"]) .setitem { border: 0; background: transparent; }
+  :global([data-style="redmond"]) .tab.active .tabicon, :global([data-style="redmond"]) .setitem.active { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+  :global([data-style="redmond"]) .tab.active .tabicon { color: var(--accent-text); }
+  :global([data-style="redmond"]) .tab.active .tabicon::before, :global([data-style="redmond"]) .setitem.active::before {
+    content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; border-radius: 2px; background: var(--accent); transform: translateY(-50%); }
+  :global([data-style="redmond"]) .setitem.active .seticon { color: var(--accent-text); }
+  :global([data-style="redmond"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="redmond"]) select { border: 1px solid var(--line-strong); border-bottom: 1px solid var(--muted); border-radius: 4px; background: var(--input); }
+  :global([data-style="redmond"]) input:not([type="checkbox"]):focus { border-bottom: 2px solid var(--accent); outline: none; }
+  :global([data-style="redmond"]) .tag { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--btn); }
+  :global([data-style="redmond"]) .tag.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  :global([data-style="redmond"]) .selbar, :global([data-style="redmond"]) .form, :global([data-style="redmond"]) .card { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: none; }
+  :global([data-style="redmond"]) table { border: 1px solid var(--line); border-radius: 8px; }
+  :global([data-style="redmond"]) td { border-top: 1px solid var(--line); }
+  :global([data-style="redmond"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
+  :global([data-style="redmond"]) tr.sel td { background: color-mix(in srgb, var(--text) 7%, var(--raised)); }
+  :global([data-style="redmond"]) .setsec .check { border: 1px solid var(--line); border-top-width: 0; }
+  :global([data-style="redmond"]) .setsec h4 + .check { border-top-width: 1px; }
+  :global([data-style="redmond"]) .setsec .check + .check { box-shadow: none; }
+  :global([data-style="redmond"]) .badge { border-radius: 4px; }
+  :global([data-style="redmond"]) .theme, :global([data-style="redmond"]) .stylecard { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+  :global([data-style="redmond"]) .theme.on, :global([data-style="redmond"]) .stylecard.on { border-color: var(--accent); outline: 1px solid var(--accent); }
+  /* Windows' focus rectangle: a 2 px outer ring in the text colour. */
+  :global([data-style="redmond"]) button.tab:focus-visible { outline: none; }
+  :global([data-style="redmond"]) button:not(.tab):focus-visible, :global([data-style="redmond"]) input:focus-visible, :global([data-style="redmond"]) select:focus-visible,
+  :global([data-style="redmond"]) .tab:focus-visible .tabicon { outline: 2px solid var(--text); outline-offset: 1px; }
+  :global([data-style="redmond"][data-switches="on"]) .check input[type="checkbox"]:checked::after { left: calc(100% - var(--sw-h, 22px) + 4px); width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); }
+  :global([data-style="redmond"][data-switches="on"]) .check input[type="checkbox"]:not(:checked)::after { width: calc(var(--sw-h, 22px) - 10px); height: calc(var(--sw-h, 22px) - 10px); left: 4px; }
 </style>

@@ -38,20 +38,29 @@ pub fn windows_transparency() -> bool {
 /// leaves transparent shows it. Returns what was applied: "mica", "blur" or
 /// "none". `hwnd` is the window's HWND.
 pub fn apply_glass(hwnd: isize, dark: bool) -> &'static str {
+    apply_backdrop(hwnd, dark, "glass")
+}
+
+/// The style's backdrop: "glass" is Mica, else blur; "mica" is Mica only
+/// (Windows 11), so Windows 10 keeps a solid window. Returns what was applied.
+pub fn apply_backdrop(hwnd: isize, dark: bool, kind: &str) -> &'static str {
     #[cfg(windows)]
     {
         let Some(h) = glass::Hwnd::new(hwnd) else { return "none" };
+        if kind == "none" {
+            return "none";
+        }
         if window_vibrancy::apply_mica(&h, Some(dark)).is_ok() {
             return "mica";
         }
-        if window_vibrancy::apply_blur(&h, None).is_ok() {
+        if kind == "glass" && window_vibrancy::apply_blur(&h, None).is_ok() {
             return "blur";
         }
         "none"
     }
     #[cfg(not(windows))]
     {
-        let _ = (hwnd, dark);
+        let _ = (hwnd, dark, kind);
         "none"
     }
 }

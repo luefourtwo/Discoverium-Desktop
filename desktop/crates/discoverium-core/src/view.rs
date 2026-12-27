@@ -193,8 +193,10 @@ pub struct Look {
     pub accent_text: String,
     pub compact: bool,
     pub density: Density,
-    /// Shapes, type and translucency: Discoverium, Material 3 or macOS 27.
+    /// Shapes, colours' use and translucency: Default, Material, Liquid or Redmond.
     pub style: StyleSpec,
+    /// Sizes: the same for every style (Compact has its own).
+    pub scale: Scale,
     /// Material 3 colour roles (from the accent under Material).
     pub roles: Roles,
 }
@@ -244,10 +246,11 @@ pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, tr
         style.backdrop = "none";
     }
     let density = style_density(style_key, compact);
+    let scale = if compact { SCALE_COMPACT } else { SCALE };
     let roles = if material { m3_scheme(saved_accent.as_deref().unwrap_or(&accent), palette.dark) } else { roles_from(&palette, &accent, on_accent(&accent)) };
     let on = if material { intern(roles.on_primary.clone()) } else { on_accent(&accent) };
     let accent_text = if material { roles.primary.clone() } else { accent_text };
-    Look { theme, on_accent: on, accent_text, palette, accent, compact, density, style, roles }
+    Look { theme, on_accent: on, accent_text, palette, accent, compact, density, style, scale, roles }
 }
 
 // --------------------------------------------------------------- style ---
@@ -261,11 +264,74 @@ pub struct StyleInfo {
     pub note: &'static str,
 }
 
-pub const STYLES: [StyleInfo; 3] = [
-    StyleInfo { key: "default", name: "Discoverium", note: "The standard look" },
-    StyleInfo { key: "material", name: "Material 3", note: "Tonal colours from the accent, pill buttons, rounded cards" },
-    StyleInfo { key: "macos", name: "macOS 27", note: "Translucent sidebar and toolbar, small controls, round corners" },
+pub const STYLES: [StyleInfo; 4] = [
+    StyleInfo { key: "default", name: "Default", note: "Discoverium's own look" },
+    StyleInfo { key: "material", name: "Material", note: "Tonal colours from the accent, pill buttons, rounded cards" },
+    StyleInfo { key: "liquid", name: "Liquid", note: "Translucent sidebar, grouped rounded sections, soft greys" },
+    StyleInfo { key: "redmond", name: "Redmond", note: "Windows 10 and 11: Mica where available, square-ish controls" },
 ];
+
+/// Sizes in logical pixels. Every style uses the same ones, so switching
+/// style changes colours, shapes and materials but never text, icon or
+/// control sizes; Compact has a smaller set of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Scale {
+    /// Small text: notes, chips, column labels.
+    pub font_small: f32,
+    pub font_body: f32,
+    /// Row titles and section headings.
+    pub font_title: f32,
+    /// Page titles.
+    pub font_page: f32,
+    pub icon_small: f32,
+    pub icon: f32,
+    pub icon_large: f32,
+    /// Buttons and text fields.
+    pub control: f32,
+    /// Small buttons and chips.
+    pub control_small: f32,
+    /// A list row (app, program, setting).
+    pub row: f32,
+    pub gap: f32,
+    /// Padding inside cards and sections.
+    pub pad: f32,
+    /// Space between sections.
+    pub section_gap: f32,
+    /// Navigation rail width and its item indicator.
+    pub rail: f32,
+    pub rail_indicator_w: f32,
+    pub rail_indicator_h: f32,
+    /// Top bar height.
+    pub bar: f32,
+    /// Settings sidebar width (expanded / icons only) and item height.
+    pub pane: f32,
+    pub pane_collapsed: f32,
+    pub pane_item: f32,
+    /// Switch track.
+    pub switch_w: f32,
+    pub switch_h: f32,
+    /// Accent colour swatch diameter.
+    pub swatch: f32,
+}
+
+pub const SCALE: Scale = Scale {
+    font_small: 12.0, font_body: 14.0, font_title: 16.0, font_page: 20.0,
+    icon_small: 16.0, icon: 20.0, icon_large: 24.0,
+    control: 36.0, control_small: 28.0, row: 56.0,
+    gap: 8.0, pad: 16.0, section_gap: 24.0,
+    rail: 80.0, rail_indicator_w: 56.0, rail_indicator_h: 32.0, bar: 56.0,
+    pane: 240.0, pane_collapsed: 56.0, pane_item: 36.0,
+    switch_w: 40.0, switch_h: 22.0, swatch: 28.0,
+};
+pub const SCALE_COMPACT: Scale = Scale {
+    font_small: 11.0, font_body: 13.0, font_title: 14.0, font_page: 17.0,
+    icon_small: 14.0, icon: 18.0, icon_large: 20.0,
+    control: 30.0, control_small: 24.0, row: 44.0,
+    gap: 6.0, pad: 12.0, section_gap: 16.0,
+    rail: 68.0, rail_indicator_w: 48.0, rail_indicator_h: 28.0, bar: 46.0,
+    pane: 210.0, pane_collapsed: 50.0, pane_item: 30.0,
+    switch_w: 36.0, switch_h: 20.0, swatch: 24.0,
+};
 
 pub const STYLE_HEADING: &str = "Style";
 pub const STYLE_NOTE: &str = "Works with every theme and accent colour. Translucency follows Windows' Transparency effects setting.";
@@ -298,8 +364,9 @@ pub struct StyleSpec {
     pub shadow: f32,
     /// Opacity of the toolbar and Settings sidebar (1 = solid).
     pub chrome_alpha: f32,
-    /// What shows through the translucent parts: "none", or "glass" (the
-    /// Windows backdrop: Mica on Windows 11, acrylic blur on Windows 10).
+    /// What shows through the translucent parts: "none"; "glass" (the
+    /// Windows backdrop: Mica on Windows 11, blur on Windows 10); or "mica"
+    /// (Mica on Windows 11 only, solid elsewhere).
     pub backdrop: &'static str,
     /// Opacity of the hover tint over a control (Material's state layer).
     pub hover_layer: f32,
@@ -331,7 +398,7 @@ const STYLE_MATERIAL: StyleSpec = StyleSpec {
     radius_chip: 8.0,
     pill_buttons: true,
     button_border: false,
-    control_height: 40.0,
+    control_height: 0.0,
     switches: true,
     nav_pill: true,
     heading_weight: 500,
@@ -340,8 +407,25 @@ const STYLE_MATERIAL: StyleSpec = StyleSpec {
     backdrop: "none",
     hover_layer: 0.08,
 };
-const STYLE_MACOS: StyleSpec = StyleSpec {
-    key: "macos",
+const STYLE_REDMOND: StyleSpec = StyleSpec {
+    key: "redmond",
+    fonts: &["Segoe UI Variable Text", "Segoe UI"],
+    radius: 4.0,
+    radius_card: 8.0,
+    radius_chip: 4.0,
+    pill_buttons: false,
+    button_border: true,
+    control_height: 0.0,
+    switches: true,
+    nav_pill: false,
+    heading_weight: 600,
+    shadow: 0.0,
+    chrome_alpha: 1.0,
+    backdrop: "mica",
+    hover_layer: 0.0,
+};
+const STYLE_LIQUID: StyleSpec = StyleSpec {
+    key: "liquid",
     // SF Pro may not be shipped with an app; Windows' variable font is closest.
     fonts: &["SF Pro Text", "Segoe UI Variable Text", "Segoe UI"],
     radius: 7.0,
@@ -349,7 +433,7 @@ const STYLE_MACOS: StyleSpec = StyleSpec {
     radius_chip: 12.0,
     pill_buttons: false,
     button_border: false,
-    control_height: 26.0,
+    control_height: 0.0,
     switches: true,
     nav_pill: false,
     heading_weight: 600,
@@ -363,27 +447,35 @@ const STYLE_MACOS: StyleSpec = StyleSpec {
 pub fn style_key(ui: &BTreeMap<String, serde_json::Value>) -> &'static str {
     match ui.get("style").and_then(|v| v.as_str()) {
         Some("material") => "material",
-        Some("macos") => "macos",
+        // "macos" was Liquid's first name.
+        Some("liquid") | Some("macos") => "liquid",
+        Some("redmond") => "redmond",
         _ => "default",
     }
+}
+
+/// Saved look settings under today's names (an older style key is
+/// renamed); true when something changed and should be saved.
+pub fn migrate_style(ui: &mut BTreeMap<String, serde_json::Value>) -> bool {
+    if ui.get("style").and_then(|v| v.as_str()) == Some("macos") {
+        ui.insert("style".into(), serde_json::Value::from("liquid"));
+        return true;
+    }
+    false
 }
 
 pub fn style_spec(key: &str) -> StyleSpec {
     match key {
         "material" => STYLE_MATERIAL,
-        "macos" => STYLE_MACOS,
+        "liquid" => STYLE_LIQUID,
+        "redmond" => STYLE_REDMOND,
         _ => STYLE_DEFAULT,
     }
 }
 
-/// Spacing per style: Material is roomier, macOS tighter.
-pub fn style_density(key: &str, compact: bool) -> Density {
-    let d = if compact { COMPACT } else { NORMAL };
-    match key {
-        "material" => Density { btn_pad_x: d.btn_pad_x + 8.0, btn_pad_y: d.btn_pad_y + 3.0, gap: d.gap + 2.0, ..d },
-        "macos" => Density { btn_pad_x: d.btn_pad_x - 2.0, btn_pad_y: (d.btn_pad_y - 2.0).max(1.0), font: d.font - 1.0, gap: d.gap - 1.0, ..d },
-        _ => d,
-    }
+/// Spacing: the same for every style (only Compact changes it).
+pub fn style_density(_key: &str, compact: bool) -> Density {
+    if compact { COMPACT } else { NORMAL }
 }
 
 /// The style's own accent, used while none is saved (Dark and Light only).
@@ -391,12 +483,56 @@ fn style_accent(style: &str, theme: &str) -> Option<&'static str> {
     match (style, theme) {
         ("material", "light") => Some("#6750a4"),
         ("material", "dark") => Some("#d0bcff"),
-        ("macos", "light") => Some("#007aff"),
-        ("macos", "dark") => Some("#0a84ff"),
+        ("liquid", "light") => Some("#007aff"),
+        ("liquid", "dark") => Some("#0a84ff"),
+        ("redmond", "light") => Some("#005fb8"),
+        ("redmond", "dark") => Some("#60cdff"),
         _ => None,
     }
 }
 
+// Windows 11's own colours (WinUI 3): solid background, cards one step up
+// with a hairline stroke.
+const WIN_DARK: Palette = Palette {
+    dark: true,
+    bg: "#202020",
+    surface: "#272727",
+    raised: "#2b2b2b",
+    btn: "#2d2d2d",
+    btn_hover: "#323232",
+    input: "#1f1f1f",
+    border: "#3c3c3c",
+    line: "#1d1d1d",
+    line_strong: "#3a3a3a",
+    text: "#ffffff",
+    muted: "#c5c5c5",
+    heading: "#d6d6d6",
+    danger_border: "#ff99a4",
+    danger_text: "#ff99a4",
+    warn_bg: "#433519",
+    warn_text: "#fce100",
+    accent: "#60cdff",
+};
+const WIN_LIGHT: Palette = Palette {
+    dark: false,
+    bg: "#f3f3f3",
+    surface: "#ebebeb",
+    raised: "#fbfbfb",
+    btn: "#fbfbfb",
+    btn_hover: "#f6f6f6",
+    input: "#ffffff",
+    border: "#d1d1d1",
+    line: "#e5e5e5",
+    line_strong: "#d6d6d6",
+    text: "#1a1a1a",
+    muted: "#5f5f5f",
+    heading: "#3b3b3b",
+    danger_border: "#c42b1c",
+    danger_text: "#c42b1c",
+    warn_bg: "#fff4ce",
+    warn_text: "#6b4f00",
+    accent: "#005fb8",
+};
 const MAC_DARK: Palette = Palette {
     dark: true,
     bg: "#1e1e1e",
@@ -456,8 +592,10 @@ fn intern(s: String) -> &'static str {
 /// and Warm keep their own colours under every style.
 pub fn styled_palette(base: &Palette, theme: &str, style: &str, accent: &str) -> Palette {
     match (style, theme) {
-        ("macos", "dark") => MAC_DARK,
-        ("macos", "light") => MAC_LIGHT,
+        ("liquid", "dark") => MAC_DARK,
+        ("liquid", "light") => MAC_LIGHT,
+        ("redmond", "dark") => WIN_DARK,
+        ("redmond", "light") => WIN_LIGHT,
         ("material", _) if theme == "dark" || theme == "light" => m3_palette(m3_scheme(accent, theme == "dark"), base),
         _ => base.clone(),
     }
@@ -1169,7 +1307,19 @@ mod tests {
         let light = look(&ui(json!({"style": "material", "accent": "#1fa19a", "theme": "light"})), true);
         assert!((lch(&light.roles.primary).0 - 40.0).abs() < 1.5);
         assert!((lch(&light.roles.surface).0 - 98.0).abs() < 1.5);
-        assert!(m.density.btn_pad_x > NORMAL.btn_pad_x);
+        // Every style shares the sizes; only Compact changes them.
+        for s in ["default", "material", "liquid", "redmond"] {
+            let l = look(&ui(json!({"style": s})), true);
+            assert_eq!(l.scale, SCALE);
+            assert_eq!(l.density, NORMAL);
+            assert_eq!(look(&ui(json!({"style": s, "compact": true})), true).scale, SCALE_COMPACT);
+        }
+        let mut old = ui(json!({"style": "macos"}));
+        assert!(migrate_style(&mut old));
+        assert_eq!(style_key(&old), "liquid");
+        assert!(!migrate_style(&mut old));
+        let win = look(&ui(json!({"style": "redmond", "theme": "dark"})), true);
+        assert_eq!((win.palette.bg, win.style.backdrop, win.style.radius), ("#202020", "mica", 4.0));
         assert_eq!(look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true).palette.bg, m.palette.bg);
         // No accent saved: the style's own.
         assert_eq!(look(&ui(json!({"style": "macos", "theme": "light"})), true).accent, "#007aff");
