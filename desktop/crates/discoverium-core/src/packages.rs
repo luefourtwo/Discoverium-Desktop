@@ -30,6 +30,23 @@ pub trait PackageManager: Send + Sync {
     fn outdated_command(&self) -> &'static [&'static str];
     fn parse_list(&self, output: &str) -> Vec<Package>;
     fn parse_outdated(&self, output: &str) -> Vec<Package>;
+    /// Lists the package sources (distro and third-party repos, remotes);
+    /// read-only. Empty when the manager has no such listing.
+    fn repos_command(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn parse_repos(&self, _output: &str) -> Vec<Repo> {
+        Vec::new()
+    }
+}
+
+/// A package source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Repo {
+    pub id: String,
+    pub name: String,
+    /// Comes with the distribution (not added by the user).
+    pub official: bool,
 }
 
 pub struct Winget;
@@ -239,5 +256,281 @@ mod tests {
         assert!(for_os(Os::Android).is_none());
         let up = "Name      Id                  Version Available Source\n------------------------------------------------------\nPowerToys Microsoft.PowerToys 0.86    0.87      winget\n";
         assert_eq!(Winget.parse_outdated(up)[0].available, "0.87");
+    }
+}
+
+// ---- Linux: the distribution's manager plus Flatpak ----------------------
+
+fn ws(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// Debian, Ubuntu, Mint and relatives.
+pub struct Apt;
+
+impl PackageManager for Apt {
+    fn name(&self) -> &'static str {
+        "APT"
+    }
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+    fn list_command(&self) -> &'static [&'static str] {
+        &["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Homepage}\n"]
+    }
+    fn outdated_command(&self) -> &'static [&'static str] {
+        // Reads the cached package lists; does not refresh them.
+        &["apt", "list", "--upgradable"]
+    }
+    fn parse_list(&self, output: &str) -> Vec<Package> {
+        output
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let id = f.next()?.trim();
+                let version = f.next()?.trim();
+                (!id.is_empty()).then(|| Package { id: id.into(), name: id.into(), version: version.into(), homepage: f.next().unwrap_or("").trim().into(), ..Default::default() })
+            })
+            .collect()
+    }
+    /// `firefox/jammy-updates 133.0+build1 amd64 [upgradable from: 132.0+build1]`
+    fn parse_outdated(&self, output: &str) -> Vec<Package> {
+        output
+            .lines()
+            .filter_map(|l| {
+                let (id, rest) = l.split_once('/')?;
+                let w = ws(rest);
+                let from = l.split("upgradable from: ").nth(1)?.trim_end_matches(']').trim();
+                Some(Package { id: id.into(), name: id.into(), available: (*w.get(1)?).into(), version: from.into(), ..Default::default() })
+            })
+            .collect()
+    }
+    fn repos_command(&self) -> &'static [&'static str] {
+        &["apt-cache", "policy"]
+    }
+    /// ` 500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages`
+    fn parse_repos(&self, output: &str) -> Vec<Repo> {
+        let mut out: Vec<Repo> = Vec::new();
+        for l in output.lines() {
+            let w = ws(l);
+            if w.len() >= 3 && w[0].parse::<i32>().is_ok() && w[1].contains("://") {
+                let id = format!("{} {}", w[1], w[2]);
+                if out.iter().all(|r| r.id != id) {
+                    let host = w[1].split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("");
+                    let official = ["ubuntu.com", "debian.org", "linuxmint.com", "launchpadcontent.net"].iter().any(|h| host.ends_with(h)) && !w[1].contains("/ppa/") && !host.starts_with("ppa.");
+                    out.push(Repo { name: id.clone(), id, official });
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Fedora, RHEL and relatives.
+pub struct Dnf;
+
+/// `name.arch  version  repo` rows, after any header lines.
+fn dnf_rows(output: &str) -> Vec<(String, String, String)> {
+    output
+        .lines()
+        .filter_map(|l| {
+            let w = ws(l);
+            if w.len() != 3 || !w[0].contains('.') || !w[1].chars().next()?.is_ascii_digit() {
+                return None;
+            }
+            let name = w[0].rsplit_once('.').map_or(w[0], |(n, _)| n);
+            Some((name.to_string(), w[1].to_string(), w[2].trim_start_matches('@').to_string()))
+        })
+        .collect()
+}
+
+impl PackageManager for Dnf {
+    fn name(&self) -> &'static str {
+        "DNF"
+    }
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+    fn list_command(&self) -> &'static [&'static str] {
+        &["dnf", "list", "--installed", "--cacheonly"]
+    }
+    fn outdated_command(&self) -> &'static [&'static str] {
+        &["dnf", "check-update", "--cacheonly"]
+    }
+    fn parse_list(&self, output: &str) -> Vec<Package> {
+        dnf_rows(output).into_iter().map(|(n, v, _)| Package { id: n.clone(), name: n, version: v, ..Default::default() }).collect()
+    }
+    fn parse_outdated(&self, output: &str) -> Vec<Package> {
+        dnf_rows(output).into_iter().map(|(n, v, _)| Package { id: n.clone(), name: n, available: v, ..Default::default() }).collect()
+    }
+    fn repos_command(&self) -> &'static [&'static str] {
+        &["dnf", "repolist", "--enabled"]
+    }
+    /// `repo id   repo name` header, then `fedora  Fedora 41 - x86_64`.
+    fn parse_repos(&self, output: &str) -> Vec<Repo> {
+        output
+            .lines()
+            .filter(|l| !l.to_lowercase().starts_with("repo id") && !l.trim().is_empty())
+            .filter_map(|l| {
+                let (id, name) = l.trim().split_once(char::is_whitespace)?;
+                let official = ["fedora", "updates", "baseos", "appstream", "extras", "crb"].iter().any(|o| id == *o || id.starts_with(&format!("{o}-")));
+                Some(Repo { id: id.into(), name: name.trim().into(), official })
+            })
+            .collect()
+    }
+}
+
+/// Arch, Manjaro, EndeavourOS.
+pub struct Pacman;
+
+impl PackageManager for Pacman {
+    fn name(&self) -> &'static str {
+        "pacman"
+    }
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+    fn list_command(&self) -> &'static [&'static str] {
+        &["pacman", "-Q"]
+    }
+    fn outdated_command(&self) -> &'static [&'static str] {
+        // Against the last synced database; does not sync.
+        &["pacman", "-Qu"]
+    }
+    fn parse_list(&self, output: &str) -> Vec<Package> {
+        output
+            .lines()
+            .filter_map(|l| match ws(l)[..] {
+                [n, v] => Some(Package { id: n.into(), name: n.into(), version: v.into(), ..Default::default() }),
+                _ => None,
+            })
+            .collect()
+    }
+    /// `firefox 132.0-1 -> 133.0-1`, with `[ignored]` for held packages.
+    fn parse_outdated(&self, output: &str) -> Vec<Package> {
+        output
+            .lines()
+            .filter_map(|l| match ws(l)[..] {
+                [n, v, "->", a, ..] => Some(Package { id: n.into(), name: n.into(), version: v.into(), available: a.into(), pinned: l.contains("[ignored]"), ..Default::default() }),
+                _ => None,
+            })
+            .collect()
+    }
+    fn repos_command(&self) -> &'static [&'static str] {
+        &["pacman-conf", "--repo-list"]
+    }
+    fn parse_repos(&self, output: &str) -> Vec<Repo> {
+        output
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|id| Repo { id: id.into(), name: id.into(), official: ["core", "extra", "multilib", "community"].contains(&id) })
+            .collect()
+    }
+}
+
+/// Flatpak apps from any distribution's remotes (Flathub and others).
+pub struct Flatpak;
+
+impl PackageManager for Flatpak {
+    fn name(&self) -> &'static str {
+        "Flatpak"
+    }
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+    fn list_command(&self) -> &'static [&'static str] {
+        &["flatpak", "list", "--app", "--columns=application,name,version,origin"]
+    }
+    fn outdated_command(&self) -> &'static [&'static str] {
+        &["flatpak", "remote-ls", "--updates", "--app", "--columns=application,name,version"]
+    }
+    fn parse_list(&self, output: &str) -> Vec<Package> {
+        output
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').map(str::trim).collect();
+                let id = *f.first().filter(|id| id.contains('.'))?;
+                Some(Package { id: id.into(), name: f.get(1).copied().unwrap_or(id).into(), version: f.get(2).copied().unwrap_or("").into(), ..Default::default() })
+            })
+            .collect()
+    }
+    fn parse_outdated(&self, output: &str) -> Vec<Package> {
+        self.parse_list(output).into_iter().map(|mut p| { p.available = std::mem::take(&mut p.version); p }).collect()
+    }
+    fn repos_command(&self) -> &'static [&'static str] {
+        &["flatpak", "remotes", "--columns=name,title"]
+    }
+    fn parse_repos(&self, output: &str) -> Vec<Repo> {
+        output
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').map(str::trim).collect();
+                let id = *f.first().filter(|s| !s.is_empty())?;
+                Some(Repo { id: id.into(), name: f.get(1).copied().filter(|s| !s.is_empty()).unwrap_or(id).into(), official: false })
+            })
+            .collect()
+    }
+}
+
+/// The distribution's own manager, from `/etc/os-release` (`ID` and
+/// `ID_LIKE`), plus Flatpak, which any distribution can have.
+pub fn for_linux(os_release: &str) -> Vec<&'static dyn PackageManager> {
+    let field = |k: &str| {
+        os_release.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").trim_matches('"').to_lowercase()
+    };
+    let ids = format!("{} {}", field("ID"), field("ID_LIKE"));
+    let has = |names: &[&str]| ids.split_whitespace().any(|i| names.contains(&i));
+    let mut out: Vec<&'static dyn PackageManager> = Vec::new();
+    if has(&["debian", "ubuntu", "linuxmint", "pop", "elementary"]) {
+        out.push(&Apt);
+    } else if has(&["fedora", "rhel", "centos", "rocky", "almalinux", "nobara"]) {
+        out.push(&Dnf);
+    } else if has(&["arch", "manjaro", "endeavouros", "cachyos"]) {
+        out.push(&Pacman);
+    }
+    out.push(&Flatpak);
+    out
+}
+
+#[cfg(test)]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn apt_reads_packages_updates_and_repos() {
+        let list = Apt.parse_list("firefox\t132.0+build1\thttps://www.mozilla.org\nlibc6\t2.35-0ubuntu3\t\n");
+        assert_eq!((list[0].id.as_str(), list[0].version.as_str(), list[0].homepage.as_str()), ("firefox", "132.0+build1", "https://www.mozilla.org"));
+        let up = Apt.parse_outdated("Listing... Done\nfirefox/jammy-updates 133.0+build1 amd64 [upgradable from: 132.0+build1]\n");
+        assert_eq!((up[0].id.as_str(), up[0].version.as_str(), up[0].available.as_str()), ("firefox", "132.0+build1", "133.0+build1"));
+        let policy = "Package files:\n 100 /var/lib/dpkg/status\n 500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages\n     release v=22.04\n 500 https://ppa.launchpadcontent.net/obsproject/obs-studio/ubuntu jammy/main amd64 Packages\n 500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages\n";
+        let repos = Apt.parse_repos(policy);
+        assert_eq!(repos.len(), 2, "the local status file and repeats are left out");
+        assert!(repos[0].official && !repos[1].official, "a PPA is third-party");
+    }
+
+    #[test]
+    fn dnf_pacman_flatpak() {
+        let list = Dnf.parse_list("Installed Packages\nfirefox.x86_64   133.0-1.fc41   @updates\n");
+        assert_eq!((list[0].id.as_str(), list[0].version.as_str()), ("firefox", "133.0-1.fc41"));
+        let repos = Dnf.parse_repos("repo id            repo name\nfedora             Fedora 41 - x86_64\nrpmfusion-free     RPM Fusion for Fedora 41 - Free\n");
+        assert_eq!(repos.iter().map(|r| r.official).collect::<Vec<_>>(), [true, false]);
+        let up = Pacman.parse_outdated("firefox 132.0-1 -> 133.0-1\nlinux 6.12.1-1 -> 6.12.4-1 [ignored]\n");
+        assert_eq!(up[0].available, "133.0-1");
+        assert!(up[1].pinned);
+        assert_eq!(Pacman.parse_repos("core\nextra\nchaotic-aur\n").iter().filter(|r| r.official).count(), 2);
+        let fp = Flatpak.parse_list("org.mozilla.firefox\tFirefox\t133.0\tflathub\n");
+        assert_eq!((fp[0].id.as_str(), fp[0].name.as_str(), fp[0].version.as_str()), ("org.mozilla.firefox", "Firefox", "133.0"));
+        assert_eq!(Flatpak.parse_outdated("org.mozilla.firefox\tFirefox\t134.0\n")[0].available, "134.0");
+        assert_eq!(Flatpak.parse_repos("flathub\tFlathub\n")[0].name, "Flathub");
+    }
+
+    #[test]
+    fn picks_managers_from_os_release() {
+        let names = |s: &str| for_linux(s).iter().map(|m| m.name()).collect::<Vec<_>>();
+        assert_eq!(names("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), ["APT", "Flatpak"]);
+        assert_eq!(names("ID=fedora\n"), ["DNF", "Flatpak"]);
+        assert_eq!(names("ID=endeavouros\nID_LIKE=arch\n"), ["pacman", "Flatpak"]);
+        assert_eq!(names("ID=nixos\n"), ["Flatpak"]);
     }
 }
