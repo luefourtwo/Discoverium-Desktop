@@ -41,10 +41,11 @@
     "--ind-w": "rail_indicator_w", "--ind-h": "rail_indicator_h", "--bar": "bar", "--pane": "pane", "--pane-c": "pane_collapsed", "--pane-i": "pane_item",
     "--sw-w": "switch_w", "--sw-h": "switch_h", "--swatch": "swatch", "--font": "font_body", "--gap": "gap" };
   let glassOn = false;
+  let colourMode = $state("minimal");
   $effect(() => {
-    const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`;
+    const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.colour, ui.colour_switch_off, ui.colour_icons, ui.colour_badges, ui.colour_tags, ui.colour_danger, ui.colour_header])}`;
     invoke("style_look", { dark: systemDark }).then(async (lk) => {
-      if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`) return;
+      if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.colour, ui.colour_switch_off, ui.colour_icons, ui.colour_badges, ui.colour_tags, ui.colour_danger, ui.colour_header])}`) return;
       const r = document.documentElement, s = lk.style, p = lk.palette, d = lk.density;
       r.dataset.style = s.key;
       for (const v of STYLE_VARS) r.style.removeProperty(v);
@@ -71,6 +72,11 @@
         set("--chrome-alpha", `${Math.round(s.chrome_alpha * 100)}%`);
       }
       r.dataset.theme = p.dark ? "dark" : "light";
+      r.dataset.themekey = lk.theme;
+      r.dataset.colour = lk.colour;
+      colourMode = lk.colour;
+      const cu = lk.colour_use;
+      for (const [k, v] of [["cSwitch", cu.switch_off], ["cIcons", cu.icons], ["cBadges", cu.badges], ["cTags", cu.tags], ["cDanger", cu.danger], ["cHeader", cu.header]]) r.dataset[k] = v ? "on" : "off";
       r.dataset.switches = s.switches ? "on" : "off";
       r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
       const wantGlass = s.backdrop !== "none";
@@ -189,6 +195,8 @@
   // macOS-style Settings sidebar: a search field and group labels (shown
   // only under that style; the search filters the categories).
   let setQuery = $state("");
+  // A tag's hue under Vibrant: FNV-1a of the lower-cased name, as the core's tag_hue.
+  const tagHue = (t) => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(String(t).toLowerCase())) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h % 360; };
   const SET_GROUPS = { updates: "Updates", sources: "Accounts", appearance: "Personalisation", about: "Discoverium" };
   const pickSection = (id) => id !== settingsSection && setUi({ settings_section: id === "updates" ? null : id });
   function goSettings(id) {
@@ -463,7 +471,7 @@
       <button class="mini" title="Clear the tag filter (Show and text filters stay)" disabled={!filterActive(f)} onclick={() => set(selectNone(f))}>None</button>
     {/if}
     {#each shownTags as [t, n] (t)}
-      <button class="tag" class:on={f.tags.includes(t)} onclick={() => set(toggleTag(f, t))}>{t} <small>{n}</small></button>
+      <button class="tag tinted" style="--hue:{tagHue(t)}" class:on={f.tags.includes(t)} onclick={() => set(toggleTag(f, t))}>{t} <small>{n}</small></button>
     {:else}
       <small class="muted">no tags yet</small>
     {/each}
@@ -484,7 +492,7 @@
 {#snippet tagChips(ts, target, rowKey)}
   <div class="chips">
     {#each ts?.tags ?? [] as t (t)}
-      <span class="tag" class:auto={ts.auto.includes(t)} title={ts.auto.includes(t) ? "guessed" : "added by you"}>
+      <span class="tag tinted" style="--hue:{tagHue(t)}" class:auto={ts.auto.includes(t)} title={ts.auto.includes(t) ? "guessed" : "added by you"}>
         {t}<button class="x" title="Remove tag" onclick={(e) => { e.stopPropagation(); invoke("remove_tag", { targets: [target], tag: t }); }}>×</button>
       </span>
     {/each}
@@ -509,11 +517,11 @@
     <!-- Tabs: a row of buttons here; Material 3 turns this into a rail and
          macOS into a segmented control (CSS only, same buttons). -->
     <nav class="tabs" aria-label="Pages">
-      <button class="tab" class:active={tab === "apps"} aria-current={tab === "apps" ? "page" : undefined} onclick={() => (tab = "apps")}><span class="tabicon">{@render matIcon("apps")}</span><span class="tablabel">Apps</span><span class="tabcount">&nbsp;({snap.apps.length})</span></button>
-      <button class="tab" class:active={tab === "search"} aria-current={tab === "search" ? "page" : undefined} onclick={() => (tab = "search")}><span class="tabicon">{@render matIcon("search")}</span><span class="tablabel">Search</span></button>
-      <button class="tab" class:active={tab === "installed"} aria-current={tab === "installed" ? "page" : undefined} onclick={() => (tab = "installed")}><span class="tabicon">{@render matIcon("installed")}</span><span class="tablabel">Installed</span></button>
+      <button class="tab" class:active={tab === "apps"} aria-current={tab === "apps" ? "page" : undefined} onclick={() => (tab = "apps")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.apps ?? 0}">{@render matIcon("apps")}</span><span class="tablabel">Apps</span><span class="tabcount">&nbsp;({snap.apps.length})</span></button>
+      <button class="tab" class:active={tab === "search"} aria-current={tab === "search" ? "page" : undefined} onclick={() => (tab = "search")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.search ?? 0}">{@render matIcon("search")}</span><span class="tablabel">Search</span></button>
+      <button class="tab" class:active={tab === "installed"} aria-current={tab === "installed" ? "page" : undefined} onclick={() => (tab = "installed")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.installed ?? 0}">{@render matIcon("installed")}</span><span class="tablabel">Installed</span></button>
       <span class="tabgap"></span>
-      <button class="tab gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" aria-current={tab === "settings" ? "page" : undefined} onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}><span class="tabicon">{@render matIcon("settings")}</span><span class="gearglyph">⚙</span><span class="tablabel">Settings</span></button>
+      <button class="tab gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" aria-current={tab === "settings" ? "page" : undefined} onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}><span class="tabicon" style="--hue:{VIEW?.category_hues?.settings ?? 0}">{@render matIcon("settings")}</span><span class="gearglyph">⚙</span><span class="tablabel">Settings</span></button>
     </nav>
   </header>
 
@@ -572,7 +580,7 @@
                   <td>{app.installed_version ?? "—"}{#if app.held}<span class="badge held" title="Held at this version: updates are hidden until you release it">held</span>{/if}</td>
                   <td>
                     {#if app.has_update}<span class="accent">{app.latest_version} <span class="badge">update</span></span>
-                    {:else}{app.latest_version || "…"}{/if}
+                    {:else}{app.latest_version || "…"}{#if app.installed_version && app.latest_version}<span class="badge ok">up to date</span>{/if}{/if}
                     {#if (ui.showUpdateHealthIndicator ?? true) && hasHealthIssue(app)}<button class="badge warnbadge linkbadge" title={app.health_report.labels.join("\n") + "\n(click for Settings › Update health)"} onclick={(e) => { e.stopPropagation(); goSettings("health"); }}>health</button>{/if}
                   </td>
                   <td class="actions wrap">
@@ -734,7 +742,7 @@
               <button class="setitem" class:active={settingsSection === id} aria-current={settingsSection === id ? "page" : undefined}
                 aria-label={id === "health" && healthFlagged.length ? `${name}, ${healthFlagged.length} flagged` : name}
                 title={paneCollapsed ? name : ""} onclick={() => pickSection(id)}>
-                <span class="seticon">{@render matIcon(ic)}{#if id === "health" && healthFlagged.length}<span class="iconbadge">{healthFlagged.length}</span>{/if}</span>
+                <span class="seticon" style="--hue:{VIEW?.category_hues?.[id] ?? 0}">{@render matIcon(ic)}{#if id === "health" && healthFlagged.length}<span class="iconbadge">{healthFlagged.length}</span>{/if}</span>
                 {#if !paneCollapsed}<span class="setname">{name}</span>{/if}
               </button>
             {/each}
@@ -856,6 +864,20 @@
             {/each}
           </div>
           <p class="muted small">{VIEW?.style_note ?? ""}{glassNote}</p>
+          <h4>{VIEW?.colour_heading ?? "Colour"}</h4>
+          <div class="styles colours">
+            {#each VIEW?.colours ?? [] as c (c.key)}
+              <button class="stylecard" class:on={colourMode === c.key} aria-pressed={colourMode === c.key}
+                onclick={() => { if (c.key !== "custom") setUi(Object.fromEntries([["colour", null], ...(VIEW?.colour_elements ?? []).map(([k]) => [k, c.key === "vibrant" ? true : null])])); else document.getElementById("colour-use")?.scrollIntoView({ block: "nearest" }); }}>
+                <b>{c.name}</b><small class="muted">{c.note}</small>
+              </button>
+            {/each}
+          </div>
+          <h4 id="colour-use">{VIEW?.colour_use_heading ?? "Use colour on"}</h4>
+          {#each VIEW?.colour_elements ?? [] as [key, label] (key)}
+            <label class="check"><input type="checkbox" checked={ui[key] ?? ui.colour === "vibrant"}
+              onchange={(e) => setUi(Object.fromEntries([["colour", null], ...(VIEW?.colour_elements ?? []).map(([k]) => [k, k === key ? (e.currentTarget.checked || null) : ((ui[k] ?? ui.colour === "vibrant") || null)])]))} /> {label}</label>
+          {/each}
           <!-- How the controls look in the chosen style (nothing here is saved). -->
           <div class="preview" aria-label="Preview of the controls in this style">
             <div class="pvrow">
@@ -873,6 +895,9 @@
               <input placeholder="Text field" tabindex="-1" />
               <input class="setsearch pvsearch" type="search" placeholder="Search" tabindex="-1" />
             </div>
+            <div class="pvrow"><span class="tag tinted" style="--hue:{tagHue('games')}">games</span><span class="tag tinted" style="--hue:{tagHue('media')}">media</span><span class="tag tinted" style="--hue:{tagHue('utilities')}">utilities</span>
+              <span class="badge">update</span><span class="badge ok">up to date</span><span class="badge bad">check failed</span>
+              <span class="seticon" style="--hue:{VIEW?.category_hues?.updates ?? 0}">{@render matIcon("update")}</span><span class="seticon" style="--hue:{VIEW?.category_hues?.health ?? 0}">{@render matIcon("health")}</span><span class="seticon" style="--hue:{VIEW?.category_hues?.appearance ?? 0}">{@render matIcon("palette")}</span></div>
             <div class="pvrow tagbar showbar"><span class="muted">Show</span><button class="tag on" tabindex="-1">All <small>3</small></button><button class="tag" tabindex="-1">Updates <small>1</small></button><button class="tag" tabindex="-1">Held <small>0</small></button>
               <span class="badge">update</span></div>
           </div>
@@ -1430,7 +1455,7 @@
      ================================================================= */
   :is(.settings, .healthover) label { cursor: pointer; }
   :is(.settings, .healthover) input[type="checkbox"]:not(.box), input.sw {
-    appearance: none; flex: none; position: relative; width: var(--sw-w, 40px); height: var(--sw-h, 22px); margin: 0; cursor: pointer;
+    appearance: none; flex: none; position: relative; width: var(--sw-w, 40px); height: var(--sw-h, 22px); margin: 0; padding: 0; cursor: pointer;
     box-sizing: border-box; border-radius: 999px; border: 1px solid var(--border); background: var(--btn); transition: background .15s, border-color .15s; }
   :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, input.sw::after {
     content: ""; position: absolute; top: 50%; left: 3px; width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); border-radius: 50%;
@@ -1441,7 +1466,7 @@
   :is(.settings, .healthover) input[type="checkbox"]:not(.box):disabled, input.sw:disabled { opacity: .45; cursor: default; }
   /* Checkboxes (selection): 18 px in every style. */
   input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"] {
-    appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; box-sizing: border-box; cursor: pointer;
+    appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; padding: 0; box-sizing: border-box; cursor: pointer;
     border: 1.5px solid var(--muted); border-radius: 4px; background: var(--input); }
   input[type="checkbox"].box:checked, td.ck input[type="checkbox"]:checked, .card > input[type="checkbox"]:checked, label.nowrap input[type="checkbox"]:checked, .selbar input[type="checkbox"]:checked {
     background: var(--accent); border-color: var(--accent); }
@@ -1526,4 +1551,46 @@
   :global([data-style="material"]) .healthset > label { background: var(--sc-low); }
   :global([data-style="material"]) .healthset, :global([data-style="liquid"]) .healthset { --r-card: 12px; }
   :global([data-style="redmond"]) .healthset { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+
+  /* Liquid: switches are Apple's system green when on, whatever the
+     accent (High contrast keeps its own colours). */
+  :global([data-style="liquid"]:not([data-themekey="contrast"])) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked,
+  :global([data-style="liquid"]:not([data-themekey="contrast"])) input.sw:checked { background: #30d158; border-color: #30d158; }
+  :global([data-style="liquid"][data-theme="light"]:not([data-themekey="contrast"])) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked,
+  :global([data-style="liquid"][data-theme="light"]:not([data-themekey="contrast"])) input.sw:checked { background: #34c759; border-color: #34c759; }
+  /* =================================================================
+     Colour: Minimal (default) or Vibrant, with every style and theme.
+     Same sizes in both. High contrast is always Minimal (the core says so).
+     ================================================================= */
+  /* Minimal: grey icons, quiet badges and tags, danger only as text. */
+  :global([data-c-icons="off"]) .setitem:not(.active) .seticon, :global([data-c-icons="off"]) .tab:not(.active) .tabicon { color: var(--muted); }
+  :global([data-c-icons="off"]) .pvrow .seticon { color: var(--muted); }
+  :global([data-c-badges="off"]) .badge:not(.held):not(.warnbadge) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--muted); }
+  :global([data-c-danger="off"]) button.danger:not(:disabled) { border-color: var(--btn-border, var(--border)); }
+  /* Vibrant. */
+  :global([data-c-icons="on"]) .seticon, :global([data-c-icons="on"]) .tabicon { color: lch(var(--hue-l, 62%) 55 var(--hue, 0)) !important; }
+  :global([data-c-icons="on"][data-theme="dark"]) { --hue-l: 72%; }
+  :global([data-c-icons="on"]) .setitem.active .seticon { color: inherit !important; }
+  :global([data-c-badges="on"]) .badge { background: var(--accent); color: var(--on-accent); }
+  :global([data-c-badges="on"]) .badge.ok { background: #2e9d4f; color: #fff; }
+  :global([data-c-badges="on"]) .badge.bad, :global([data-c-badges="on"]) .warnbadge { background: #d13438; color: #fff; }
+  :global([data-c-tags="on"]) .tag.tinted:not(.on) { background: lch(var(--tag-fill-l, 92%) 18 var(--hue, 0)); color: lch(var(--tag-l, 38%) 50 var(--hue, 0)); border-color: transparent; }
+  :global([data-c-tags="on"][data-theme="dark"]) { --tag-fill-l: 26%; --tag-l: 82%; }
+  :global([data-c-danger="on"]) button.danger:not(:disabled) { background: #d13438; border-color: #d13438; color: #fff; }
+  /* Off switches red under Vibrant, each style its own way. */
+  :global([data-c-switch="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"]) input.sw:not(:checked) {
+    background: color-mix(in srgb, var(--danger-text) 35%, var(--btn)); border-color: var(--danger-border); }
+  :global([data-c-switch="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"]) input.sw:not(:checked)::after { background: var(--danger-text); }
+  :global([data-c-switch="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="liquid"]) input.sw:not(:checked) { background: #ff453a; border: 0; }
+  :global([data-c-switch="on"][data-style="liquid"][data-theme="light"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="liquid"][data-theme="light"]) input.sw:not(:checked) { background: #ff3b30; }
+  :global([data-c-switch="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"][data-style="liquid"]) input.sw:not(:checked)::after { background: #fff; }
+  :global([data-c-switch="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="material"]) input.sw:not(:checked) { background: #f9dedc; border-color: #b3261e; }
+  :global([data-c-switch="on"][data-style="material"][data-theme="dark"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="material"][data-theme="dark"]) input.sw:not(:checked) { background: #8c1d18; border-color: #f2b8b5; }
+  :global([data-c-switch="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"][data-style="material"]) input.sw:not(:checked)::after { background: var(--danger-text); }
+  :global([data-c-switch="on"][data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="redmond"]) input.sw:not(:checked) {
+    background: color-mix(in srgb, var(--danger-text) 10%, transparent); border-color: var(--danger-text); }
+  /* Accent on the title bar. */
+  :global([data-c-header="on"]) h1 { margin: 0; padding: 0 var(--pad, 16px); align-self: stretch; display: flex; align-items: center;
+    background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); }
+  :global([data-c-header="on"]) .tabs { background: linear-gradient(color-mix(in srgb, var(--accent) 18%, var(--surface)) var(--bar, 56px), var(--surface) var(--bar, 56px)); }
 </style>

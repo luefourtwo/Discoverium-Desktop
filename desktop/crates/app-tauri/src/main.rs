@@ -139,6 +139,12 @@ struct ViewInfo {
     styles: &'static [view::StyleInfo],
     style_heading: &'static str,
     style_note: &'static str,
+    colours: &'static [view::StyleInfo],
+    colour_heading: &'static str,
+    colour_use_heading: &'static str,
+    colour_elements: &'static [(&'static str, &'static str)],
+    /// Hue per navigation and Settings category (Vibrant).
+    category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
     swatches: BTreeMap<&'static str, [&'static str; 4]>,
     theme_accents: BTreeMap<&'static str, &'static str>,
@@ -172,6 +178,14 @@ fn view_info() -> ViewInfo {
         styles: &view::STYLES,
         style_heading: view::STYLE_HEADING,
         style_note: view::STYLE_NOTE,
+        colours: &view::COLOURS,
+        colour_heading: view::COLOUR_HEADING,
+        colour_use_heading: view::COLOUR_USE_HEADING,
+        colour_elements: &view::COLOUR_ELEMENTS,
+        category_hues: ["apps", "search", "installed", "settings", "updates", "health", "sources", "appearance", "about"]
+            .into_iter()
+            .filter_map(|c| view::category_hue(c).map(|h| (c, h)))
+            .collect(),
         swatches: keys.iter().map(|k| (*k, sw(k))).collect(),
         theme_accents: keys.iter().map(|k| (*k, view::palette(k).accent)).collect(),
         accent_presets: &view::ACCENT_PRESETS,
