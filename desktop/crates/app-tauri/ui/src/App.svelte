@@ -24,7 +24,7 @@
   }
   let iconSize = $derived(ui.compact ? 24 : 32);
 
-  // Style: the core works out colours, shapes and translucency; they are
+  // Style: the core works out colors, shapes and translucency; they are
   // set as CSS variables (none for Default, so the stylesheet's own values
   // stay). "glass" also asks Windows for its material behind the window.
   const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -42,21 +42,29 @@
     "--ind-w": "rail_indicator_w", "--ind-h": "rail_indicator_h", "--bar": "bar", "--pane": "pane", "--pane-c": "pane_collapsed", "--pane-i": "pane_item",
     "--sw-w": "switch_w", "--sw-h": "switch_h", "--swatch": "swatch", "--font": "font_body", "--gap": "gap" };
   let glassOn = false;
-  let colourMode = $state("minimal");
+  let colorMode = $state("minimal");
+  let colorUse = $state({});
+  const COLOR_FLAG = { color_controls: "controls", color_icons: "icons", color_status: "status", color_header: "header" };
+  // Picking a card: Custom starts from what the current mode shows.
+  function chooseColor(mode) {
+    const m = { color: mode === "minimal" ? null : mode };
+    for (const [k] of VIEW?.color_elements ?? []) m[k] = mode === "custom" && colorUse[COLOR_FLAG[k]] ? true : null;
+    setUi(m);
+  }
   $effect(() => {
-    const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.colour, ui.colour_switch_off, ui.colour_icons, ui.colour_badges, ui.colour_tags, ui.colour_danger, ui.colour_header])}`;
+    const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.color, ui.color_controls, ui.color_icons, ui.color_status, ui.color_header])}`;
     invoke("style_look", { dark: systemDark }).then(async (lk) => {
-      if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.colour, ui.colour_switch_off, ui.colour_icons, ui.colour_badges, ui.colour_tags, ui.colour_danger, ui.colour_header])}`) return;
+      if (key !== `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}|${JSON.stringify([ui.color, ui.color_controls, ui.color_icons, ui.color_status, ui.color_header])}`) return;
       const r = document.documentElement, s = lk.style, p = lk.palette, d = lk.density;
       r.dataset.style = s.key;
       for (const v of STYLE_VARS) r.style.removeProperty(v);
       for (const [k, f] of Object.entries(SCALE_VARS)) r.style.setProperty(k, `${lk.scale[f]}px`);
       if (s.key !== "default") {
         const set = (k, v) => r.style.setProperty(k, v);
-        const colours = { "--bg": p.bg, "--surface": p.surface, "--raised": p.raised, "--btn": p.btn, "--btn-hover": p.btn_hover, "--input": p.input,
+        const colors = { "--bg": p.bg, "--surface": p.surface, "--raised": p.raised, "--btn": p.btn, "--btn-hover": p.btn_hover, "--input": p.input,
           "--border": p.border, "--line": p.line, "--line-strong": p.line_strong, "--text": p.text, "--muted": p.muted, "--heading": p.heading,
           "--danger-border": p.danger_border, "--danger-text": p.danger_text, "--warn-bg": p.warn_bg, "--warn-text": p.warn_text, "--accent-text": lk.accent_text };
-        for (const [k, v] of Object.entries(colours)) set(k, v);
+        for (const [k, v] of Object.entries(colors)) set(k, v);
         const ro = lk.roles;
         const roles = { "--secondary-container": ro.secondary_container, "--on-secondary-container": ro.on_secondary_container,
           "--primary-container": ro.primary_container, "--on-primary-container": ro.on_primary_container, "--outline": ro.outline,
@@ -74,10 +82,11 @@
       }
       r.dataset.theme = p.dark ? "dark" : "light";
       r.dataset.themekey = lk.theme;
-      r.dataset.colour = lk.colour;
-      colourMode = lk.colour;
-      const cu = lk.colour_use;
-      for (const [k, v] of [["cSwitch", cu.switch_off], ["cIcons", cu.icons], ["cBadges", cu.badges], ["cTags", cu.tags], ["cDanger", cu.danger], ["cHeader", cu.header]]) r.dataset[k] = v ? "on" : "off";
+      r.dataset.color = lk.color;
+      colorMode = lk.color;
+      colorUse = lk.color_use;
+      const cu = lk.color_use;
+      for (const [k, v] of [["cControls", cu.controls], ["cIcons", cu.icons], ["cStatus", cu.status], ["cHeader", cu.header]]) r.dataset[k] = v ? "on" : "off";
       r.dataset.switches = s.switches ? "on" : "off";
       r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
       const wantGlass = s.backdrop !== "none";
@@ -90,7 +99,7 @@
       r.dataset.glass = glassOn ? "on" : "off";
     });
   });
-  // [value, name, note, preview colours: background, surface, text, accent]
+  // [value, name, note, preview colors: background, surface, text, accent]
   // Shared lists from the core (view.rs), the same ones egui, Slint and iced use.
   let VIEW = $state(null);
   invoke("view_info").then((v) => (VIEW = v)).catch(() => {});
@@ -225,7 +234,7 @@
   function tipHide() { clearTimeout(tipTimer); tip = null; }
   // A tag's hue under Vibrant: FNV-1a of the lower-cased name, as the core's tag_hue.
   const tagHue = (t) => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(String(t).toLowerCase())) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h % 360; };
-  const SET_GROUPS = { updates: "Updates", sources: "Accounts", appearance: "Personalisation", about: "Discoverium" };
+  const SET_GROUPS = { updates: "Updates", sources: "Accounts", appearance: "Personalization", about: "Discoverium" };
   const pickSection = (id) => id !== settingsSection && setUi({ settings_section: id === "updates" ? null : id });
   function goSettings(id) {
     tab = "settings";
@@ -395,10 +404,50 @@
     results = await invoke("search", { os: platform, query });
   }
 
+  // Developer check (DISCOVERIUM_LAYOUT_CHECK): every page under each
+  // style, with every element's box, so the styles can be compared.
+  const LAYOUT_SEL = "header, h1, h2, h3, h4, nav, main, aside, section, footer, p, small, label, button, input, .select, .tab, .tabicon, .setitem, .seticon, .setsec, .setpane, .setsearch, table, tr, td, th, .tag, .badge, .card, .chips, .toolbar, .tagbar, .preview, .pvrow, .stylecard, .styles";
+  function layoutPath(el) {
+    const parts = [];
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const same = [...(e.parentElement?.children ?? [])].filter((s) => s.tagName === e.tagName);
+      parts.push(`${e.tagName.toLowerCase()}${same.length > 1 ? `[${same.indexOf(e)}]` : ""}`);
+    }
+    return parts.reverse().join(">");
+  }
+  async function layoutCheck() {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const keep = { style: ui.style ?? null, settings_section: ui.settings_section ?? null };
+    const pages = [["apps"], ["search"], ["installed"], ...["updates", "health", "sources", "appearance", "about"].map((s) => ["settings", s])];
+    const out = {};
+    for (const style of ["default", "material", "liquid", "redmond"]) {
+      setUi({ style: style === "default" ? null : style });
+      await sleep(1500);
+      for (const [t, sec] of pages) {
+        if (sec) setUi({ settings_section: sec });
+        tab = t;
+        await tick();
+        await sleep(900);
+        document.querySelectorAll(".scroll, main, .setpane, .setbody").forEach((e) => (e.scrollTop = 0));
+        const rects = {};
+        for (const el of document.querySelectorAll(LAYOUT_SEL)) {
+          if (!el.getClientRects().length) continue;
+          const r = el.getBoundingClientRect();
+          rects[layoutPath(el)] = [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100);
+        }
+        out[`${t}${sec ? `/${sec}` : ""}|${style}`] = rects;
+      }
+    }
+    setUi(keep);
+    tab = "apps";
+    await invoke("layout_check_write", { json: JSON.stringify(out) });
+  }
+
   onMount(async () => {
     platform = await invoke("current_platform");
     hostOs = platform;
     await Promise.all([refresh(), runSearch(), loadInstalled()]);
+    invoke("layout_check_on").then((on) => on && setTimeout(layoutCheck, 2500));
     // The store's copy wins over the quick local one.
     if (snap.ui && JSON.stringify(snap.ui) !== JSON.stringify(ui)) {
       ui = { ...snap.ui };
@@ -444,7 +493,7 @@
             ★ {g.name}
           </button>
           <button class="x" title="Rename" onclick={() => (groupEdit = { old: g.name, name: g.name })}>✎</button>
-          <button class="x" title="Delete group" onclick={() => invoke("delete_group", { name: g.name })}>✕</button>
+          <button class="x danger" title="Delete group" onclick={() => invoke("delete_group", { name: g.name })}>✕</button>
         </span>
       {/if}
     {:else}
@@ -588,7 +637,7 @@
               <span class="muted">Tags</span>
               <input class="small" placeholder="tag" bind:value={bulkTag} />
               <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
-              <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
+              <button class="mini danger" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
               <button class="mini" disabled={!selectedApps.length} title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
                 onclick={() => invoke("guess_tags", { targets: selectedApps.map(appTarget) })}>Guess tags for selected</button>
             {/if}
@@ -686,7 +735,7 @@
           <input class="small" placeholder="tag" bind:value={bulkTag} />
           <button class="mini" disabled={!selProgKeys.length || !bulkTag.trim()}
             onclick={() => addTag(selProgKeys.map((key) => ({ kind: "program", key })), bulkTag)}>Add tag to selected</button>
-          <button class="mini" disabled={!selProgKeys.length || !bulkTag.trim()}
+          <button class="mini danger" disabled={!selProgKeys.length || !bulkTag.trim()}
             onclick={() => invoke("remove_tag", { targets: selProgKeys.map((key) => ({ kind: "program", key })), tag: bulkTag.trim() })}>Remove tag from selected</button>
           <button class="mini" disabled={!selProgKeys.length}
             onclick={() => invoke("guess_tags", { targets: selProgKeys.map((key) => ({ kind: "program", key })) })}>Guess tags for selected</button>
@@ -824,7 +873,7 @@
                 <div class="actions wrap">
                   <button onclick={() => { selected = [app.url, app.platform]; }}>Details</button>
                   <button title="Hide these warnings until the latest version changes" onclick={() => healthIgnore([app], "version")}>Ignore for this version</button>
-                  <button onclick={() => healthIgnore([app], "always")}>Ignore permanently</button>
+                  <button class="danger" onclick={() => healthIgnore([app], "always")}>Ignore permanently</button>
                 </div>
               </div>
             {/each}
@@ -890,21 +939,25 @@
               </button>
             {/each}
           </div>
-          <p class="muted small">{VIEW?.style_note ?? ""}{glassNote}</p>
-          <h4>{VIEW?.colour_heading ?? "Colour"}</h4>
-          <div class="styles colours">
-            {#each VIEW?.colours ?? [] as c (c.key)}
-              <button class="stylecard" class:on={colourMode === c.key} aria-pressed={colourMode === c.key}
-                onclick={() => { if (c.key !== "custom") setUi(Object.fromEntries([["colour", null], ...(VIEW?.colour_elements ?? []).map(([k]) => [k, c.key === "vibrant" ? true : null])])); else document.getElementById("colour-use")?.scrollIntoView({ block: "nearest" }); }}>
+          <p class="muted small stylenote">{VIEW?.style_note ?? ""}{glassNote}</p>
+          <h4>{VIEW?.color_heading ?? "Color"}</h4>
+          <div class="styles colors">
+            {#each VIEW?.colors ?? [] as c (c.key)}
+              <button class="stylecard" class:on={colorMode === c.key} aria-pressed={colorMode === c.key} onclick={() => chooseColor(c.key)}>
                 <b>{c.name}</b><small class="muted">{c.note}</small>
               </button>
             {/each}
           </div>
-          <h4 id="colour-use">{VIEW?.colour_use_heading ?? "Use colour on"}</h4>
-          {#each VIEW?.colour_elements ?? [] as [key, label] (key)}
-            <label class="check"><input type="checkbox" checked={ui[key] ?? ui.colour === "vibrant"}
-              onchange={(e) => setUi(Object.fromEntries([["colour", null], ...(VIEW?.colour_elements ?? []).map(([k]) => [k, k === key ? (e.currentTarget.checked || null) : ((ui[k] ?? ui.colour === "vibrant") || null)])]))} /> {label}</label>
-          {/each}
+          <h4 id="color-use">{VIEW?.color_use_heading ?? "Use color on"}</h4>
+          <p class="muted">{colorMode === "custom" ? "Each switch is saved as you change it." : "Pick Custom to choose each one."}</p>
+          <div class="setsec colorset">
+            {#each VIEW?.color_elements ?? [] as [key, name, note] (key)}
+              <label class="check" class:off={colorMode !== "custom"}><input type="checkbox" checked={!!colorUse[COLOR_FLAG[key]]} disabled={colorMode !== "custom"}
+                  onchange={(e) => setUi({ [key]: e.currentTarget.checked || null })} />
+                <span class="cklabel"><span>{name}</span><small class="muted">{note}</small></span></label>
+            {/each}
+          </div>
+          <h4>{VIEW?.preview_heading ?? "Preview"}</h4>
           <!-- How the controls look in the chosen style (nothing here is saved). -->
           <div class="preview" aria-label="Preview of the controls in this style">
             <div class="pvrow">
@@ -930,24 +983,24 @@
           </div>
           <h4>Theme</h4>
           <div class="themes">
-            {#each THEMES as [value, name, note, colours] (value)}
+            {#each THEMES as [value, name, note, colors] (value)}
               <button class="theme" class:on={(ui.theme ?? "system") === value} onclick={() => setUi({ theme: value })}>
-                <span class="swatch">{#each swatchFor(colours) as c}<span style="background:{c}"></span>{/each}</span>
+                <span class="swatch">{#each swatchFor(colors) as c}<span style="background:{c}"></span>{/each}</span>
                 <b>{name}</b>
                 {#if note}<small class="muted">{note}</small>{/if}
               </button>
             {/each}
           </div>
-          <h4>Accent colour</h4>
+          <h4>Accent color</h4>
           <div class="accents">
             {#each ACCENT_PRESETS as c (c)}
               <button class="dot" class:on={(ui.accent ?? themeDefaultAccent) === c} style="background:{c}" title={c} aria-label={`Accent ${c}`}
                 onclick={() => setUi({ accent: c })}></button>
             {/each}
-            <input type="color" value={ui.accent ?? themeDefaultAccent} title="Pick any colour" oninput={(e) => setUi({ accent: e.currentTarget.value })} />
-            <button disabled={!ui.accent} onclick={() => setUi({ accent: null })}>Reset to the theme's colour</button>
+            <input type="color" value={ui.accent ?? themeDefaultAccent} title="Pick any color" oninput={(e) => setUi({ accent: e.currentTarget.value })} />
+            <button disabled={!ui.accent} onclick={() => setUi({ accent: null })}>Reset to the theme's color</button>
           </div>
-          <p class="muted">Text on accent-coloured buttons switches between black and white, whichever is easier to read.</p>
+          <p class="muted">Text on accent-colored buttons switches between black and white, whichever is easier to read.</p>
           <h4>Layout</h4>
           <label class="check"><input type="checkbox" checked={!!ui.compact} onchange={(e) => setUi({ compact: e.currentTarget.checked })} /> Compact: smaller spacing and icons, more rows on screen</label>
           </section>
@@ -1031,7 +1084,7 @@
             <div class="warn"><b>Update health</b> <button class="link" onclick={() => goSettings("health")}>Open in Settings</button>
               <ul>{#each hr.labels as l}<li>{l}</li>{/each}</ul>
               <button class="mini" onclick={() => healthIgnore([detail], "version")}>Ignore for this version</button>
-              <button class="mini" onclick={() => healthIgnore([detail], "always")}>Ignore permanently</button></div>
+              <button class="mini danger" onclick={() => healthIgnore([detail], "always")}>Ignore permanently</button></div>
           {:else if hr.ignored}
             <div class="muted">Update health checks are ignored for this app ({detail.health.enabled ? "for the current version" : "permanently"}).
               <button class="mini" onclick={() => healthIgnore([detail], "watch")}>Restore</button></div>
@@ -1127,7 +1180,7 @@
 </main>
 
 <style>
-  /* Colours come from the theme variables in index.html; spacing from the
+  /* Colors come from the theme variables in index.html; spacing from the
      density below ("compact" in Settings). */
   :global(:root) { --gap: 8px; --pad-btn: 6px 12px; --pad-cell: 8px; --pad-main: 12px 16px; --font: 14px; }
   :global([data-density="compact"]) { --gap: 5px; --pad-btn: 3px 8px; --pad-cell: 4px 6px; --pad-main: 8px 10px; --font: 13px; }
@@ -1208,7 +1261,7 @@
   .tag.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .tag.on small { color: inherit; opacity: .8; }
   .tag.auto { font-style: italic; color: var(--muted); border-style: dashed; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
-  .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: var(--muted); }
+  .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: var(--muted); } .group .x.danger { color: var(--danger-text); }
   .chips button.mini { margin-left: 0; }
   input.small { flex: 0 1 140px; padding: 2px 8px; font-size: 12px; }
   .selbar .break { flex-basis: 100%; height: 0; }
@@ -1276,7 +1329,7 @@
   /* =================================================================
      Layout and sizes shared by every style. Sizes come from the core's
      Scale (style_look → --fs, --ctl, --row …), the same for all styles,
-     so a style only changes colours, materials, corners, borders,
+     so a style only changes colors, materials, corners, borders,
      shadows and the shape of controls. Compact has its own scale.
      ================================================================= */
   main { display: grid; grid-template-columns: var(--rail, 80px) minmax(0, 1fr); grid-template-rows: var(--bar, 56px) minmax(0, 1fr) auto; }
@@ -1364,7 +1417,7 @@
      Tonal surfaces from the accent, pill shapes, state layers. */
   :global([data-style="material"]) { --r-ind: 999px; --r-nav: 999px; --sw-off: var(--sc-highest); --sw-off-border: var(--outline); --sw-thumb-off: var(--outline); }
   :global([data-style="material"]) .tab.active .tabicon { background: var(--secondary-container); color: var(--on-secondary-container); }
-  :global([data-style="material"]) button { border: 0; border-radius: 999px; font-weight: 500; }
+  :global([data-style="material"]) button { border-color: transparent; border-radius: 999px; }
   :global([data-style="material"]) button:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
   :global([data-style="material"]) button:active:not(:disabled) { background: color-mix(in srgb, var(--btn) 88%, var(--text)); }
   :global([data-style="material"]) button.primary, :global([data-style="material"]) button.active:not(.tab):not(.setitem),
@@ -1372,16 +1425,14 @@
   :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--outline); color: var(--danger-text); }
   :global([data-style="material"]) button.mini { background: transparent; border: 1px solid var(--outline); border-radius: 8px; }
   :global([data-style="material"]) button:disabled { opacity: .38; }
-  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="material"]) select { border: 0; border-radius: 999px; background: var(--sc-high); }
-  :global([data-style="material"]) .setsearch { border: 0; background-color: var(--sc-high); border-radius: 999px; }
-  :global([data-style="material"]) .tag { border: 1px solid var(--outline); background: transparent; border-radius: 8px; font-weight: 500; }
+  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="material"]) select { border-color: transparent; border-radius: 999px; background: var(--sc-high); }
+  :global([data-style="material"]) .setsearch { border-color: transparent; background-color: var(--sc-high); border-radius: 999px; }
+  :global([data-style="material"]) .tag { border: 1px solid var(--outline); background: transparent; border-radius: 8px; }
   :global([data-style="material"]) .tag.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
-  :global([data-style="material"]) button.tag.on::before { content: "✓"; margin-right: 4px; }
-  :global([data-style="material"]) .showbar { gap: 0; }
-  :global([data-style="material"]) .showbar .tag { border-radius: 0; margin-left: -1px; }
-  :global([data-style="material"]) .showbar .tag:nth-child(2) { border-radius: 999px 0 0 999px; margin-left: var(--gap, 8px); }
+  :global([data-style="material"]) .showbar .tag { border-radius: 0; }
+  :global([data-style="material"]) .showbar .tag:nth-child(2) { border-radius: 999px 0 0 999px; }
   :global([data-style="material"]) .showbar .tag:last-child { border-radius: 0 999px 999px 0; }
-  :global([data-style="material"]) .selbar, :global([data-style="material"]) .form, :global([data-style="material"]) .card { background: var(--sc-low); border: 0; border-radius: 12px; box-shadow: none; }
+  :global([data-style="material"]) .selbar, :global([data-style="material"]) .form, :global([data-style="material"]) .card { background: var(--sc-low); border-color: transparent; border-radius: 12px; box-shadow: none; }
   :global([data-style="material"]) table { background: var(--sc-low); border-radius: 12px; }
   :global([data-style="material"]) td { border-top: 1px solid var(--outline-variant); }
   :global([data-style="material"]) tr:hover td { background: color-mix(in srgb, var(--text) 8%, var(--sc-low)); }
@@ -1401,36 +1452,36 @@
   :global([data-style="material"]) .fab:hover { background: color-mix(in srgb, var(--primary-container) 92%, var(--on-primary-container)) !important; }
 
   /* --------------------------------------------------------------- Liquid
-     Soft greys, translucent sidebar and rail, grouped rounded sections. */
+     Soft grays, translucent sidebar and rail, grouped rounded sections. */
   :global([data-style="liquid"]) { --r-ind: 8px; --sw-off: #39393d; --sw-shadow: 0 1px 3px rgba(0,0,0,.35); --sw-thumb-on: #fff; }
   :global([data-style="liquid"][data-theme="light"]) { --sw-off: #e3e3e6; }
-  :global([data-style="liquid"]) button { border: 0; border-radius: 6px; background: var(--btn); }
+  :global([data-style="liquid"]) button { border-color: transparent; border-radius: 6px; background: var(--btn); }
   :global([data-style="liquid"]) button:hover:not(:disabled) { background: var(--btn-hover); }
   :global([data-style="liquid"]) button.primary, :global([data-style="liquid"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); }
   :global([data-style="liquid"]) .tab, :global([data-style="liquid"]) .setitem { background: transparent; }
-  :global([data-style="liquid"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="liquid"]) select { border: 0; border-radius: 6px; background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
-  :global([data-style="liquid"]) .setsearch { border: 0; border-radius: 8px; background-color: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none; }
-  :global([data-style="liquid"]) .tag { border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); }
+  :global([data-style="liquid"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="liquid"]) select { border-color: transparent; border-radius: 6px; background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
+  :global([data-style="liquid"]) .setsearch { border-color: transparent; border-radius: 8px; background-color: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none; }
+  :global([data-style="liquid"]) .tag { border-color: transparent; border-radius: 999px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); }
   :global([data-style="liquid"]) .tag.on { background: var(--accent); color: var(--on-accent); }
-  :global([data-style="liquid"]) .selbar, :global([data-style="liquid"]) .form, :global([data-style="liquid"]) .card { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none; }
+  :global([data-style="liquid"]) .selbar, :global([data-style="liquid"]) .form, :global([data-style="liquid"]) .card { background: var(--raised); border-color: transparent; border-radius: 12px; box-shadow: none; }
   :global([data-style="liquid"]) table, :global([data-style="liquid"]) .setsec { --r-card: 12px; }
   :global([data-style="liquid"]) table { border-radius: 12px; }
-  :global([data-style="liquid"]) th { text-transform: uppercase; letter-spacing: .4px; background: var(--bg); }
-  :global([data-style="liquid"]) td { border-top: 0; box-shadow: inset 0 1px 0 var(--line); }
+  :global([data-style="liquid"]) th { background: var(--bg); }
+  :global([data-style="liquid"]) td { border-top-color: transparent; box-shadow: inset 0 1px 0 var(--line); }
   :global([data-style="liquid"]) tbody tr:first-child td { box-shadow: none; }
   :global([data-style="liquid"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
   :global([data-style="liquid"]) tr.sel td { background: color-mix(in srgb, var(--accent) 18%, var(--raised)); }
   :global([data-style="liquid"]) .setitem.active { background: var(--accent); color: var(--on-accent); }
   :global([data-style="liquid"]) .setitem.active .seticon { color: var(--on-accent); }
   :global([data-style="liquid"]) .badge { border-radius: 999px; }
-  :global([data-style="liquid"]) .theme, :global([data-style="liquid"]) .stylecard { background: var(--raised); border: 0; border-radius: 12px; }
+  :global([data-style="liquid"]) .theme, :global([data-style="liquid"]) .stylecard { background: var(--raised); border-color: transparent; border-radius: 12px; }
   :global([data-style="liquid"]) .theme.on, :global([data-style="liquid"]) .stylecard.on { outline: 2px solid var(--accent); outline-offset: 0; }
   /* Translucent rail and Settings sidebar; with glass Windows draws its
      material behind them. Solid when Transparency effects are off or the
      theme is High contrast (the core then sends chrome_alpha 1). */
   :global([data-chrome="translucent"]) .tabs, :global([data-chrome="translucent"]) .setpane {
     background: color-mix(in srgb, var(--surface) var(--chrome-alpha, 100%), transparent); backdrop-filter: blur(24px) saturate(1.6); }
-  :global([data-chrome="translucent"]) .setpane { margin: 0 0 0 0; padding-top: 12px; }
+  :global([data-chrome="translucent"]) .setpane { margin: 0; }
   :global([data-glass="on"]), :global([data-glass="on"] body) { background: transparent !important; }
   :global([data-glass="on"]) main { background: transparent; }
   :global([data-glass="on"]) h1, :global([data-glass="on"]) .main, :global([data-glass="on"]) aside, :global([data-glass="on"]) footer { background: var(--bg); }
@@ -1445,28 +1496,28 @@
   :global([data-style="redmond"][data-theme="dark"]) button { border-color: #353535; border-top-color: #3d3d3d; }
   :global([data-style="redmond"]) button:hover:not(:disabled) { background: var(--btn-hover); }
   :global([data-style="redmond"]) button.primary, :global([data-style="redmond"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); border-color: color-mix(in srgb, var(--accent) 80%, #000); }
-  :global([data-style="redmond"]) .tab, :global([data-style="redmond"]) .setitem { border: 0; background: transparent; }
+  :global([data-style="redmond"]) .tab, :global([data-style="redmond"]) .setitem { border-color: transparent; background: transparent; }
   :global([data-style="redmond"]) .tab.active .tabicon, :global([data-style="redmond"]) .setitem.active { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
   :global([data-style="redmond"]) .tab.active .tabicon { color: var(--accent-text); }
   :global([data-style="redmond"]) .tab.active .tabicon::before, :global([data-style="redmond"]) .setitem.active::before {
     content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; border-radius: 2px; background: var(--accent); transform: translateY(-50%); }
   :global([data-style="redmond"]) .setitem.active .seticon { color: var(--accent-text); }
   :global([data-style="redmond"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="redmond"]) select { border: 1px solid var(--line-strong); border-bottom: 1px solid var(--muted); border-radius: 4px; background: var(--input); }
-  :global([data-style="redmond"]) input:not([type="checkbox"]):focus { border-bottom: 2px solid var(--accent); outline: none; }
+  :global([data-style="redmond"]) input:not([type="checkbox"]):focus { border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); outline: none; }
   :global([data-style="redmond"]) .tag { border: 1px solid var(--line-strong); border-radius: 4px; background: var(--btn); }
   :global([data-style="redmond"]) .tag.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   :global([data-style="redmond"]) .selbar, :global([data-style="redmond"]) .form, :global([data-style="redmond"]) .card { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: none; }
-  :global([data-style="redmond"]) table { border: 1px solid var(--line); border-radius: 8px; }
+  :global([data-style="redmond"]) table { box-shadow: 0 0 0 1px var(--line); border-radius: 8px; }
   :global([data-style="redmond"]) td { border-top: 1px solid var(--line); }
   :global([data-style="redmond"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
   :global([data-style="redmond"]) tr.sel td { background: color-mix(in srgb, var(--text) 7%, var(--raised)); }
-  :global([data-style="redmond"]) .setsec .check { border: 1px solid var(--line); border-top-width: 0; }
-  :global([data-style="redmond"]) .setsec h4 + .check { border-top-width: 1px; }
-  :global([data-style="redmond"]) .setsec .check + .check { box-shadow: none; }
+  :global([data-style="redmond"]) .setsec .check { box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line), inset 0 -1px 0 var(--line); }
+  :global([data-style="redmond"]) .setsec h4 + .check { box-shadow: inset 0 0 0 1px var(--line); }
+  :global([data-style="redmond"]) .setsec .check + .check { }
   :global([data-style="redmond"]) .badge { border-radius: 4px; }
   :global([data-style="redmond"]) .theme, :global([data-style="redmond"]) .stylecard { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
   :global([data-style="redmond"]) .theme.on, :global([data-style="redmond"]) .stylecard.on { border-color: var(--accent); outline: 1px solid var(--accent); }
-  /* Windows' focus rectangle: a 2 px outer ring in the text colour. */
+  /* Windows' focus rectangle: a 2 px outer ring in the text color. */
   :global([data-style="redmond"]) button.tab:focus-visible { outline: none; }
   :global([data-style="redmond"]) button:not(.tab):focus-visible, :global([data-style="redmond"]) input:focus-visible, :global([data-style="redmond"]) select:focus-visible,
   :global([data-style="redmond"]) .tab:focus-visible .tabicon { outline: 2px solid var(--text); outline-offset: 1px; }
@@ -1528,23 +1579,22 @@
     border: 2px solid var(--muted); border-radius: 2px; background: transparent; }
   :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]):not(.setsearch):not(.small), :global([data-style="material"]) select {
     border: 1px solid var(--outline); border-radius: 4px; background-color: transparent; }
-  :global([data-style="material"]) input:not([type="checkbox"]):not(.setsearch):focus, :global([data-style="material"]) select:focus { outline: none; border: 2px solid var(--accent); }
+  :global([data-style="material"]) input:not([type="checkbox"]):not(.setsearch):focus, :global([data-style="material"]) select:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   :global([data-style="material"]) select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4h8L6 9z' fill='%23888'/%3E%3C/svg%3E"); }
   :global([data-style="material"]) select option { background: var(--sc-high); }
-  :global([data-style="material"]) .pvsearch { border: 0 !important; border-radius: 999px !important; }
+  :global([data-style="material"]) .pvsearch { border-color: transparent !important; border-radius: 999px !important; }
 
   /* Liquid: macOS switch (no outline, white knob with a shadow); rounded
      checkbox; pop-up buttons with a double chevron; glassy segments. */
-  :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box), :global([data-style="liquid"]) input.sw { border: 0; background: var(--sw-off, #39393d); }
+  :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box), :global([data-style="liquid"]) input.sw { border-color: transparent; background: var(--sw-off, #39393d); }
   :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, :global([data-style="liquid"]) input.sw::after {
     left: 2px; width: calc(var(--sw-h, 22px) - 4px); height: calc(var(--sw-h, 22px) - 4px); background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35), 0 0 0 .5px rgba(0,0,0,.08); }
   :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="liquid"]) input.sw:checked::after { left: calc(100% - var(--sw-h, 22px) + 2px); background: #fff; }
   :global([data-style="liquid"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
     border: 0; border-radius: 5px; background: color-mix(in srgb, var(--text) 14%, transparent); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
-  :global([data-style="liquid"]) select { border: 0; border-radius: 6px; background-color: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25);
+  :global([data-style="liquid"]) select { border-color: transparent; border-radius: 6px; background-color: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 4.5L6 2l2.5 2.5M3.5 7.5L6 10l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4'/%3E%3C/svg%3E"); }
-  :global([data-style="liquid"]) .showbar { gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--text) 8%, transparent); width: fit-content; backdrop-filter: blur(12px); }
-  :global([data-style="liquid"]) .showbar > .muted { padding: 0 8px; }
+  :global([data-style="liquid"]) .showbar { border-radius: 9px; background: color-mix(in srgb, var(--text) 8%, transparent); backdrop-filter: blur(12px); }
   :global([data-style="liquid"]) .showbar .tag { background: transparent; border-radius: 7px; }
   :global([data-style="liquid"]) .showbar .tag.on { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
   :global([data-style="liquid"]) .pvsearch { border-radius: 8px !important; }
@@ -1575,45 +1625,59 @@
   .healthset select { min-width: 140px; }
   :global([data-style="material"]) .healthset > label { background: var(--sc-low); }
   :global([data-style="material"]) .healthset, :global([data-style="liquid"]) .healthset { --r-card: 12px; }
-  :global([data-style="redmond"]) .healthset { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  :global([data-style="redmond"]) .healthset { box-shadow: inset 0 0 0 1px var(--line); border-radius: 8px; overflow: hidden; }
 
   /* Liquid: switches are Apple's system green when on, whatever the
-     accent (High contrast keeps its own colours). */
+     accent (High contrast keeps its own colors). */
   :global([data-style="liquid"]:not([data-themekey="contrast"])) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked,
   :global([data-style="liquid"]:not([data-themekey="contrast"])) input.sw:checked { background: #30d158; border-color: #30d158; }
   :global([data-style="liquid"][data-theme="light"]:not([data-themekey="contrast"])) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked,
   :global([data-style="liquid"][data-theme="light"]:not([data-themekey="contrast"])) input.sw:checked { background: #34c759; border-color: #34c759; }
   /* =================================================================
-     Colour: Minimal (default) or Vibrant, with every style and theme.
-     Same sizes in both. High contrast is always Minimal (the core says so).
+     Color: Minimal (default), Vibrant or Custom, per element, with every
+     style and theme. Never changes a size. High contrast turns all off.
      ================================================================= */
-  /* Minimal: grey icons, quiet badges and tags, danger only as text. */
+  /* Icons. */
   :global([data-c-icons="off"]) .setitem:not(.active) .seticon, :global([data-c-icons="off"]) .tab:not(.active) .tabicon { color: var(--muted); }
   :global([data-c-icons="off"]) .pvrow .seticon { color: var(--muted); }
-  :global([data-c-badges="off"]) .badge:not(.held):not(.warnbadge) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--muted); }
-  :global([data-c-danger="off"]) button.danger:not(:disabled) { border-color: var(--btn-border, var(--border)); }
-  /* Vibrant. */
   :global([data-c-icons="on"]) .seticon, :global([data-c-icons="on"]) .tabicon { color: lch(var(--hue-l, 62%) 55 var(--hue, 0)) !important; }
   :global([data-c-icons="on"][data-theme="dark"]) { --hue-l: 72%; }
   :global([data-c-icons="on"]) .setitem.active .seticon { color: inherit !important; }
-  :global([data-c-badges="on"]) .badge { background: var(--accent); color: var(--on-accent); }
-  :global([data-c-badges="on"]) .badge.ok { background: #2e9d4f; color: #fff; }
-  :global([data-c-badges="on"]) .badge.bad, :global([data-c-badges="on"]) .warnbadge { background: #d13438; color: #fff; }
-  :global([data-c-tags="on"]) .tag.tinted:not(.on) { background: lch(var(--tag-fill-l, 92%) 18 var(--hue, 0)); color: lch(var(--tag-l, 38%) 50 var(--hue, 0)); border-color: transparent; }
-  :global([data-c-tags="on"][data-theme="dark"]) { --tag-fill-l: 26%; --tag-l: 82%; }
-  :global([data-c-danger="on"]) button.danger:not(:disabled) { background: #d13438; border-color: #d13438; color: #fff; }
-  /* Off switches red under Vibrant, each style its own way. */
-  :global([data-c-switch="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"]) input.sw:not(:checked) {
+  /* Status badges and tags. */
+  :global([data-c-status="off"]) .badge:not(.held):not(.warnbadge) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--muted); }
+  :global([data-c-status="on"]) .badge { background: var(--accent); color: var(--on-accent); }
+  :global([data-c-status="on"]) .badge.ok { background: #2e9d4f; color: #fff; }
+  :global([data-c-status="on"]) .badge.bad, :global([data-c-status="on"]) .warnbadge { background: #d13438; color: #fff; }
+  :global([data-c-status="on"]) .tag.tinted:not(.on) { background: lch(var(--tag-fill-l, 92%) 18 var(--hue, 0)); color: lch(var(--tag-l, 38%) 50 var(--hue, 0)); border-color: transparent; }
+  :global([data-c-status="on"][data-theme="dark"]) { --tag-fill-l: 26%; --tag-l: 82%; }
+  /* Interactive controls. Off: warning buttons red text only; checked
+     checkboxes, selections and focus in the text color. */
+  :global([data-c-controls="off"]) button.danger:not(:disabled) { border-color: var(--btn-border, var(--border)); }
+  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked {
+    background: var(--text) !important; border-color: var(--text) !important; }
+  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked::after { border-color: var(--bg) !important; }
+  :global([data-c-controls="off"]) :is(.showbar, .tagbar, .pvrow) .tag.on { background: color-mix(in srgb, var(--text) 18%, var(--btn)) !important; color: var(--text) !important; border-color: transparent !important; }
+  :global([data-c-controls="off"]) :is(input, .select):focus-visible, :global([data-c-controls="off"]) .select.open { border-color: var(--text) !important; outline-color: var(--text) !important; }
+  :global([data-c-controls="off"]) .selmenu li[aria-selected="true"] { color: var(--text); }
+  :global([data-c-controls="off"][data-style="liquid"]) .selmenu li.active { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); }
+  :global([data-c-controls="on"]) button.danger:not(:disabled):not(.x) { background: #d13438; border-color: #d13438; color: #fff; }
+  :global([data-c-controls="on"]) :is(input, .select):focus-visible, :global([data-c-controls="on"]) .select.open { border-color: var(--accent); }
+  /* Off switches red, each style its own way. */
+  :global([data-c-controls="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"]) input.sw:not(:checked) {
     background: color-mix(in srgb, var(--danger-text) 35%, var(--btn)); border-color: var(--danger-border); }
-  :global([data-c-switch="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"]) input.sw:not(:checked)::after { background: var(--danger-text); }
-  :global([data-c-switch="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="liquid"]) input.sw:not(:checked) { background: #ff453a; border: 0; }
-  :global([data-c-switch="on"][data-style="liquid"][data-theme="light"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="liquid"][data-theme="light"]) input.sw:not(:checked) { background: #ff3b30; }
-  :global([data-c-switch="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"][data-style="liquid"]) input.sw:not(:checked)::after { background: #fff; }
-  :global([data-c-switch="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="material"]) input.sw:not(:checked) { background: #f9dedc; border-color: #b3261e; }
-  :global([data-c-switch="on"][data-style="material"][data-theme="dark"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="material"][data-theme="dark"]) input.sw:not(:checked) { background: #8c1d18; border-color: #f2b8b5; }
-  :global([data-c-switch="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked)::after, :global([data-c-switch="on"][data-style="material"]) input.sw:not(:checked)::after { background: var(--danger-text); }
-  :global([data-c-switch="on"][data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked), :global([data-c-switch="on"][data-style="redmond"]) input.sw:not(:checked) {
+  :global([data-c-controls="on"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled)::after, :global([data-c-controls="on"]) input.sw:not(:checked)::after { background: var(--danger-text); }
+  :global([data-c-controls="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"][data-style="liquid"]) input.sw:not(:checked) { background: #ff453a; border-color: transparent; }
+  :global([data-c-controls="on"][data-style="liquid"][data-theme="light"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"][data-style="liquid"][data-theme="light"]) input.sw:not(:checked) { background: #ff3b30; }
+  :global([data-c-controls="on"][data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled)::after, :global([data-c-controls="on"][data-style="liquid"]) input.sw:not(:checked)::after { background: #fff; }
+  :global([data-c-controls="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"][data-style="material"]) input.sw:not(:checked) { background: #f9dedc; border-color: #b3261e; }
+  :global([data-c-controls="on"][data-style="material"][data-theme="dark"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"][data-style="material"][data-theme="dark"]) input.sw:not(:checked) { background: #8c1d18; border-color: #f2b8b5; }
+  :global([data-c-controls="on"][data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled)::after, :global([data-c-controls="on"][data-style="material"]) input.sw:not(:checked)::after { background: var(--danger-text); }
+  :global([data-c-controls="on"][data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):not(:checked):not(:disabled), :global([data-c-controls="on"][data-style="redmond"]) input.sw:not(:checked) {
     background: color-mix(in srgb, var(--danger-text) 10%, transparent); border-color: var(--danger-text); }
+  /* The color switches while a preset is picked: shown, not changeable. */
+  .colorset label.check.off { opacity: .55; }
+  .colorset .cklabel { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+  .colorset .cklabel small { font-size: var(--fs-s, 12px); line-height: 16px; }
   /* Accent on the title bar. */
   :global([data-c-header="on"]) h1 { margin: 0; padding: 0 var(--pad, 16px); align-self: stretch; display: flex; align-items: center;
     background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); }
@@ -1636,14 +1700,14 @@
   :global(.selmenu .selmark) { display: none; width: 14px; flex: none; }
 
   :global([data-style="material"] .select) { border: 1px solid var(--outline); border-radius: 4px; background: transparent; }
-  :global([data-style="material"] .select:focus-visible), :global([data-style="material"] .select.open) { outline: none; border: 2px solid var(--accent); padding-left: 11px !important; }
+  :global([data-style="material"] .select:focus-visible), :global([data-style="material"] .select.open) { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   :global([data-style="material"] .select .selchev) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4h8L6 9z' fill='%23888'/%3E%3C/svg%3E"); }
-  :global([data-style="material"] .selmenu) { background: var(--sc-high); border: 0; border-radius: 4px; padding: 8px 0; box-shadow: 0 2px 6px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2); }
+  :global([data-style="material"] .selmenu) { background: var(--sc-high); border-color: transparent; border-radius: 4px; padding: 8px 0; box-shadow: 0 2px 6px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2); }
   :global([data-style="material"] .selmenu li) { border-radius: 0; padding: 0 16px; }
   :global([data-style="material"] .selmenu li.active) { background: color-mix(in srgb, var(--text) 8%, var(--sc-high)); }
   :global([data-style="material"] .selmenu li[aria-selected="true"]) { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 500; }
 
-  :global([data-style="liquid"] .select) { border: 0; border-radius: 6px; background: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25); }
+  :global([data-style="liquid"] .select) { border-color: transparent; border-radius: 6px; background: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25); }
   :global([data-style="liquid"] .select .selchev) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 4.5L6 2l2.5 2.5M3.5 7.5L6 10l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4'/%3E%3C/svg%3E"); }
   :global([data-style="liquid"] .select.open .selchev) { transform: translateY(-50%); }
   :global([data-style="liquid"] .selmenu) { background: color-mix(in srgb, var(--raised) 82%, transparent); backdrop-filter: blur(20px) saturate(1.6); border: .5px solid var(--border); border-radius: 10px; padding: 5px; }
@@ -1667,7 +1731,28 @@
   .tip { position: fixed; z-index: 70; max-width: 320px; padding: 6px 10px; pointer-events: none; white-space: pre-line;
     font-size: var(--fs-s, 12px); line-height: 1.4; background: var(--raised); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
-  :global([data-style="material"]) .tip { background: color-mix(in srgb, var(--text) 88%, var(--bg)); color: var(--bg); border: 0; border-radius: 4px; padding: 4px 8px; box-shadow: none; }
+  :global([data-style="material"]) .tip { background: color-mix(in srgb, var(--text) 88%, var(--bg)); color: var(--bg); border-color: transparent; border-radius: 4px; padding: 4px 8px; box-shadow: none; }
   :global([data-style="liquid"]) .tip { background: color-mix(in srgb, var(--raised) 85%, transparent); backdrop-filter: blur(16px); border: .5px solid var(--border); border-radius: 8px; }
   :global([data-style="redmond"]) .tip { border-radius: 4px; border-color: var(--line-strong); box-shadow: 0 4px 8px rgba(0,0,0,.2); }
+
+  /* =================================================================
+     Geometry lock. Every element has the same box in every style: styles
+     change colors, corners, shadows and strokes drawn inside the box
+     (border colors, inset shadows), never a width, height, padding,
+     margin, gap, border width, font or line height. Checked by the
+     layout check (DISCOVERIUM_LAYOUT_CHECK).
+     ================================================================= */
+  :global(html[data-style]) :is(button, input:not([type="checkbox"]):not([type="color"]), .select, .tag, td, th, .card, .selbar, .form, .stylecard, .theme) { box-sizing: border-box; }
+  :global(html[data-style]) :is(button, .tag, .select, .badge, td, th, label, small, p) { letter-spacing: normal !important; text-transform: none !important; }
+  :global(html[data-style]) :is(button, .tag, .select) { font-weight: 400 !important; }
+  :global(html[data-style]) :is(button.primary, button.tab, button.setitem) { font-weight: 600 !important; }
+  :global(html[data-style]) :is(button.tab, button.setitem) { font-weight: 400 !important; }
+  :global(html[data-style]) .setitem.active { font-weight: 600 !important; }
+  :global(html[data-style]) .showbar { width: fit-content; padding: 2px !important; gap: 2px !important; margin-left: 0; }
+  :global(html[data-style]) .showbar > .muted { padding: 0 8px; }
+  :global(html[data-style]) .showbar .tag { margin: 0 !important; }
+  :global(html[data-style]) button:is(.tab, .setitem, .x, .link) { border-width: 0 !important; }
+  :global(html[data-style]) button.dot { border-width: 2px !important; }
+  :global(html[data-style]) h1 { margin: 0 !important; padding: 0 var(--pad, 16px) !important; align-self: stretch; display: flex; align-items: center; height: auto; }
+  :global(html[data-style]) .stylenote { min-height: 32px; line-height: 16px; }
 </style>

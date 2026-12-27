@@ -67,6 +67,21 @@ struct EntryView {
     tags: BTreeSet<String>,
 }
 
+/// Developer check: with DISCOVERIUM_LAYOUT_CHECK set to a file path, the
+/// UI measures its elements under each style and writes them there, so a
+/// style that moves anything shows up as a number.
+#[tauri::command]
+fn layout_check_on() -> bool {
+    std::env::var_os("DISCOVERIUM_LAYOUT_CHECK").is_some()
+}
+
+#[tauri::command]
+fn layout_check_write(json: String) {
+    if let Some(path) = std::env::var_os("DISCOVERIUM_LAYOUT_CHECK") {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 /// Appends an error from the web UI to `<local data>/Discoverium/logs/ui-errors.log`
 /// (on Windows `%LOCALAPPDATA%`), so a UI that silently stops can be diagnosed.
 #[tauri::command]
@@ -139,10 +154,11 @@ struct ViewInfo {
     styles: &'static [view::StyleInfo],
     style_heading: &'static str,
     style_note: &'static str,
-    colours: &'static [view::StyleInfo],
-    colour_heading: &'static str,
-    colour_use_heading: &'static str,
-    colour_elements: &'static [(&'static str, &'static str)],
+    colors: &'static [view::StyleInfo],
+    color_heading: &'static str,
+    color_use_heading: &'static str,
+    color_elements: &'static [(&'static str, &'static str, &'static str)],
+    preview_heading: &'static str,
     /// Hue per navigation and Settings category (Vibrant).
     category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
@@ -178,10 +194,11 @@ fn view_info() -> ViewInfo {
         styles: &view::STYLES,
         style_heading: view::STYLE_HEADING,
         style_note: view::STYLE_NOTE,
-        colours: &view::COLOURS,
-        colour_heading: view::COLOUR_HEADING,
-        colour_use_heading: view::COLOUR_USE_HEADING,
-        colour_elements: &view::COLOUR_ELEMENTS,
+        colors: &view::COLORS,
+        color_heading: view::COLOR_HEADING,
+        color_use_heading: view::COLOR_USE_HEADING,
+        color_elements: &view::COLOR_ELEMENTS,
+        preview_heading: view::PREVIEW_HEADING,
         category_hues: ["apps", "search", "installed", "settings", "updates", "health", "sources", "appearance", "about"]
             .into_iter()
             .filter_map(|c| view::category_hue(c).map(|h| (c, h)))
@@ -262,7 +279,7 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
-/// The look as the core works it out for the saved style (colours, shapes,
+/// The look as the core works it out for the saved style (colors, shapes,
 /// spacing, translucency); `dark` is what the web view reports for Windows.
 #[tauri::command]
 fn style_look(b: State<'_, Backend>, dark: bool) -> view::Look {
@@ -574,6 +591,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             log_ui_error,
+            layout_check_on,
+            layout_check_write,
             open_link,
             set_source_token,
             set_github_proxy,

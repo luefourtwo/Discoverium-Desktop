@@ -1,4 +1,4 @@
-//! What every front end shows the same way: themes and colours, Show
+//! What every front end shows the same way: themes and colors, Show
 //! filters, the tag row, selection text, Settings categories and their
 //! icons. One implementation, used by egui, Slint, iced and Tauri (Tauri
 //! gets these through commands and the snapshot), so the four can't drift.
@@ -12,7 +12,7 @@ use crate::tags::TagFilter;
 
 // ---------------------------------------------------------------- look ---
 
-/// One theme's colours, as "#rrggbb".
+/// One theme's colors, as "#rrggbb".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Palette {
     pub dark: bool,
@@ -193,15 +193,15 @@ pub struct Look {
     pub accent_text: String,
     pub compact: bool,
     pub density: Density,
-    /// Shapes, colours' use and translucency: Default, Material, Liquid or Redmond.
+    /// Shapes, colors' use and translucency: Default, Material, Liquid or Redmond.
     pub style: StyleSpec,
     /// Sizes: the same for every style (Compact has its own).
     pub scale: Scale,
-    /// Colour setting: "minimal", "vibrant" or "custom", from `colour_use`.
-    pub colour: &'static str,
-    /// Which elements use colour (all off under High contrast).
-    pub colour_use: ColourUse,
-    /// Material 3 colour roles (from the accent under Material).
+    /// Color mode: "minimal", "vibrant" or "custom".
+    pub color: &'static str,
+    /// Which elements use color (all off under High contrast).
+    pub color_use: ColorUse,
+    /// Material 3 color roles (from the accent under Material).
     pub roles: Roles,
 }
 
@@ -239,7 +239,7 @@ pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, tr
     let accent = saved_accent.clone().unwrap_or_else(|| style_accent(style_key, theme).unwrap_or(base.accent).to_string());
     let palette = styled_palette(base, theme, style_key, &accent);
     let material = style_key == "material" && (theme == "dark" || theme == "light");
-    // Material: the accent is the source colour; buttons use its primary tone.
+    // Material: the accent is the source color; buttons use its primary tone.
     let accent = if material { palette.accent.to_string() } else { accent };
     let compact = ui.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
     let accent_text = if !palette.dark { mix(&accent, "#000000", 0.30) } else { accent.clone() };
@@ -251,12 +251,12 @@ pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, tr
     }
     let density = style_density(style_key, compact);
     let scale = if compact { SCALE_COMPACT } else { SCALE };
-    let colour_use = if theme == "contrast" { ColourUse::default() } else { colour_use(ui) };
-    let colour = colour_use.mode();
+    let color_use = if theme == "contrast" { ColorUse::default() } else { color_use(ui) };
+    let color = color_mode(ui);
     let roles = if material { m3_scheme(saved_accent.as_deref().unwrap_or(&accent), palette.dark) } else { roles_from(&palette, &accent, on_accent(&accent)) };
     let on = if material { intern(roles.on_primary.clone()) } else { on_accent(&accent) };
     let accent_text = if material { roles.primary.clone() } else { accent_text };
-    Look { theme, on_accent: on, accent_text, palette, accent, compact, density, style, scale, colour, colour_use, roles }
+    Look { theme, on_accent: on, accent_text, palette, accent, compact, density, style, scale, color, color_use, roles }
 }
 
 // --------------------------------------------------------------- style ---
@@ -272,79 +272,126 @@ pub struct StyleInfo {
 
 pub const STYLES: [StyleInfo; 4] = [
     StyleInfo { key: "default", name: "Default", note: "Discoverium's own look" },
-    StyleInfo { key: "material", name: "Material", note: "Tonal colours from the accent, pill buttons, rounded cards" },
-    StyleInfo { key: "liquid", name: "Liquid", note: "Translucent sidebar, grouped rounded sections, soft greys" },
+    StyleInfo { key: "material", name: "Material", note: "Tonal colors from the accent, pill buttons, rounded cards" },
+    StyleInfo { key: "liquid", name: "Liquid", note: "Translucent sidebar, grouped rounded sections, soft grays" },
     StyleInfo { key: "redmond", name: "Redmond", note: "Windows 10 and 11: Mica where available, square-ish controls" },
 ];
 
-/// Settings › Appearance › Colour: how much colour the look uses, with any
-/// style and theme. Sizes are the same in both.
-pub const COLOURS: [StyleInfo; 3] = [
-    StyleInfo { key: "minimal", name: "Minimal", note: "No extra colour: grey icons, quiet badges and tags" },
-    StyleInfo { key: "vibrant", name: "Vibrant", note: "Colour on every element below" },
-    StyleInfo { key: "custom", name: "Custom", note: "Your own choice below" },
+/// Settings › Appearance › Color: how much color the look uses, with any
+/// style and theme. Sizes are the same in all three.
+pub const COLORS: [StyleInfo; 3] = [
+    StyleInfo { key: "minimal", name: "Minimal", note: "No extra color: gray icons, quiet badges and tags" },
+    StyleInfo { key: "vibrant", name: "Vibrant", note: "Color on every element below" },
+    StyleInfo { key: "custom", name: "Custom", note: "Choose each element below" },
 ];
-pub const COLOUR_HEADING: &str = "Colour";
-pub const COLOUR_USE_HEADING: &str = "Use colour on";
+pub const COLOR_HEADING: &str = "Color";
+pub const COLOR_USE_HEADING: &str = "Use color on";
+pub const PREVIEW_HEADING: &str = "Preview";
 
-/// The elements that can use colour, as (saved key, label). Each is saved
-/// as its own true/false look setting; Minimal is all off, Vibrant all on.
-pub const COLOUR_ELEMENTS: [(&str, &str); 6] = [
-    ("colour_switch_off", "Red background on switches that are off"),
-    ("colour_icons", "Coloured icons in the rail and Settings"),
-    ("colour_badges", "Strong status badges (update, up to date, failed)"),
-    ("colour_tags", "Coloured tag chips"),
-    ("colour_danger", "Filled red buttons for removing things"),
-    ("colour_header", "Accent colour on the title bar"),
+/// The elements that can use color, as (saved key, name, note). Saved
+/// only under Custom; Minimal is all off and Vibrant all on.
+pub const COLOR_ELEMENTS: [(&str, &str, &str); 4] = [
+    ("color_controls", "Interactive controls",
+        "Red background on switches that are off, filled red buttons for warning and dangerous actions, colored checkboxes, fields and selections"),
+    ("color_icons", "Icons", "A color per category in the rail and the Settings sidebar"),
+    ("color_status", "Status badges and tags", "Filled update, up to date and failed badges; a color for each tag"),
+    ("color_header", "Title bar", "The accent color behind the title bar"),
 ];
 
-/// Which elements use colour.
+/// Which elements use color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct ColourUse {
-    pub switch_off: bool,
+pub struct ColorUse {
+    pub controls: bool,
     pub icons: bool,
-    pub badges: bool,
-    pub tags: bool,
-    pub danger: bool,
+    pub status: bool,
     pub header: bool,
 }
 
-impl ColourUse {
-    fn flags(&self) -> [bool; 6] {
-        [self.switch_off, self.icons, self.badges, self.tags, self.danger, self.header]
-    }
-    /// "minimal" (none), "vibrant" (all) or "custom".
-    pub fn mode(&self) -> &'static str {
-        match self.flags() {
-            f if f.iter().all(|b| !b) => "minimal",
-            f if f.iter().all(|b| *b) => "vibrant",
-            _ => "custom",
+impl ColorUse {
+    const ALL: ColorUse = ColorUse { controls: true, icons: true, status: true, header: true };
+    /// Whether the element saved under `key` uses color.
+    pub fn get(&self, key: &str) -> bool {
+        match key {
+            "color_controls" => self.controls,
+            "color_icons" => self.icons,
+            "color_status" => self.status,
+            "color_header" => self.header,
+            _ => false,
         }
     }
 }
 
-/// The saved colour choices. The first build saved `colour: "vibrant"`,
-/// which still means every element on.
-pub fn colour_use(ui: &BTreeMap<String, serde_json::Value>) -> ColourUse {
-    let all = ui.get("colour").and_then(|v| v.as_str()) == Some("vibrant");
-    let on = |k: &str| ui.get(k).and_then(|v| v.as_bool()).unwrap_or(all);
-    ColourUse {
-        switch_off: on("colour_switch_off"),
-        icons: on("colour_icons"),
-        badges: on("colour_badges"),
-        tags: on("colour_tags"),
-        danger: on("colour_danger"),
-        header: on("colour_header"),
+/// The saved color mode: "minimal", "vibrant" or "custom".
+pub fn color_mode(ui: &BTreeMap<String, serde_json::Value>) -> &'static str {
+    match ui.get("color").and_then(|v| v.as_str()) {
+        Some("vibrant") => "vibrant",
+        Some("custom") => "custom",
+        _ => "minimal",
     }
 }
 
-/// The look settings for picking Minimal or Vibrant: every element's key
-/// set to off (null, so nothing extra is saved) or on.
-pub fn colour_preset(vibrant: bool) -> BTreeMap<String, serde_json::Value> {
-    let mut m: BTreeMap<String, serde_json::Value> =
-        COLOUR_ELEMENTS.iter().map(|(k, _)| (k.to_string(), if vibrant { serde_json::Value::Bool(true) } else { serde_json::Value::Null })).collect();
-    m.insert("colour".into(), serde_json::Value::Null);
+/// Which elements use color under the saved mode.
+pub fn color_use(ui: &BTreeMap<String, serde_json::Value>) -> ColorUse {
+    match color_mode(ui) {
+        "vibrant" => ColorUse::ALL,
+        "custom" => {
+            let on = |k: &str| ui.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            ColorUse { controls: on("color_controls"), icons: on("color_icons"), status: on("color_status"), header: on("color_header") }
+        }
+        _ => ColorUse::default(),
+    }
+}
+
+/// The look settings to save when a color card is picked. Custom starts
+/// from what the current mode shows, so nothing changes until a switch is.
+pub fn color_choose(ui: &BTreeMap<String, serde_json::Value>, mode: &str) -> BTreeMap<String, serde_json::Value> {
+    let now = color_use(ui);
+    let mut m = BTreeMap::new();
+    for (k, _, _) in COLOR_ELEMENTS {
+        let v = if mode == "custom" && now.get(k) { serde_json::Value::Bool(true) } else { serde_json::Value::Null };
+        m.insert(k.to_string(), v);
+    }
+    let v = match mode {
+        "vibrant" | "custom" => serde_json::Value::from(mode),
+        _ => serde_json::Value::Null,
+    };
+    m.insert("color".into(), v);
     m
+}
+
+/// Moves the first builds' British keys (colour, colour_switch_off, ...)
+/// to the color keys. True when anything changed.
+pub fn migrate_color(ui: &mut BTreeMap<String, serde_json::Value>) -> bool {
+    const OLD: [&str; 7] = ["colour", "colour_switch_off", "colour_icons", "colour_badges", "colour_tags", "colour_danger", "colour_header"];
+    if !OLD.iter().any(|k| ui.contains_key(*k)) {
+        return false;
+    }
+    let all = ui.get("colour").and_then(|v| v.as_str()) == Some("vibrant");
+    let on = |k: &str| ui.get(k).and_then(|v| v.as_bool());
+    let get = |k: &str| on(k).unwrap_or(all);
+    let used = ColorUse {
+        controls: get("colour_switch_off") || get("colour_danger"),
+        icons: get("colour_icons"),
+        status: get("colour_badges") || get("colour_tags"),
+        header: get("colour_header"),
+    };
+    for k in OLD {
+        ui.remove(k);
+    }
+    let mode = if used == ColorUse::ALL { "vibrant" } else if used == ColorUse::default() { "minimal" } else { "custom" };
+    if !ui.contains_key("color") {
+        if mode == "custom" {
+            for (k, _, _) in COLOR_ELEMENTS {
+                if used.get(k) {
+                    ui.insert(k.into(), serde_json::Value::Bool(true));
+                }
+            }
+        }
+        if mode != "minimal" {
+            ui.insert("color".into(), serde_json::Value::from(mode));
+        }
+    }
+    true
 }
 
 /// Hue (degrees) of a navigation or Settings category under Vibrant.
@@ -364,7 +411,7 @@ pub fn category_hue(id: &str) -> Option<f64> {
 }
 
 /// A stable hue for a tag (FNV-1a of the lower-cased name), so a tag has
-/// the same colour in every front end and every session.
+/// the same color in every front end and every session.
 pub fn tag_hue(tag: &str) -> f64 {
     let mut h: u32 = 0x811c_9dc5;
     for b in tag.to_lowercase().bytes() {
@@ -374,8 +421,8 @@ pub fn tag_hue(tag: &str) -> f64 {
     f64::from(h % 360)
 }
 
-/// A readable colour of `hue` for icons and tag text on this theme.
-pub fn hue_colour(hue: f64, dark: bool) -> String {
+/// A readable color of `hue` for icons and tag text on this theme.
+pub fn hue_color(hue: f64, dark: bool) -> String {
     if dark { tone(hue, 45.0, 75.0) } else { tone(hue, 55.0, 45.0) }
 }
 
@@ -385,7 +432,7 @@ pub fn hue_fill(hue: f64, dark: bool) -> String {
 }
 
 /// Sizes in logical pixels. Every style uses the same ones, so switching
-/// style changes colours, shapes and materials but never text, icon or
+/// style changes colors, shapes and materials but never text, icon or
 /// control sizes; Compact has a smaller set of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Scale {
@@ -423,7 +470,7 @@ pub struct Scale {
     /// Switch track.
     pub switch_w: f32,
     pub switch_h: f32,
-    /// Accent colour swatch diameter.
+    /// Accent color swatch diameter.
     pub swatch: f32,
 }
 
@@ -447,7 +494,7 @@ pub const SCALE_COMPACT: Scale = Scale {
 };
 
 pub const STYLE_HEADING: &str = "Style";
-pub const STYLE_NOTE: &str = "Works with every theme and accent colour. Translucency follows Windows' Transparency effects setting.";
+pub const STYLE_NOTE: &str = "Works with every theme and accent color. Translucency follows Windows' Transparency effects setting.";
 
 /// Shapes, type and effects of a style, in logical pixels. Each front end
 /// uses what its toolkit can draw (see docs/frontend-parity.md).
@@ -486,9 +533,13 @@ pub struct StyleSpec {
     pub hover_layer: f32,
 }
 
+/// One font for every style: text is the same width in all of them, so
+/// nothing moves when the style changes (Windows 11's font, else Windows 10's).
+const FONTS: &[&str] = &["Segoe UI Variable Text", "Segoe UI"];
+
 const STYLE_DEFAULT: StyleSpec = StyleSpec {
     key: "default",
-    fonts: &["Segoe UI"],
+    fonts: FONTS,
     radius: 6.0,
     radius_card: 8.0,
     radius_chip: 10.0,
@@ -497,7 +548,7 @@ const STYLE_DEFAULT: StyleSpec = StyleSpec {
     control_height: 0.0,
     switches: true,
     nav_pill: false,
-    heading_weight: 700,
+    heading_weight: 600,
     shadow: 0.0,
     chrome_alpha: 1.0,
     backdrop: "none",
@@ -505,8 +556,7 @@ const STYLE_DEFAULT: StyleSpec = StyleSpec {
 };
 const STYLE_MATERIAL: StyleSpec = StyleSpec {
     key: "material",
-    // Roboto when installed (Apache 2.0), else Windows' own font.
-    fonts: &["Roboto", "Segoe UI Variable Text", "Segoe UI"],
+    fonts: FONTS,
     radius: 20.0,
     radius_card: 16.0,
     radius_chip: 8.0,
@@ -515,7 +565,7 @@ const STYLE_MATERIAL: StyleSpec = StyleSpec {
     control_height: 0.0,
     switches: true,
     nav_pill: true,
-    heading_weight: 500,
+    heading_weight: 600,
     shadow: 3.0,
     chrome_alpha: 1.0,
     backdrop: "none",
@@ -523,7 +573,7 @@ const STYLE_MATERIAL: StyleSpec = StyleSpec {
 };
 const STYLE_REDMOND: StyleSpec = StyleSpec {
     key: "redmond",
-    fonts: &["Segoe UI Variable Text", "Segoe UI"],
+    fonts: FONTS,
     radius: 4.0,
     radius_card: 8.0,
     radius_chip: 4.0,
@@ -540,8 +590,7 @@ const STYLE_REDMOND: StyleSpec = StyleSpec {
 };
 const STYLE_LIQUID: StyleSpec = StyleSpec {
     key: "liquid",
-    // SF Pro may not be shipped with an app; Windows' variable font is closest.
-    fonts: &["SF Pro Text", "Segoe UI Variable Text", "Segoe UI"],
+    fonts: FONTS,
     radius: 7.0,
     radius_card: 12.0,
     radius_chip: 12.0,
@@ -605,7 +654,7 @@ fn style_accent(style: &str, theme: &str) -> Option<&'static str> {
     }
 }
 
-// Windows 11's own colours (WinUI 3): solid background, cards one step up
+// Windows 11's own colors (WinUI 3): solid background, cards one step up
 // with a hairline stroke.
 const WIN_DARK: Palette = Palette {
     dark: true,
@@ -688,7 +737,7 @@ const MAC_LIGHT: Palette = Palette {
     accent: "#007aff",
 };
 
-/// Colours are `&'static str`, so colours worked out at run time (Material's
+/// Colors are `&'static str`, so colors worked out at run time (Material's
 /// tonal surfaces) are kept once each; there are only a few per accent.
 fn intern(s: String) -> &'static str {
     static SEEN: std::sync::Mutex<BTreeSet<&'static str>> = std::sync::Mutex::new(BTreeSet::new());
@@ -701,9 +750,9 @@ fn intern(s: String) -> &'static str {
     leaked
 }
 
-/// The theme's colours as the style draws them. Material derives tonal
-/// surfaces from the accent; macOS uses Apple's greys. OLED, High contrast
-/// and Warm keep their own colours under every style.
+/// The theme's colors as the style draws them. Material derives tonal
+/// surfaces from the accent; macOS uses Apple's grays. OLED, High contrast
+/// and Warm keep their own colors under every style.
 pub fn styled_palette(base: &Palette, theme: &str, style: &str, accent: &str) -> Palette {
     match (style, theme) {
         ("liquid", "dark") => MAC_DARK,
@@ -715,11 +764,11 @@ pub fn styled_palette(base: &Palette, theme: &str, style: &str, accent: &str) ->
     }
 }
 
-// ------------------------------------------------- Material colour roles ---
+// ------------------------------------------------- Material color roles ---
 
-/// Colour roles as Material 3 names them. Under Material they come from
+/// Color roles as Material 3 names them. Under Material they come from
 /// the accent through tonal palettes; under the other styles they are
-/// mapped from the theme's own colours, so front ends can use them always.
+/// mapped from the theme's own colors, so front ends can use them always.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Roles {
     pub primary: String,
@@ -761,7 +810,7 @@ fn lab_f_inv(t: f64) -> f64 {
     if t3 > 216.0 / 24389.0 { t3 } else { (116.0 * t - 16.0) / (24389.0 / 27.0) }
 }
 
-/// (L*, chroma, hue in degrees) of a colour, in CIE LCh(ab).
+/// (L*, chroma, hue in degrees) of a color, in CIE LCh(ab).
 fn lch(hex: &str) -> (f64, f64, f64) {
     let Some((r, g, b)) = parse_hex(hex) else { return (50.0, 0.0, 0.0) };
     let (r, g, b) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
@@ -783,7 +832,7 @@ fn lab_to_hex(l: f64, a: f64, b: f64) -> Option<String> {
     Some(format!("#{:02x}{:02x}{:02x}", linear_to_srgb(r)?, linear_to_srgb(g)?, linear_to_srgb(bl)?))
 }
 
-/// The colour of `hue` and `chroma` at lightness `tone` (0-100), with the
+/// The color of `hue` and `chroma` at lightness `tone` (0-100), with the
 /// chroma lowered until it fits in sRGB. Material's tone is CIE L*, so this
 /// is close to its HCT palettes (HCT measures hue and chroma with CAM16;
 /// this uses CIE LCh, so strongly saturated hues can differ slightly).
@@ -801,7 +850,7 @@ pub fn tone(hue: f64, chroma: f64, tone: f64) -> String {
     }
 }
 
-/// Material 3's tonal scheme ("tonal spot") from one source colour.
+/// Material 3's tonal scheme ("tonal spot") from one source color.
 pub fn m3_scheme(source: &str, dark: bool) -> Roles {
     let (_, c, h) = lch(source);
     let p = |t: f64| tone(h, c.max(36.0) * 1.15, t); // primary palette
@@ -849,7 +898,7 @@ pub fn m3_scheme(source: &str, dark: bool) -> Roles {
     }
 }
 
-/// The app's colour slots filled from Material roles.
+/// The app's color slots filled from Material roles.
 fn m3_palette(r: Roles, base: &Palette) -> Palette {
     let i = |s: &str| intern(s.to_string());
     Palette {
@@ -874,7 +923,7 @@ fn m3_palette(r: Roles, base: &Palette) -> Palette {
     }
 }
 
-/// Roles for the styles that don't derive them: from the theme's colours.
+/// Roles for the styles that don't derive them: from the theme's colors.
 fn roles_from(p: &Palette, accent: &str, on_accent: &str) -> Roles {
     let tint = |t: f64| mix(p.bg, accent, t);
     Roles {
@@ -1411,7 +1460,7 @@ mod tests {
         let plain = look(&ui(json!({})), true);
         assert_eq!(plain.style.key, "default");
         assert_eq!(plain.palette, DARK);
-        // Material: tonal colours from the saved accent, roomier buttons.
+        // Material: tonal colors from the saved accent, roomier buttons.
         let m = look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true);
         assert_eq!(m.style.key, "material");
         assert_ne!(m.palette.bg, DARK.bg);
@@ -1432,13 +1481,24 @@ mod tests {
         assert!(migrate_style(&mut old));
         assert_eq!(style_key(&old), "liquid");
         assert!(!migrate_style(&mut old));
-        assert_eq!(look(&ui(json!({})), true).colour, "minimal");
-        assert_eq!(look(&ui(json!({"colour": "vibrant"})), true).colour, "vibrant");
-        assert_eq!(look(&ui(json!({"colour": "vibrant", "theme": "contrast"})), true).colour, "minimal");
-        assert_eq!(look(&ui(json!({"colour_tags": true})), true).colour, "custom");
-        assert_eq!(look(&ui(json!({"colour": "vibrant", "colour_tags": false})), true).colour, "custom");
-        assert!(look(&ui(json!({"colour_tags": true})), true).colour_use.tags);
-        assert_eq!(colour_preset(true).len(), COLOUR_ELEMENTS.len() + 1);
+        assert_eq!(look(&ui(json!({})), true).color, "minimal");
+        let v = look(&ui(json!({"color": "vibrant"})), true);
+        assert_eq!((v.color, v.color_use.status), ("vibrant", true));
+        assert_eq!(look(&ui(json!({"color": "vibrant", "theme": "contrast"})), true).color_use, ColorUse::default());
+        let c = look(&ui(json!({"color": "custom", "color_icons": true})), true);
+        assert_eq!((c.color, c.color_use.icons, c.color_use.status), ("custom", true, false));
+        // Flags count only under Custom.
+        assert!(!look(&ui(json!({"color_icons": true})), true).color_use.icons);
+        let pick = color_choose(&ui(json!({"color": "vibrant"})), "custom");
+        assert_eq!((pick["color"].as_str(), pick["color_header"].as_bool()), (Some("custom"), Some(true)));
+        assert!(color_choose(&ui(json!({"color": "vibrant"})), "minimal")["color"].is_null());
+        let mut old = ui(json!({"colour": "vibrant"}));
+        assert!(migrate_color(&mut old));
+        assert_eq!((color_mode(&old), old.contains_key("colour")), ("vibrant", false));
+        let mut old = ui(json!({"colour_tags": true, "colour_danger": true}));
+        assert!(migrate_color(&mut old));
+        assert_eq!(color_use(&old), ColorUse { controls: true, icons: false, status: true, header: false });
+        assert!(!migrate_color(&mut old));
         assert_eq!(tag_hue("Games"), tag_hue("games"));
         assert_ne!(tag_hue("games"), tag_hue("media"));
         let win = look(&ui(json!({"style": "redmond", "theme": "dark"})), true);
@@ -1446,7 +1506,7 @@ mod tests {
         assert_eq!(look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true).palette.bg, m.palette.bg);
         // No accent saved: the style's own.
         assert_eq!(look(&ui(json!({"style": "macos", "theme": "light"})), true).accent, "#007aff");
-        // Other themes keep their colours, but take the shapes.
+        // Other themes keep their colors, but take the shapes.
         let oled = look(&ui(json!({"style": "material", "theme": "oled"})), true);
         assert_eq!(oled.palette, OLED);
         assert!(oled.style.pill_buttons);
@@ -1538,7 +1598,7 @@ mod tests {
     }
 
     /// Tauri paints its first frame from CSS in index.html (before any
-    /// command can answer); this keeps those colours equal to the palettes.
+    /// command can answer); this keeps those colors equal to the palettes.
     #[test]
     fn tauri_css_matches_the_palettes() {
         let html = include_str!("../../app-tauri/ui/index.html");

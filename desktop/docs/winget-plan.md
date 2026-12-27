@@ -3,10 +3,10 @@
 Status: queued. Mike approved the scope on 2026-12-27. Nothing here runs yet. Until this
 work starts and Mike says live runs are OK, winget stays read-only on his PC.
 
-## 1. A catalogue seeded from WinUtil
+## 1. A catalog seeded from WinUtil
 
 Source: `config/applications.json` from https://github.com/ChrisTitusTech/winutil, under the
-MIT License (Copyright (c) 2022 CT Tech Group LLC). Ship its licence text and a credit line
+MIT License (Copyright (c) 2022 CT Tech Group LLC). Ship its license text and a credit line
 with the copy (in About › Credits and in a `THIRD-PARTY` file next to the data).
 
 The file has 242 apps, as of 2026-12. Each entry has:

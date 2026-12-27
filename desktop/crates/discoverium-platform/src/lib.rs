@@ -13,7 +13,7 @@ pub mod instance;
 /// "sha, date" of the build, plus "(with local changes)" (see build.rs).
 pub const BUILD: &str = env!("DISCOVERIUM_BUILD");
 
-/// Windows' Settings › Personalisation › Colours › "Transparency effects".
+/// Windows' Settings › Personalization › Colors › "Transparency effects".
 /// On when unknown; always off outside Windows (no glass there yet).
 pub fn windows_transparency() -> bool {
     #[cfg(windows)]

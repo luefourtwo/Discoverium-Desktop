@@ -437,7 +437,7 @@ mod tests {
     }
 
     /// The Authorization header must not follow a redirect to another host
-    /// (e.g. an asset host). Guards the reqwest behaviour `github_get` relies on.
+    /// (e.g. an asset host). Guards the reqwest behavior `github_get` relies on.
     #[tokio::test]
     async fn authorization_is_dropped_on_cross_host_redirects() {
         // GitHub/Codeberg style and GitLab style.

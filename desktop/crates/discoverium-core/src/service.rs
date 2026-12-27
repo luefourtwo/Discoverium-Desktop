@@ -115,6 +115,8 @@ impl Store {
         }
         // Style keys renamed in place (no schema change): "macos" is now "liquid".
         crate::view::migrate_style(&mut store.ui);
+        // The first builds' "colour" keys are now the "color" keys.
+        crate::view::migrate_color(&mut store.ui);
         store
     }
 

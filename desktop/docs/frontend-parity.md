@@ -42,7 +42,7 @@ toolkit limit noted below.
 | Settings | Update health: seven checks with upstream keys and choices, indicator, hide non-installed, Detected apps (Ignore all / Details / Ignore…), Ignored apps (Restore) | ✓ | ✓ | ✓ | ✓ |
 | Settings | Source-specific: three tokens (set badge, hidden input, Show/Hide, Save, Test for GitHub, Remove, How to create one, message), GitHub proxy | ✓ | ✓ | ✓ | ✓ |
 | Settings | Appearance: six themes with swatches (Follow Windows live), accent presets + picker + Reset, black/white text on accent, Compact | ✓ | ✓ | ✓ | ✓ |
-| Settings | About: text, build line, icon licence | ✓ | ✓ | ✓ | ✓ |
+| Settings | About: text, build line, icon license | ✓ | ✓ | ✓ | ✓ |
 | Sources | GitHub, GitLab, Codeberg URLs | ✓ | ✓ | ✓ | ✓ |
 | App | Second launch brings the window forward | ✓ | ✓ | ✓ | ✓ |
 | App | X quits (no tray icon); "Keep running in the tray" option: X hides, tray Open / Check for updates / Quit | ✓ | ✓ | ✓ | ✓ |
@@ -58,8 +58,8 @@ toolkit limit noted below.
   column widths; when the window is narrow the buttons column wraps first.
 - Text is Segoe UI from Windows' font folder (bold from Segoe UI Bold);
   egui's own fonts are the fallback, so it matches Tauri on Windows.
-- The accent picker is egui's colour popup, not the Windows one.
-- Hover highlight on rows is a flat colour; no CSS-style transitions.
+- The accent picker is egui's color popup, not the Windows one.
+- Hover highlight on rows is a flat color; no CSS-style transitions.
 
 **Slint**
 - The chip buttons' accessible names leave out the count ("Tracked", not
@@ -67,7 +67,7 @@ toolkit limit noted below.
 - While the Windows session is locked the default renderer draws nothing
   into screenshots; I checked it with the software renderer
   (SLINT_BACKEND=winit-software).
-- The accent picker is RGB/hex fields, not the Windows colour dialog.
+- The accent picker is RGB/hex fields, not the Windows color dialog.
 
 **iced**
 - No screen-reader / UI Automation support in iced 0.14: Narrator can't read
