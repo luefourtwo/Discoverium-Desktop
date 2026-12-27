@@ -148,13 +148,11 @@ component Button inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    pointer := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { keys.focus(); root.clicked(); }
-    }
+    // The FocusScope only handles keys: with focus-on-click it took the
+    // first press for itself, so a button needed two clicks.
     keys := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
                 if root.navigation {
@@ -165,6 +163,11 @@ component Button inherits Rectangle {
                 }
             return reject;
         }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.clicked(); }
     }
     if root.tip != "": Tooltip { text: @markdown("\{root.tip}"); }
 }
@@ -207,6 +210,7 @@ component CheckBox inherits Rectangle {
     }
     keys := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.toggle(); return accept; }
             return reject;
