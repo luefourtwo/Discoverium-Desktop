@@ -680,6 +680,9 @@
             <h3>Updates</h3>
           <h4>Versions</h4>
           <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> Show pre-releases (betas, release candidates) in version lists</label>
+          <h4>Window</h4>
+          <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> Keep running in the tray when the window is closed</label>
+          <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>
           </section>
           {/if}
           {#if settingsSection === "health"}

@@ -320,6 +320,14 @@ pub fn view(s: &State) -> Element<'_, Message> {
                 checkbox(s, ui_bool(s, "show_prereleases"))
                     .on_toggle(|on| Message::SetUi("show_prereleases", on.into()))
             ),
+            bold(shared::CLOSE_TO_TRAY_HEADING).size(15),
+            setting_row(
+                s,
+                shared::CLOSE_TO_TRAY_LABEL,
+                checkbox(s, shared::close_to_tray(&s.snap.ui))
+                    .on_toggle(|on| Message::SetUi(shared::CLOSE_TO_TRAY, on.into()))
+            ),
+            muted(s, shared::CLOSE_TO_TRAY_NOTE).size(12),
         ]
         .spacing(density.gap)
         .into(),

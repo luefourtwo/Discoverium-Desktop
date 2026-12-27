@@ -58,7 +58,10 @@ pub struct DiscoveriumApp {
     results_for: Option<(String, Os, u64)>,
     /// App in the detail panel.
     selected: Option<(String, Os)>,
+    /// Only while "Keep running in the tray" is on.
     tray: Option<Tray>,
+    /// Set by the tray's Quit, so that close isn't turned into hide.
+    quitting: bool,
     /// App icons by URL (uploaded once), and the Settings icons.
     textures: HashMap<String, egui::TextureHandle>,
     icons: Icons,
@@ -114,15 +117,6 @@ impl DiscoveriumApp {
         backend.set_launcher(discoverium_platform::files::launcher());
         backend.set_secret_store(discoverium_platform::secrets::store());
         let platform = backend.target().os;
-        let tray = discoverium_tray::create("Discoverium");
-        // Wake the UI every few seconds so tray clicks are seen while idle.
-        if tray.is_some() {
-            let ctx = cc.egui_ctx.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                ctx.request_repaint();
-            });
-        }
         let first = view::look(&Default::default(), true);
         DiscoveriumApp {
             backend,
@@ -133,7 +127,8 @@ impl DiscoveriumApp {
             results: Vec::new(),
             results_for: None,
             selected: None,
-            tray,
+            tray: None,
+            quitting: false,
             textures: HashMap::new(),
             icons: Icons::default(),
             sel_apps: HashSet::new(),
@@ -540,20 +535,40 @@ pub fn header_cell(ui: &mut egui::Ui, c: &Colors, w: f32, text: &str) {
 }
 
 impl eframe::App for DiscoveriumApp {
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = root.ctx().clone();
+    // Runs while the window is hidden too, so the tray keeps working.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let want = view::close_to_tray(&self.backend.snapshot().ui);
+        if want && self.tray.is_none() {
+            let c = ctx.clone();
+            self.tray = discoverium_tray::create("Discoverium", move || c.request_repaint());
+        } else if !want && self.tray.is_some() {
+            self.tray = None;
+        }
         if let Some(tray) = &self.tray {
             for action in tray.poll() {
                 match action {
                     TrayAction::Open => {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     }
                     TrayAction::Check => self.backend.check(None),
-                    TrayAction::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    TrayAction::Quit => {
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
             }
         }
+        // Closing quits, unless the tray setting is on: then it hides.
+        if self.tray.is_some() && !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
         let snap = self.backend.snapshot();
         // Look: the saved theme, "Follow Windows" tracking it live.
         let windows_dark = ctx.system_theme() != Some(egui::Theme::Light);

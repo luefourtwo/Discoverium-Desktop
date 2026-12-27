@@ -436,6 +436,50 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_groups(ModelRc::from(groups.clone()));
 
     // Rebuild models from the backend snapshot.
+    // Tray: only while "Keep running in the tray when closed" is on. Clicks
+    // are handled right away on the UI thread, so no polling timer.
+    let tray: Rc<RefCell<Option<discoverium_tray::Tray>>> = Rc::default();
+    let sync_tray = {
+        let tray = tray.clone();
+        let weak = ui.as_weak();
+        let b = backend.clone();
+        move |want: bool| {
+            let mut t = tray.borrow_mut();
+            if want && t.is_none() {
+                let (weak, b) = (weak.clone(), b.clone());
+                *t = discoverium_tray::create("Discoverium", move || {
+                    let (weak, b) = (weak.clone(), b.clone());
+                    let _ = slint::invoke_from_event_loop(move || {
+                        for action in discoverium_tray::pending() {
+                            match action {
+                                discoverium_tray::TrayAction::Open => {
+                                    if let Some(ui) = weak.upgrade() {
+                                        bring_forward(&ui);
+                                    }
+                                }
+                                discoverium_tray::TrayAction::Check => b.check(None),
+                                discoverium_tray::TrayAction::Quit => {
+                                    let _ = slint::quit_event_loop();
+                                }
+                            }
+                        }
+                    });
+                });
+            } else if !want && t.is_some() {
+                *t = None;
+            }
+        }
+    };
+    {
+        // Closing quits, unless the tray setting is on: then it hides.
+        let tray = tray.clone();
+        ui.window().on_close_requested(move || {
+            if tray.borrow().is_none() {
+                let _ = slint::quit_event_loop();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     let refresh = {
         let ui = ui.as_weak();
         let state = state.clone();
@@ -447,6 +491,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = ui.upgrade() else { return };
             let mut st = state.borrow_mut();
             let snap = st.backend.snapshot();
+            sync_tray(view::close_to_tray(&snap.ui));
             st.app_ids = snap.apps.iter().map(app_id).collect();
             let ids: HashSet<_> = st.app_ids.iter().cloned().collect();
             st.selected_apps.retain(|id| ids.contains(id));
@@ -1310,34 +1355,10 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
 
-    // Tray (Windows/macOS): poll menu clicks on a UI timer.
-    let tray = discoverium_tray::create("Discoverium");
-    let _timer = slint::Timer::default();
-    if let Some(tray) = tray {
-        let b = backend.clone();
-        let weak = ui.as_weak();
-        _timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(300),
-            move || {
-                for action in tray.poll() {
-                    match action {
-                        discoverium_tray::TrayAction::Open => {
-                            if let Some(ui) = weak.upgrade() {
-                                bring_forward(&ui);
-                            }
-                        }
-                        discoverium_tray::TrayAction::Check => b.check(None),
-                        discoverium_tray::TrayAction::Quit => {
-                            let _ = slint::quit_event_loop();
-                        }
-                    }
-                }
-            },
-        );
-    }
-
-    ui.run()
+    ui.show()?;
+    // Hiding the window (to the tray) must not end the event loop.
+    slint::run_event_loop_until_quit()?;
+    ui.hide()
 }
 
 fn bring_forward(ui: &MainWindow) {

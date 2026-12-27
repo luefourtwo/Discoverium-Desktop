@@ -185,8 +185,61 @@ fn view_info() -> ViewInfo {
 
 /// Saves look settings (a null value removes one).
 #[tauri::command]
-fn set_ui(b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
+fn set_ui(app: tauri::AppHandle, b: State<'_, Backend>, values: BTreeMap<String, serde_json::Value>) {
+    let tray = values.contains_key(view::CLOSE_TO_TRAY);
     b.set_ui(values);
+    if tray {
+        if let Err(e) = sync_tray(&app, &b) {
+            eprintln!("tray: {e}");
+        }
+    }
+}
+
+/// The tray icon, only while "Keep running in the tray when closed" is on.
+fn sync_tray(app: &tauri::AppHandle, backend: &Backend) -> tauri::Result<()> {
+    let want = view::close_to_tray(&backend.snapshot().ui);
+    let have = app.tray_by_id("main").is_some();
+    if !want && have {
+        app.remove_tray_by_id("main");
+    } else if want && !have {
+        let open = MenuItem::with_id(app, "open", "Open Discoverium", true, None::<&str>)?;
+        let check = MenuItem::with_id(app, "check", "Check for updates", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+        let sep = PredefinedMenuItem::separator(app)?;
+        let menu = Menu::with_items(app, &[&open, &check, &sep, &quit])?;
+        let b = backend.clone();
+        TrayIconBuilder::with_id("main")
+            .icon(app.default_window_icon().unwrap().clone())
+            .tooltip("Discoverium")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(|tray, ev| {
+                if let tauri::tray::TrayIconEvent::Click {
+                    button: tauri::tray::MouseButton::Left,
+                    button_state: tauri::tray::MouseButtonState::Up,
+                    ..
+                } = ev
+                {
+                    show_main(tray.app_handle());
+                }
+            })
+            .on_menu_event(move |app, ev| match ev.id.as_ref() {
+                "open" => show_main(app),
+                "check" => b.check(None),
+                "quit" => app.exit(0),
+                _ => {}
+            })
+            .build(app)?;
+    }
+    Ok(())
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 #[tauri::command]
@@ -469,30 +522,17 @@ fn main() {
             backend.set_on_change(move || {
                 let _ = handle.emit("changed", ());
             });
-
-            let open = MenuItem::with_id(app, "open", "Open Discoverium", true, None::<&str>)?;
-            let check = MenuItem::with_id(app, "check", "Check for updates", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &check, &sep, &quit])?;
-            let b = backend.clone();
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Discoverium")
-                .menu(&menu)
-                .on_menu_event(move |app, ev| match ev.id.as_ref() {
-                    "open" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
-                    "check" => b.check(None),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .build(app)?;
+            sync_tray(app.handle(), &backend)?;
             Ok(())
+        })
+        // Closing quits, unless the tray setting is on: then it hides.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.app_handle().tray_by_id("main").is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             log_ui_error,

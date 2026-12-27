@@ -153,6 +153,12 @@ impl DiscoveriumApp {
         if ui.checkbox(&mut on, "Show pre-releases (betas, release candidates) in version lists").changed() {
             self.set_ui("show_prereleases", Value::Bool(on));
         }
+        self.subheading(ui, view::CLOSE_TO_TRAY_HEADING);
+        let mut tray = view::close_to_tray(&snap.ui);
+        if ui.checkbox(&mut tray, view::CLOSE_TO_TRAY_LABEL).changed() {
+            self.set_ui(view::CLOSE_TO_TRAY, Value::Bool(tray));
+        }
+        ui.label(look::small_muted(&self.c, view::CLOSE_TO_TRAY_NOTE));
     }
 
     pub(crate) fn health_flagged<'a>(&self, snap: &'a Snapshot) -> Vec<&'a App> {

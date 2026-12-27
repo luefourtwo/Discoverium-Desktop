@@ -94,6 +94,8 @@ enum ManualField {
 #[derive(Clone)]
 enum Message {
     Tick,
+    /// The window's X: quits, or hides to the tray when that setting is on.
+    CloseRequested(iced::window::Id),
     TabSelected(Tab),
     PlatformSelected(Platform),
     QueryChanged(String),
@@ -273,7 +275,7 @@ fn boot(activate: Arc<AtomicBool>) -> State {
         group_editor: None,
         tag_editor: None,
         app_bulk_tag: String::new(),
-        tray: discoverium_tray::create("Discoverium"),
+        tray: None,
         activate,
         width: 1100.0,
         windows_dark,
@@ -320,6 +322,12 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
                 s.windows_dark = discoverium_platform::windows_dark();
                 s.last_theme_poll = Instant::now();
             }
+            let want = shared::close_to_tray(&s.snap.ui);
+            if want && s.tray.is_none() {
+                s.tray = discoverium_tray::create("Discoverium", || {});
+            } else if !want && s.tray.is_some() {
+                s.tray = None;
+            }
             if let Some(tray) = &s.tray {
                 for a in tray.poll() {
                     match a {
@@ -329,6 +337,13 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
                     }
                 }
             }
+        }
+        Message::CloseRequested(id) => {
+            return if s.tray.is_some() {
+                iced::window::set_mode(id, iced::window::Mode::Hidden)
+            } else {
+                iced::exit()
+            };
         }
         Message::TabSelected(t) => {
             reload_installed = t == Tab::Installed && s.tab != t;
@@ -804,7 +819,9 @@ fn update(s: &mut State, msg: Message) -> Task<Message> {
     if foreground {
         return iced::window::latest().then(|id| {
             id.map_or_else(Task::none, |id| {
-                iced::window::minimize(id, false).chain(iced::window::gain_focus(id))
+                iced::window::set_mode(id, iced::window::Mode::Windowed)
+                    .chain(iced::window::minimize(id, false))
+                    .chain(iced::window::gain_focus(id))
             })
         });
     }
@@ -1033,6 +1050,7 @@ fn subscription(_: &State) -> Subscription<Message> {
     Subscription::batch([
         iced::time::every(Duration::from_millis(150)).map(|_| Message::Tick),
         window::resize_events().map(|(_, size)| Message::Resize(size.width)),
+        window::close_requests().map(Message::CloseRequested),
         event::listen_with(|event, status, _| {
             use keyboard::key::Named;
             match (event, status) {
@@ -1070,5 +1088,6 @@ fn main() -> iced::Result {
             ..iced::Settings::default()
         })
         .window_size((1100.0, 720.0))
+        .exit_on_close_request(false)
         .run()
 }

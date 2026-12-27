@@ -644,6 +644,10 @@ export global SettingsData {
     in property <[HealthItem]> ignored;
     in property <string> health-intro;
     in property <bool> pre;
+    in property <bool> tray;
+    in property <string> tray-heading;
+    in property <string> tray-label;
+    in property <string> tray-note;
     in property <bool> compact;
     in property <string> theme;
     in property <[ThemeItem]> themes;
@@ -798,6 +802,13 @@ component SettingsPane inherits HorizontalLayout {
                     checked: SettingsData.pre;
                     toggled => { SettingsData.toggle("show_prereleases", self.checked); }
                 }
+                Heading { text: SettingsData.tray-heading; font-size: Style.font + 1px; }
+                CheckBox {
+                    text: SettingsData.tray-label;
+                    checked: SettingsData.tray;
+                    toggled => { SettingsData.toggle("close_to_tray", self.checked); }
+                }
+                Copy { text: SettingsData.tray-note; color: Style.muted; }
             }
             if SettingsData.section == 1: VerticalBox {
                 Copy { text: SettingsData.health-intro; color: Style.muted; }

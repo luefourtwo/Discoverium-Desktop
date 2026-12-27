@@ -125,6 +125,10 @@ pub(super) fn appearance(ui: &MainWindow, snap: &Snapshot, windows_dark: bool) {
 
 pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons: &IconCache) {
     let data = ui.global::<SettingsData>();
+    data.set_tray(view::close_to_tray(&snap.ui));
+    data.set_tray_heading(view::CLOSE_TO_TRAY_HEADING.into());
+    data.set_tray_label(view::CLOSE_TO_TRAY_LABEL.into());
+    data.set_tray_note(view::CLOSE_TO_TRAY_NOTE.into());
     data.set_pre(
         snap.ui
             .get("show_prereleases")

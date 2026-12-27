@@ -458,6 +458,18 @@ pub fn settings_section(ui: &BTreeMap<String, serde_json::Value>) -> &'static st
     SETTINGS_SECTIONS.iter().find(|s| s.key == saved).map_or("updates", |s| s.key)
 }
 
+/// Off by default: closing the window quits Discoverium and there is no
+/// tray icon. On: closing hides the window to the tray, whose menu opens
+/// it again, checks for updates or quits.
+pub const CLOSE_TO_TRAY: &str = "close_to_tray";
+pub const CLOSE_TO_TRAY_HEADING: &str = "Window";
+pub const CLOSE_TO_TRAY_LABEL: &str = "Keep running in the tray when the window is closed";
+pub const CLOSE_TO_TRAY_NOTE: &str = "Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.";
+
+pub fn close_to_tray(ui: &BTreeMap<String, serde_json::Value>) -> bool {
+    ui.get(CLOSE_TO_TRAY).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
 /// Narrower than this, the category pane shows icons only.
 pub const SETTINGS_NARROW_PX: f32 = 820.0;
 

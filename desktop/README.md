@@ -21,7 +21,7 @@ shows what changed upstream.
 
 The four prototypes share the same core and show the same three screens
 (apps list with update badges, Search with the platform selector, app
-detail) plus a tray icon (Windows/macOS). After one is picked, the others are
+detail) plus an optional tray icon (Windows/macOS). After one is picked, the others are
 deleted. If Tauri wins, round two tries React and plain TypeScript for its UI.
 
 ## Decisions so far
@@ -32,8 +32,13 @@ deleted. If Tauri wins, round two tries React and plain TypeScript for its UI.
 - Android-only sources (APKPure, F-Droid, ...) are only shown in Android mode.
 - Install: silent when the installer type supports it, else launch it.
 - Detect already-installed apps (Windows: registry Uninstall keys).
-- Update checks: tray by default; switchable to scheduled task, check on
-  open, or manual only.
+- Closing the window quits the app (decided 2026-12-27). No tray icon unless
+  Settings › Updates › "Keep running in the tray when the window is closed"
+  is turned on; then X hides the window to the tray (Open, Check for
+  updates, Quit).
+- Update checks (later, batch 2): check on start by default, like
+  upstream's checkOnStart; a scheduled task and tray mode are opt-in, as is
+  manual only. The old "tray by default" plan is dropped.
 - Architectures: x64 and arm64.
 
 ## Porting upstream changes (on request only)
