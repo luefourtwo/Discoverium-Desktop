@@ -14,8 +14,105 @@ fn icon(name: &str, color: &str) -> Image {
     Image::load_from_svg_data(view::icon_svg(name, color).as_bytes()).unwrap_or_default()
 }
 
-pub(super) fn appearance(ui: &MainWindow, snap: &Snapshot, windows_dark: bool) {
-    let look = view::look(&snap.ui, windows_dark);
+#[derive(Default)]
+pub(super) struct Backdrop {
+    #[cfg(windows)]
+    requested: std::cell::Cell<Option<bool>>,
+    #[cfg(windows)]
+    applied: std::cell::Cell<Option<(isize, bool, bool)>>,
+    #[cfg(windows)]
+    alpha_renderer: std::cell::OnceCell<bool>,
+}
+
+impl Backdrop {
+    pub(super) fn sync(&self, ui: &MainWindow) {
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            use slint::winit_030::WinitWindowAccessor;
+
+            let window = ui.window();
+            let style = ui.global::<Style>();
+            let requested = self.requested.get();
+            if requested.is_none() && self.applied.get().is_none() {
+                return;
+            }
+            let ready = window
+                .with_winit_window(|window| {
+                    let Ok(handle) = window.window_handle() else {
+                        return false;
+                    };
+                    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+                        return false;
+                    };
+                    let hwnd = handle.hwnd.get();
+                    let previous = self.applied.get();
+                    let Some(dark) = requested else {
+                        if previous.is_some_and(|(old, _, _)| old == hwnd) {
+                            discoverium_platform::clear_glass(hwnd);
+                            window.set_transparent(false);
+                        }
+                        self.applied.set(None);
+                        return false;
+                    };
+                    // The built-in software fallback rejects rendering notifications
+                    // and presents an RGB surface. Only use glass with FemtoVG.
+                    if !*self
+                        .alpha_renderer
+                        .get_or_init(|| ui.window().set_rendering_notifier(|_, _| {}).is_ok())
+                    {
+                        return false;
+                    }
+                    if let Some((old, old_dark, active)) = previous {
+                        if old == hwnd && old_dark == dark {
+                            return active;
+                        }
+                        if old == hwnd {
+                            discoverium_platform::clear_glass(hwnd);
+                        }
+                    }
+                    window.set_transparent(true);
+                    let active = discoverium_platform::apply_glass(hwnd, dark) != "none";
+                    if !active {
+                        window.set_transparent(false);
+                    }
+                    self.applied.set(Some((hwnd, dark, active)));
+                    active
+                })
+                .unwrap_or(false);
+            style.set_glass(ready);
+        }
+        #[cfg(not(windows))]
+        let _ = ui;
+    }
+}
+
+fn style_font(spec: view::StyleSpec) -> &'static str {
+    // Preserve the existing toolkit choice for Discoverium on other platforms.
+    if !cfg!(windows) && spec.key == "default" {
+        return "";
+    }
+    thread_local! {
+        static FONTS: RefCell<fontique::Collection> =
+            RefCell::new(fontique::Collection::new(fontique::CollectionOptions::default()));
+    }
+    FONTS.with(|fonts| {
+        let mut fonts = fonts.borrow_mut();
+        spec.fonts
+            .iter()
+            .copied()
+            .find(|name| fonts.family_by_name(name).is_some())
+            .unwrap_or_default()
+    })
+}
+
+pub(super) fn appearance(
+    ui: &MainWindow,
+    snap: &Snapshot,
+    (windows_dark, transparency): (bool, bool),
+    backdrop: &Backdrop,
+) {
+    let look = view::look_env(&snap.ui, windows_dark, transparency);
     let p = &look.palette;
     let d = &look.density;
     let style = ui.global::<Style>();
@@ -47,7 +144,28 @@ pub(super) fn appearance(ui: &MainWindow, snap: &Snapshot, windows_dark: bool) {
     style.set_main_y(d.main_pad_y);
     style.set_font(d.font);
     style.set_icon(d.icon);
+    let spec = look.style;
+    style.set_standard(spec.key == "default");
+    style.set_radius(spec.radius);
+    style.set_radius_card(spec.radius_card);
+    style.set_radius_chip(spec.radius_chip);
+    style.set_pill_buttons(spec.pill_buttons);
+    style.set_button_border(spec.button_border);
+    style.set_control_height(spec.control_height);
+    style.set_switches(spec.switches);
+    style.set_nav_pill(spec.nav_pill);
+    style.set_heading_weight(i32::from(spec.heading_weight));
+    style.set_shadow(spec.shadow);
+    style.set_chrome_alpha(spec.chrome_alpha);
+    style.set_hover_layer(spec.hover_layer);
+    ui.set_font_family(style_font(spec).into());
+    #[cfg(windows)]
+    backdrop
+        .requested
+        .set((spec.backdrop == "glass").then_some(p.dark));
+    backdrop.sync(ui);
     let data = ui.global::<SettingsData>();
+    data.set_style_key(spec.key.into());
     data.set_theme(
         view::THEMES
             .iter()
@@ -261,8 +379,18 @@ pub(super) fn wire(
     ]));
     data.set_token_messages(ModelRc::from(messages.clone()));
     ui.set_narrow_width(view::SETTINGS_NARROW_PX);
-    #[cfg(target_os = "windows")]
-    ui.set_font_family("Segoe UI".into());
+    data.set_style_heading(view::STYLE_HEADING.into());
+    data.set_style_note(view::STYLE_NOTE.into());
+    data.set_styles(model(
+        view::STYLES
+            .iter()
+            .map(|style| StyleItem {
+                key: style.key.into(),
+                name: style.name.into(),
+                note: style.note.into(),
+            })
+            .collect(),
+    ));
 
     let b = backend.clone();
     data.on_choose_section(move |i| {

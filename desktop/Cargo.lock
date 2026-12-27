@@ -263,6 +263,7 @@ dependencies = [
  "discoverium-tray",
  "eframe",
  "embed-manifest",
+ "raw-window-handle",
  "resvg",
  "serde_json",
 ]
@@ -276,6 +277,8 @@ dependencies = [
  "discoverium-tray",
  "embed-manifest",
  "iced",
+ "iced_graphics",
+ "raw-window-handle",
  "resvg",
  "serde_json",
 ]
@@ -289,6 +292,7 @@ dependencies = [
  "discoverium-tray",
  "embed-manifest",
  "fontique 0.12.0",
+ "raw-window-handle",
  "slint",
 ]
 

@@ -11,7 +11,7 @@ fn group_editor<'a>(s: &State, editor: &'a GroupEditor, can_save: bool) -> Eleme
             .width(135)
             .on_input(Message::GroupNameChanged)
             .on_submit_maybe(save.clone()),
-        button(s, text("Save").size(12)).on_press_maybe(save),
+        button(s, text(s, "Save").size(12)).on_press_maybe(save),
         chip(s, "Cancel".into(), false, Message::CancelGroup),
     ]
     .spacing(4)
@@ -42,6 +42,7 @@ fn groups_bar(s: &State) -> Element<'_, Message> {
             groups = groups.push(
                 row![
                     tip(
+                        s,
                         chip(
                             s,
                             format!("★ {}", g.name),
@@ -51,14 +52,16 @@ fn groups_bar(s: &State) -> Element<'_, Message> {
                         format!("{scope} of: {tags}")
                     ),
                     tip(
-                        button(s, "✎")
-                            .padding([2, 5])
+                        s,
+                        button(s, text(s, "✎"))
+                            .padding(control_padding(s, [2, 5], 14.0))
                             .on_press(Message::OpenGroupEditor(Some(g.name.clone()))),
                         "Rename"
                     ),
                     tip(
-                        button(s, "✕")
-                            .padding([2, 5])
+                        s,
+                        button(s, text(s, "✕"))
+                            .padding(control_padding(s, [2, 5], 14.0))
                             .on_press(Message::DeleteGroup(g.name.clone())),
                         "Delete group"
                     ),
@@ -88,25 +91,27 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
     let mut chips = row![].spacing(4).align_y(iced::Center);
     let p = &s.look.palette;
     let (fill, line, quiet) = (color(p.btn), color(p.border), color(p.muted));
+    let radius = s.look.style.radius_chip;
     for tag in &tags.tags {
         let auto = tags.is_auto(tag);
-        let label = text(tag.clone()).size(12).font(if auto {
+        let label = text(s, tag.clone()).size(12).font(if auto {
             iced::Font {
                 style: iced::font::Style::Italic,
-                ..look::FONT
+                ..s.font
             }
         } else {
-            look::FONT
+            s.font
         });
         let label = if auto { label.color(quiet) } else { label };
         chips = chips.push(
             container(
                 row![
-                    tip(label, if auto { "guessed" } else { "added by you" }),
+                    tip(s, label, if auto { "guessed" } else { "added by you" }),
                     tip(
-                        button(s, text("×").size(12).color(quiet))
-                            .padding([0, 3])
-                            .style(button_style::text)
+                        s,
+                        button(s, text(s, "×").size(12).color(quiet))
+                            .padding(control_padding(s, [0, 3], 12.0))
+                            .style(flat_button_skin(s))
                             .on_press(Message::RemoveTag(target.clone(), tag.clone())),
                         "Remove tag"
                     ),
@@ -118,7 +123,7 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
             .style(move |_| {
                 container::Style::default()
                     .background(fill)
-                    .border(border::rounded(10).width(1).color(line))
+                    .border(border::rounded(radius).width(1).color(line))
             }),
         );
     }
@@ -131,9 +136,9 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
                     .width(112)
                     .on_input(Message::TagChanged)
                     .on_submit_maybe(save.clone()),
-                button(s, "Add")
-                    .padding([3, 6])
-                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                button(s, text(s, "Add"))
+                    .padding(control_padding(s, [3, 6], 14.0))
+                    .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(save),
                 chip(s, "Cancel".into(), false, Message::CancelTag),
             ]
@@ -142,11 +147,12 @@ fn row_tags(s: &State, tags: &TagSet, target: TagTarget) -> Element<'static, Mes
         );
     } else {
         chips = chips.push(tip(
+            s,
             chip(s, "+".into(), false, Message::OpenTagEditor(target.clone())),
             "Add a tag",
         ));
     }
-    chips.push(tip(chip(s, "Guess tags".into(), false, Message::GuessTags(target)),
+    chips.push(tip(s, chip(s, "Guess tags".into(), false, Message::GuessTags(target)),
         "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed")).wrap().into()
 }
 
@@ -158,9 +164,9 @@ fn bulk_tag_bar<'a>(
 ) -> Element<'a, Message> {
     let can_edit = count > 0 && normalize(value).is_some();
     row![
-        text("Tags"),
+        text(s, "Tags"),
         text_input(s, "tag", value)
-            .size(12).padding([2, 8]).width(164)
+            .size(12).padding(control_padding(s, [2, 8], 12.0)).width(164)
             .on_input(move |v| Message::BulkTagChanged(installed, v)),
         mini(s, "Add tag to selected")
             .on_press_maybe(can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Add))),
@@ -168,7 +174,7 @@ fn bulk_tag_bar<'a>(
             can_edit.then_some(Message::BulkTags(installed, BulkTagAction::Remove))
         ),
         tip(
-            mini(s, "Guess tags for selected").on_press_maybe(
+            s, mini(s, "Guess tags for selected").on_press_maybe(
                 (count > 0).then_some(Message::BulkTags(installed, BulkTagAction::Guess)),
             ),
             if installed { "" } else { "Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed" },
@@ -221,13 +227,16 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let cell = s.look.density.cell_pad;
     let picked = s.selected.as_ref() == Some(&key);
     let accent = color(&s.look.accent_text);
-    let mut latest = row![text(if app.latest_version.is_empty() {
-        "…"
-    } else {
-        &app.latest_version
-    })
+    let mut latest = row![text(
+        s,
+        if app.latest_version.is_empty() {
+            "…"
+        } else {
+            &app.latest_version
+        }
+    )
     .size(s.look.density.font)
-    .wrapping(text::Wrapping::WordOrGlyph)
+    .wrapping(text_widget::Wrapping::WordOrGlyph)
     .color(if has_update(app) {
         accent
     } else {
@@ -241,13 +250,14 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let report = health::report_now(app, &s.snap.ui);
     if health::global_bool(&s.snap.ui, health::SHOW_INDICATOR) && report.has_issues() {
         latest = latest.push(tip(
+            s,
             button(
                 s,
-                text("health")
+                text(s, "health")
                     .size(11)
                     .color(color(s.look.palette.warn_text)),
             )
-            .padding([1, 5])
+            .padding(control_padding(s, [1, 5], 11.0))
             .on_press(Message::Settings("health")),
             format!(
                 "{}\n(click for Settings › Update health)",
@@ -256,11 +266,12 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         ));
     }
     let mut installed =
-        row![text(app.installed_version.as_deref().unwrap_or("—")).size(s.look.density.font)]
+        row![text(s, app.installed_version.as_deref().unwrap_or("—")).size(s.look.density.font)]
             .spacing(4)
             .align_y(iced::Center);
     if app.held {
         installed = installed.push(tip(
+            s,
             badge(s, "held", true),
             "Held at this version: updates are hidden until you release it",
         ));
@@ -268,6 +279,7 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let mut actions = row![
         action(s, "Check").on_press(Message::Check(key.0.clone(), key.1)),
         tip(
+            s,
             action(s, "Versions").on_press(Message::Versions(key.clone(), false)),
             "Pick a version to download, older ones included"
         ),
@@ -301,7 +313,7 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                 s.look.density.icon as u32
             ),
             column![
-                bold(&app.name).size(s.look.density.font),
+                bold(s, &app.name).size(s.look.density.font),
                 muted(s, &app.author),
                 tags
             ]
@@ -311,7 +323,7 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         .spacing(gap)
         .align_y(iced::Center)
         .width(columns.identity),
-        text(shared::os_label(app.platform))
+        text(s, shared::os_label(app.platform))
             .size(s.look.density.font)
             .width(columns.platform),
         installed.width(columns.installed).wrap(),
@@ -336,7 +348,11 @@ fn app_row<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
 
 fn action<'a>(s: &State, label: &'a str) -> iced::widget::Button<'a, Message> {
     let density = s.look.density;
-    button(s, text(label).size(density.font)).padding([density.btn_pad_y, density.btn_pad_x])
+    button(s, text(s, label).size(density.font)).padding(control_padding(
+        s,
+        [density.btn_pad_y, density.btn_pad_x],
+        density.font,
+    ))
 }
 
 fn app_selection_bar(s: &State) -> Element<'_, Message> {
@@ -346,11 +362,11 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
         return selection_box(
             s,
             row![
-                text(label),
-                button(s, "Remove")
-                    .style(button_skin(s, ButtonKind::Danger, 6.0))
+                text(s, label),
+                button(s, text(s, "Remove"))
+                    .style(button_skin(s, ButtonKind::Danger))
                     .on_press_maybe((count > 0).then_some(Message::RemoveSelected)),
-                button(s, "Cancel").on_press(Message::CancelRemoveSelected),
+                button(s, text(s, "Cancel")).on_press(Message::CancelRemoveSelected),
             ]
             .spacing(8)
             .align_y(iced::Center)
@@ -374,13 +390,14 @@ fn app_selection_bar(s: &State) -> Element<'_, Message> {
     .spacing(6)
     .align_y(iced::Center);
     let actions = row![
-        button(s, "Check selected").on_press_maybe((count > 0).then_some(Message::CheckSelected)),
-        button(s, text(format!("Update selected ({updates})")))
+        button(s, text(s, "Check selected"))
+            .on_press_maybe((count > 0).then_some(Message::CheckSelected)),
+        button(s, text(s, format!("Update selected ({updates})")))
             .on_press_maybe((updates > 0).then_some(Message::UpdateSelected)),
-        button(s, "Download selected")
+        button(s, text(s, "Download selected"))
             .on_press_maybe((count > 0).then_some(Message::DownloadSelected)),
-        button(s, "Remove selected")
-            .style(button_skin(s, ButtonKind::Danger, 6.0))
+        button(s, text(s, "Remove selected"))
+            .style(button_skin(s, ButtonKind::Danger))
             .on_press_maybe((count > 0).then_some(Message::ConfirmRemoveSelected)),
     ]
     .spacing(6)
@@ -431,6 +448,7 @@ fn selection_label(
         label.into()
     } else {
         tip(
+            s,
             label,
             if search {
                 "Hidden results stay selected, but Add selected only adds the ones shown"
@@ -482,8 +500,8 @@ pub(super) fn apps_tab(s: &State) -> Element<'_, Message> {
 
 pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
     let bar = row![
-        text("Platform"),
-        pick_list(PLATFORMS, Some(s.platform), Message::PlatformSelected),
+        text(s, "Platform"),
+        pick_list(s, PLATFORMS, Some(s.platform), Message::PlatformSelected),
         text_input(s, "Search apps…", &s.query).on_input(Message::QueryChanged),
         muted(s, format!("{} apps", s.results.len())),
     ]
@@ -498,17 +516,18 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
     ]
     .spacing(6)
     .align_y(iced::Center);
-    let actions = row![button(s, "Add selected")
-        .style(button_skin(s, ButtonKind::Primary, 6.0))
+    let actions = row![button(s, text(s, "Add selected"))
+        .style(button_skin(s, ButtonKind::Primary))
         .on_press_maybe((selected > 0).then_some(Message::AddSelected)),]
     .align_y(iced::Center);
     let selection = selection_box(s, selection_line(s, selection, actions));
     let items = shown_results(s).map(|(i, e)| {
         let tracked = s.backend.is_tracked(e, s.platform.0);
-        let mut title = row![bold(&e.name).size(16)].spacing(6);
+        let mut title = row![bold(s, &e.name).size(16)].spacing(6);
+        let skin = card_skin(s, 10.0);
         if e.verified {
             title = title.push(
-                text("✔ verified")
+                text(s, "✔ verified")
                     .size(12)
                     .color(color(&s.look.accent_text)),
             );
@@ -523,6 +542,7 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
         container(
             row![
                 tip(
+                    s,
                     checkbox(s, tracked || s.search_selection.contains(&e.name)).on_toggle_maybe(
                         (!tracked).then(|| {
                             let name = e.name.clone();
@@ -534,20 +554,20 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
                 app_icon(s, s.backend.entry_icon_url(e), &e.name, 48),
                 column![
                     title,
-                    text(e.author.clone().unwrap_or_default())
+                    text(s, e.author.clone().unwrap_or_default())
                         .size(12)
                         .color(color(s.look.palette.muted)),
-                    text(&e.description),
-                    text(e.categories.join(", "))
+                    text(s, &e.description),
+                    text(s, e.categories.join(", "))
                         .size(11)
                         .color(color(s.look.palette.muted)),
                 ]
                 .spacing(2)
                 .width(Fill),
                 if tracked {
-                    button(s, "Added")
+                    button(s, text(s, "Added"))
                 } else {
-                    button(s, "Add").on_press(Message::AddEntry(i))
+                    button(s, text(s, "Add")).on_press(Message::AddEntry(i))
                 },
             ]
             .spacing(10)
@@ -555,11 +575,7 @@ pub(super) fn search_tab(s: &State) -> Element<'_, Message> {
         )
         .padding(s.look.density.cell_pad + 4.0)
         .width(Fill)
-        .style(move |_| {
-            container::Style::default()
-                .background(bg)
-                .border(border::rounded(10).width(1).color(line))
-        })
+        .style(move |_| skin.background(bg).border(skin.border.width(1).color(line)))
     });
     let mut body = column![bar, tag_bar(s), show_bar(s)].spacing(s.look.density.gap);
     if !s.results.is_empty() && shown_results(s).next().is_none() {
@@ -606,9 +622,9 @@ fn repo_candidate<'a>(
     p: &InstalledRow,
     suggestion: &'a RepoSuggestion,
 ) -> Element<'a, Message> {
-    let mut heading = row![text(&suggestion.url)
+    let mut heading = row![text(s, &suggestion.url)
         .size(12)
-        .wrapping(text::Wrapping::WordOrGlyph)
+        .wrapping(text_widget::Wrapping::WordOrGlyph)
         .width(Fill),]
     .spacing(6)
     .align_y(iced::Center);
@@ -616,9 +632,14 @@ fn repo_candidate<'a>(
         heading = heading.push(badge(s, "likely official", false));
     }
     if !repo_is_tracked(p, &suggestion.url) {
-        heading = heading.push(button(s, text("Track").size(12)).padding([2, 6]).on_press(
-            Message::LinkInstalled(p.program.key.clone(), suggestion.url.clone()),
-        ));
+        heading = heading.push(
+            button(s, text(s, "Track").size(12))
+                .padding(control_padding(s, [2, 6], 12.0))
+                .on_press(Message::LinkInstalled(
+                    p.program.key.clone(),
+                    suggestion.url.clone(),
+                )),
+        );
     }
     let origin = shared::origin_text(suggestion.origin);
     let metadata = suggestion
@@ -626,15 +647,17 @@ fn repo_candidate<'a>(
         .map_or_else(|| origin.into(), |stars| format!("{origin} · ★ {stars}"));
     let mut info = column![
         heading,
-        text(metadata).size(12).color(color(s.look.palette.muted))
+        text(s, metadata)
+            .size(12)
+            .color(color(s.look.palette.muted))
     ]
     .spacing(2);
     if let Some(description) = &suggestion.description {
         info = info.push(
-            text(description)
+            text(s, description)
                 .size(12)
                 .color(color(s.look.palette.muted))
-                .wrapping(text::Wrapping::WordOrGlyph),
+                .wrapping(text_widget::Wrapping::WordOrGlyph),
         );
     }
     column![rule::horizontal(1), info].spacing(4).into()
@@ -648,22 +671,26 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
         repos = repos.push(
             row![
                 column![
-                    text(if link.picked {
-                        "Linked"
-                    } else {
-                        "Matched by name"
-                    })
+                    text(
+                        s,
+                        if link.picked {
+                            "Linked"
+                        } else {
+                            "Matched by name"
+                        }
+                    )
                     .size(12)
                     .color(color(&s.look.accent_text)),
-                    text(&link.url)
+                    text(s, &link.url)
                         .size(12)
-                        .wrapping(text::Wrapping::WordOrGlyph),
+                        .wrapping(text_widget::Wrapping::WordOrGlyph),
                 ]
                 .width(Fill),
                 tip(
-                    button(s, text("Remove").size(12))
-                        .padding([2, 6])
-                        .style(button_skin(s, ButtonKind::Danger, 6.0))
+                    s,
+                    button(s, text(s, "Remove").size(12))
+                        .padding(control_padding(s, [2, 6], 12.0))
+                        .style(button_skin(s, ButtonKind::Danger))
                         .on_press(Message::Remove(link.url.clone(), s.backend.target().os)),
                     "Stop tracking this repo",
                 ),
@@ -675,20 +702,23 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     if p.tracked.is_empty() {
         if let Some(best) = &p.suggestion {
             repos = repos.push(column![
-                text(&best.url)
+                text(s, &best.url)
                     .size(12)
-                    .wrapping(text::Wrapping::WordOrGlyph),
-                text(shared::origin_text(best.origin))
+                    .wrapping(text_widget::Wrapping::WordOrGlyph),
+                text(s, shared::origin_text(best.origin))
                     .size(12)
                     .color(color(s.look.palette.muted)),
             ]);
         } else {
             repos = repos.push(
-                text(if p.searched {
-                    "No repo found online"
-                } else {
-                    "No repo found"
-                })
+                text(
+                    s,
+                    if p.searched {
+                        "No repo found online"
+                    } else {
+                        "No repo found"
+                    },
+                )
                 .size(12)
                 .color(color(s.look.palette.muted)),
             );
@@ -697,11 +727,14 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     if open {
         if p.suggestions.is_empty() {
             repos = repos.push(
-                text(if p.searched {
-                    "No candidates."
-                } else {
-                    "No candidates yet: try Find repo."
-                })
+                text(
+                    s,
+                    if p.searched {
+                        "No candidates."
+                    } else {
+                        "No candidates yet: try Find repo."
+                    },
+                )
                 .size(12)
                 .color(color(s.look.palette.muted)),
             );
@@ -725,10 +758,10 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                     .size(12)
                     .on_input(Message::RepoUrlChanged)
                     .on_submit_maybe(link.clone()),
-                button(s, text("Link").size(12))
-                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                button(s, text(s, "Link").size(12))
+                    .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(link),
-                button(s, text("Cancel").size(12)).on_press(Message::CancelRepo),
+                button(s, text(s, "Cancel").size(12)).on_press(Message::CancelRepo),
             ]
             .spacing(4)
             .align_y(iced::Center),
@@ -742,8 +775,8 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     if let Some(best) = &p.suggestion {
         if best.likely_official && !repo_is_tracked(p, &best.url) {
             actions = actions.push(
-                button(s, text("Track official repo").size(12))
-                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                button(s, text(s, "Track official repo").size(12))
+                    .style(button_skin(s, ButtonKind::Primary))
                     .on_press(Message::LinkInstalled(key.clone(), best.url.clone())),
             );
         }
@@ -751,11 +784,14 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
     actions = actions.push(
         button(
             s,
-            text(if p.searched {
-                "Find again"
-            } else {
-                "Find repo"
-            })
+            text(
+                s,
+                if p.searched {
+                    "Find again"
+                } else {
+                    "Find repo"
+                },
+            )
             .size(12),
         )
         .on_press(Message::FindRepos(key.clone())),
@@ -766,22 +802,26 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
             if open { "Hide" } else { "Candidates" },
             p.suggestions.len()
         );
-        actions = actions
-            .push(button(s, text(label).size(12)).on_press(Message::ToggleCandidates(key.clone())));
+        actions = actions.push(
+            button(s, text(s, label).size(12)).on_press(Message::ToggleCandidates(key.clone())),
+        );
     }
     let edit_label = if p.tracked.is_empty() {
         "Use another repo"
     } else {
         "Add another repo"
     };
-    actions =
-        actions.push(button(s, text(edit_label).size(12)).on_press(Message::EditRepo(key.clone())));
+    actions = actions
+        .push(button(s, text(s, edit_label).size(12)).on_press(Message::EditRepo(key.clone())));
     if p.manual {
         actions = actions
-            .push(button(s, text("Edit").size(12)).on_press(Message::OpenManual(Some(key.clone()))))
             .push(
-                button(s, text("Remove program").size(12))
-                    .style(button_skin(s, ButtonKind::Danger, 6.0))
+                button(s, text(s, "Edit").size(12))
+                    .on_press(Message::OpenManual(Some(key.clone()))),
+            )
+            .push(
+                button(s, text(s, "Remove program").size(12))
+                    .style(button_skin(s, ButtonKind::Danger))
                     .on_press(Message::RemoveManual(key.clone())),
             );
     }
@@ -792,10 +832,10 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
         .or_else(|| p.suggestion.as_ref().map(|best| best.url.as_str()));
     let icon_url = repo.and_then(|url| s.backend.repo_icon_url(url));
     let mut identity = column![
-        bold(&p.program.name)
+        bold(s, &p.program.name)
             .size(s.look.density.font)
-            .wrapping(text::Wrapping::WordOrGlyph),
-        text(p.program.publisher.as_deref().unwrap_or_default())
+            .wrapping(text_widget::Wrapping::WordOrGlyph),
+        text(s, p.program.publisher.as_deref().unwrap_or_default())
             .size(12)
             .color(color(s.look.palette.muted)),
     ]
@@ -818,9 +858,9 @@ fn installed_row<'a>(s: &'a State, p: &'a InstalledRow) -> Element<'a, Message> 
                 .width(PROGRAM_CHECKBOX_WIDTH)
                 .on_toggle(|checked| Message::ProgramToggled(key.clone(), checked)),
             program,
-            text(p.program.version.as_deref().unwrap_or("—"))
+            text(s, p.program.version.as_deref().unwrap_or("—"))
                 .size(13)
-                .wrapping(text::Wrapping::WordOrGlyph)
+                .wrapping(text_widget::Wrapping::WordOrGlyph)
                 .width(VERSION_WIDTH),
             repos,
             actions.wrap().align_x(iced::Right),
@@ -842,8 +882,8 @@ fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> 
                 text_input(s, "Path to the .exe or folder", &editor.path)
                     .on_input(|v| Message::ManualChanged(ManualField::Path, v))
                     .on_submit_maybe(save.clone()),
-                button(s, "Pick .exe…").on_press(Message::PickManualPath(true)),
-                button(s, "Pick folder…").on_press(Message::PickManualPath(false)),
+                button(s, text(s, "Pick .exe…")).on_press(Message::PickManualPath(true)),
+                button(s, text(s, "Pick folder…")).on_press(Message::PickManualPath(false)),
             ]
             .spacing(s.look.density.gap),
             row![
@@ -861,17 +901,17 @@ fn manual_form<'a>(s: &State, editor: &'a ManualEditor) -> Element<'a, Message> 
             ]
             .spacing(s.look.density.gap),
             row![
-                button(s, if editing { "Save" } else { "Add" })
-                    .style(button_skin(s, ButtonKind::Primary, 6.0))
+                button(s, text(s, if editing { "Save" } else { "Add" }))
+                    .style(button_skin(s, ButtonKind::Primary))
                     .on_press_maybe(save),
-                button(s, "Cancel").on_press(Message::CancelManual),
+                button(s, text(s, "Cancel")).on_press(Message::CancelManual),
             ]
             .spacing(8),
         ]
         .spacing(8),
     )
     .padding(8)
-    .style(container::rounded_box)
+    .style(box_skin(s))
     .into()
 }
 
@@ -880,9 +920,9 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
     let shown = shown_programs(s);
     let count = shown.clone().count();
     let find: Element<_> = match s.snap.finding {
-        Some((done, total)) => button(s, text(format!("Stop finding ({done}/{total})")))
-            .style(button_skin(s, ButtonKind::Danger, 6.0)).on_press(Message::StopFinding).into(),
-        None => tip(button(s, "Find repos for all").on_press(Message::FindReposAll),
+        Some((done, total)) => button(s, text(s, format!("Stop finding ({done}/{total})")))
+            .style(button_skin(s, ButtonKind::Danger)).on_press(Message::StopFinding).into(),
+        None => tip(s, button(s, text(s, "Find repos for all")).on_press(Message::FindReposAll),
             "Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)"),
     };
     let toolbar =
@@ -892,7 +932,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
         text_input(s, "Filter installed programs…", &s.installed.query)
             .on_input(Message::InstalledQueryChanged),
         muted(s, format!("{count} programs")),
-        tip(action(s, "+ Add program").on_press(Message::OpenManual(None)),
+        tip(s, action(s, "+ Add program").on_press(Message::OpenManual(None)),
             "Add a program the scan missed (portable apps, programs without an uninstall entry)"),
     ]
         .spacing(gap)
@@ -909,13 +949,13 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
     .spacing(6)
     .align_y(iced::Center);
     let find_actions = row![
-        tip(button(s, "Find repo for selected")
+        tip(s, button(s, text(s, "Find repo for selected"))
             .on_press_maybe((selected > 0 && s.snap.finding.is_none()).then_some(Message::FindSelected)),
             "Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above."),
-        tip(checkbox(s, s.installed.include_all).label("Include all").on_toggle(Message::IncludeAll),
+        tip(s, checkbox(s, s.installed.include_all).label("Include all").on_toggle(Message::IncludeAll),
             "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"),
     ].spacing(6).align_y(iced::Center);
-    let track = tip(button(s, "Track official repo for selected")
+    let track = tip(s, button(s, text(s, "Track official repo for selected"))
             .on_press_maybe((selected > 0).then_some(Message::TrackSelected)),
             "Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped");
     let selection = selection_box(
@@ -936,7 +976,7 @@ pub(super) fn installed_tab(s: &State) -> Element<'_, Message> {
         };
         body = body.push(panel(
             s,
-            column![bold(title), manual_form(s, editor)].spacing(gap),
+            column![bold(s, title), manual_form(s, editor)].spacing(gap),
             false,
         ));
     }

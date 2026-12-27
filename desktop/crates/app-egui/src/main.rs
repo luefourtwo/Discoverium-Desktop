@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod glass;
 mod lists;
 mod look;
 mod settings;
@@ -102,13 +103,13 @@ pub struct DiscoveriumApp {
     proxy_draft: Option<String>,
     /// Row heights from the last frame, so cells can be centred.
     row_h: HashMap<String, f32>,
-    look: Option<Look>,
+    look: Look,
+    glass: glass::Glass,
     c: Colors,
 }
 
 impl DiscoveriumApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        look::install_fonts(&cc.egui_ctx);
         let backend = Backend::new(Store::default_path());
         let ctx = cc.egui_ctx.clone();
         backend.set_on_change(move || ctx.request_repaint());
@@ -117,7 +118,9 @@ impl DiscoveriumApp {
         backend.set_launcher(discoverium_platform::files::launcher());
         backend.set_secret_store(discoverium_platform::secrets::store());
         let platform = backend.target().os;
-        let first = view::look(&Default::default(), true);
+        let first = current_look(&cc.egui_ctx, &backend.snapshot());
+        look::install_fonts(&cc.egui_ctx, first.style);
+        look::apply(&cc.egui_ctx, &first);
         DiscoveriumApp {
             backend,
             tab: Tab::Apps,
@@ -161,13 +164,18 @@ impl DiscoveriumApp {
             proxy_draft: None,
             row_h: HashMap::new(),
             c: Colors::of(&first),
-            look: None,
+            look: first,
+            glass: glass::Glass::new(cc),
         }
     }
 
     /// Saves one look/UI setting (`Null` removes it).
     fn set_ui(&self, key: &str, value: serde_json::Value) {
         self.backend.set_ui([(key.to_string(), value)].into_iter().collect());
+    }
+
+    fn content_fill(&self, color: egui::Color32) -> egui::Color32 {
+        if self.glass.active() { color.gamma_multiply(0.92) } else { color }
     }
 
     fn go_settings(&mut self, section: &str) {
@@ -405,9 +413,10 @@ impl DiscoveriumApp {
                 ui.spacing_mut().item_spacing.x = gap;
                 if (name.rect.center().y - x.rect.center().y).abs() < 8.0 {
                     let r = name.rect.union(x.rect);
-                    let r = egui::Rect::from_min_max(egui::pos2(r.left() - 7.0, r.center().y - 9.0), egui::pos2(r.right() + 1.0, r.center().y + 9.0));
-                    ui.painter().set(bg, egui::Shape::rect_filled(r, 10.0, c.btn));
-                    ui.painter().add(egui::Shape::rect_stroke(r, 10.0, egui::Stroke::new(1.0, c.border), egui::StrokeKind::Inside));
+                    let half_height = if c.style.key == "default" { 9.0 } else { r.height().max(18.0) / 2.0 };
+                    let r = egui::Rect::from_min_max(egui::pos2(r.left() - 7.0, r.center().y - half_height), egui::pos2(r.right() + 1.0, r.center().y + half_height));
+                    ui.painter().set(bg, egui::Shape::rect_filled(r, c.style.radius_chip, c.btn));
+                    ui.painter().add(egui::Shape::rect_stroke(r, c.style.radius_chip, egui::Stroke::new(1.0, c.border), egui::StrokeKind::Inside));
                 }
             }
             if self.tag_input_for.as_deref() == Some(row) {
@@ -530,14 +539,33 @@ pub fn wrap_cell(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::
 pub fn header_cell(ui: &mut egui::Ui, c: &Colors, w: f32, text: &str) {
     ui.allocate_ui_with_layout(egui::vec2(w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(w);
-        ui.label(look::bold(text).color(c.muted).size(13.0));
+        ui.label(look::heading(c, text).color(c.muted).size(13.0));
     });
+}
+
+fn current_look(ctx: &egui::Context, snap: &Snapshot) -> Look {
+    let windows_dark = ctx.system_theme() != Some(egui::Theme::Light);
+    view::look_env(&snap.ui, windows_dark, discoverium_platform::windows_transparency())
 }
 
 impl eframe::App for DiscoveriumApp {
     // Runs while the window is hidden too, so the tray keeps working.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let want = view::close_to_tray(&self.backend.snapshot().ui);
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let snap = self.backend.snapshot();
+        let lk = current_look(ctx, &snap);
+        if self.look != lk {
+            if self.look.style.fonts != lk.style.fonts {
+                look::install_fonts(ctx, lk.style);
+                ctx.request_repaint();
+            }
+            look::apply(ctx, &lk);
+            self.c = Colors::of(&lk);
+            self.look = lk;
+        }
+        self.glass.sync(ctx, frame, &self.look);
+        // Changes to Windows Transparency effects may arrive without input.
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let want = view::close_to_tray(&snap.ui);
         if want && self.tray.is_none() {
             let c = ctx.clone();
             self.tray = discoverium_tray::create("Discoverium", move || c.request_repaint());
@@ -567,25 +595,30 @@ impl eframe::App for DiscoveriumApp {
         }
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = root.ctx().clone();
-        let snap = self.backend.snapshot();
-        // Look: the saved theme, "Follow Windows" tracking it live.
-        let windows_dark = ctx.system_theme() != Some(egui::Theme::Light);
-        let lk = view::look(&snap.ui, windows_dark);
-        if self.look.as_ref() != Some(&lk) {
-            look::apply(&ctx, &lk);
-            self.c = Colors::of(&lk);
-            self.look = Some(lk);
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.glass.active() {
+            [0.0; 4]
+        } else if self.c.style.chrome_alpha < 1.0 {
+            self.c.bg.to_normalized_gamma_f32()
+        } else {
+            let [r, g, b, _] = egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
+            [r, g, b, 1.0]
         }
+    }
+
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // eframe creates the root UI before calling logic.
+        root.reset_style();
+        let snap = self.backend.snapshot();
         let c = self.c.clone();
-        let d = self.look.as_ref().map(|l| l.density).unwrap_or(view::NORMAL);
+        let d = self.look.density;
+        let toolbar = if c.style.key == "default" { c.bg } else { c.chrome() };
         egui::Panel::top("tabs")
-            .frame(egui::Frame::new().fill(c.bg).inner_margin(egui::Margin::symmetric(16, 10)).stroke(egui::Stroke::new(1.0, c.line_strong)))
+            .frame(c.card(0.0).fill(toolbar).inner_margin(egui::Margin::symmetric(16, 10)).stroke(egui::Stroke::new(1.0, c.line_strong)))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    ui.label(look::bold("Discoverium").size(20.0).color(c.heading));
+                    ui.label(look::heading(&c, "Discoverium").size(20.0).color(c.heading));
                     ui.add_space(8.0);
                     let tabs = [(Tab::Apps, format!("Apps ({})", snap.apps.len())), (Tab::Search, "Search".into()), (Tab::Installed, "Installed".into())];
                     for (t, label) in tabs {
@@ -595,16 +628,20 @@ impl eframe::App for DiscoveriumApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let gear = egui::Button::new(RichText::new("⚙").size(18.0).color(if self.tab == Tab::Settings { c.on_accent } else { c.text }));
-                        let gear = if self.tab == Tab::Settings { gear.fill(c.accent) } else { gear };
+                        let gear = if self.tab == Tab::Settings {
+                            look::filled(ui, &c, true, gear, c.accent, c.on_accent)
+                        } else {
+                            ui.add(gear)
+                        };
                         // Settings always opens at the top (Updates).
-                        if ui.add(gear).on_hover_text("Settings").clicked() && self.tab != Tab::Settings {
+                        if gear.on_hover_text("Settings").clicked() && self.tab != Tab::Settings {
                             self.go_settings("updates");
                         }
                     });
                 });
             });
         egui::Panel::bottom("status")
-            .frame(egui::Frame::new().fill(c.bg).inner_margin(egui::Margin::symmetric(16, 6)).stroke(egui::Stroke::new(1.0, c.line_strong)))
+            .frame(c.card(0.0).fill(self.content_fill(c.bg)).inner_margin(egui::Margin::symmetric(16, 6)).stroke(egui::Stroke::new(1.0, c.line_strong)))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -619,7 +656,17 @@ impl eframe::App for DiscoveriumApp {
             self.detail_panel(root, &snap, &app);
         }
         let margin = egui::Margin::symmetric(d.main_pad_x as i8, d.main_pad_y as i8);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(c.bg).inner_margin(margin)).show(root, |ui| {
+        let main_fill = if self.tab == Tab::Settings && c.style.chrome_alpha < 1.0 {
+            egui::Color32::TRANSPARENT
+        } else {
+            self.content_fill(c.bg)
+        };
+        let main_frame = if main_fill == egui::Color32::TRANSPARENT {
+            egui::Frame::new()
+        } else {
+            c.card(0.0).fill(main_fill)
+        };
+        egui::CentralPanel::default().frame(main_frame.inner_margin(margin)).show(root, |ui| {
             // A child that is not allocated in the panel, so a wide row can't
             // make the panel (which remembers its size) wider than the window.
             let rect = ui.available_rect_before_wrap();
@@ -653,7 +700,7 @@ fn main() -> eframe::Result {
         });
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Discoverium (egui)").with_inner_size([1100.0, 720.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Discoverium (egui)").with_inner_size([1100.0, 720.0]).with_transparent(cfg!(windows)),
         ..Default::default()
     };
     let result = eframe::run_native(

@@ -1,4 +1,4 @@
 slint::slint! {
     #[edition = "1.19"]
-    export { Style, Choice, AppSelection, AppAction, ProgramSelection, ProgramAction, TagAction, FilterAction, TagChip, FilterChip, GroupChip, AppRow, EntryRow, VersionItem, DetailData, Detail, LinkedRepo, CandidateRepo, ProgramRow, SectionItem, ThemeItem, AccentItem, TokenItem, HealthItem, SettingsData, MainWindow } from "src/app.slint";
+    export { Style, Choice, AppSelection, AppAction, ProgramSelection, ProgramAction, TagAction, FilterAction, TagChip, FilterChip, GroupChip, AppRow, EntryRow, VersionItem, DetailData, Detail, LinkedRepo, CandidateRepo, ProgramRow, SectionItem, StyleItem, ThemeItem, AccentItem, TokenItem, HealthItem, SettingsData, MainWindow } from "src/app.slint";
 }

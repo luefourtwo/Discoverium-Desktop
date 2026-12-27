@@ -13,9 +13,12 @@ path = "src/main.rs"
 discoverium-core = { path = "../discoverium-core" }
 discoverium-platform = { path = "../discoverium-platform" }
 discoverium-tray = { path = "../discoverium-tray" }
-eframe = "0.38"
+eframe = { version = "0.38", features = ["experimental"] }
 resvg = "0.49"
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 
 [build-dependencies]
 embed-manifest = "1.4"

@@ -278,10 +278,9 @@ impl DiscoveriumApp {
             for &i in &shown {
                 let entry = &results[i];
                 let picked_now = self.sel_entries.contains(&entry.name);
-                let frame = egui::Frame::new()
+                let frame = c.card(8.0)
                     .fill(if picked_now { look::blend(c.accent, c.surface, 0.12) } else { c.surface })
                     .stroke(egui::Stroke::new(1.0, if picked_now { c.accent } else { c.line }))
-                    .corner_radius(8)
                     .inner_margin(egui::Margin::same(10));
                 frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -304,7 +303,7 @@ impl DiscoveriumApp {
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                             ui.horizontal(|ui| {
                                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                ui.label(look::bold(&entry.name));
+                                ui.label(look::heading(&c, &entry.name));
                                 if entry.verified {
                                     ui.label(RichText::new("✔ verified").color(c.accent_text));
                                 }
@@ -597,7 +596,7 @@ impl DiscoveriumApp {
         let editing = !m.key.is_empty();
         let mut close = false;
         look::form_box(ui, &c, |ui| {
-            ui.label(look::bold(if editing { "Edit program" } else { "Add a program the scan missed" }));
+            ui.label(look::heading(&c, if editing { "Edit program" } else { "Add a program the scan missed" }));
             let mut path = m.path.clone().unwrap_or_default();
             let mut picked = None;
             ui.horizontal(|ui| {

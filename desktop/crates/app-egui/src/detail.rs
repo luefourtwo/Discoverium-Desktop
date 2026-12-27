@@ -30,13 +30,13 @@ impl DiscoveriumApp {
         egui::Panel::right("detail")
             .min_size(340.0)
             .default_size(380.0)
-            .frame(egui::Frame::new().fill(c.surface).inner_margin(egui::Margin::same(14)).stroke(egui::Stroke::new(1.0, c.line)))
+            .frame(c.card(0.0).fill(self.content_fill(c.surface)).inner_margin(egui::Margin::same(14)).stroke(egui::Stroke::new(1.0, c.line)))
             .show(root, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let url = self.backend.repo_icon_url(&app.url);
                         self.icon(ui, url, &app.name, 64.0);
-                        ui.label(look::bold(&app.name).size(20.0).color(c.heading));
+                        ui.label(look::heading(&c, &app.name).size(20.0).color(c.heading));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(egui::Button::new(RichText::new("✕").color(c.muted)).frame(false)).clicked() {
                                 self.selected = None;
@@ -95,7 +95,7 @@ impl DiscoveriumApp {
                         look::form_box(ui, &c, |ui| {
                             let file = dl.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(look::bold(format!("Downloaded {}", dl.version)));
+                                ui.label(look::heading(&c, format!("Downloaded {}", dl.version)));
                                 ui.label(format!(": {file}"));
                             });
                             ui.label(look::small_muted(&c, view::checksum_text(dl.verified)));
@@ -128,8 +128,8 @@ impl DiscoveriumApp {
                     if self.versions_open {
                         self.versions(ui, snap, app);
                     } else {
-                        ui.label(look::bold("Changelog").size(16.0).color(c.heading));
-                        egui::Frame::new().fill(c.raised).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui.label(look::heading(&c, "Changelog").size(16.0).color(c.heading));
+                        c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(RichText::new(app.changelog.as_deref().unwrap_or("—")).monospace().size(12.0));
                         });
@@ -145,7 +145,7 @@ impl DiscoveriumApp {
             let mut go = false;
             look::warn_box(ui, &c, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(look::bold("Update health"));
+                    ui.label(look::heading(&c, "Update health"));
                     if look::link(ui, &c, "Open in Settings").clicked() {
                         go = true;
                     }
@@ -202,7 +202,7 @@ impl DiscoveriumApp {
         let key = app_key(&app.url, app.platform);
         let vl = snap.versions.get(&key);
         let pre = snap.ui.get("show_prereleases").and_then(|v| v.as_bool()).unwrap_or(false);
-        ui.label(look::bold("Versions").size(16.0).color(c.heading));
+        ui.label(look::heading(&c, "Versions").size(16.0).color(c.heading));
         if let Some(v) = self.confirm_version.clone() {
             look::warn_box(ui, &c, |ui| {
                 ui.label(look::bold(format!("Going back from {} to {v}.", app.installed_version.as_deref().unwrap_or(""))));
@@ -225,7 +225,7 @@ impl DiscoveriumApp {
         let items: Vec<_> = vl.map(|v| v.items.iter().filter(|x| pre || !x.prerelease || x.installed).collect()).unwrap_or_default();
         for v in &items {
             let off = v.asset.is_none();
-            egui::Frame::new().stroke(egui::Stroke::new(1.0, c.line)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+            c.card(6.0).fill(if c.style.key == "default" { egui::Color32::TRANSPARENT } else { c.surface }).stroke(egui::Stroke::new(1.0, c.line)).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if off {
                     ui.multiply_opacity(0.6);
@@ -273,7 +273,7 @@ impl DiscoveriumApp {
                     });
                 });
                 if self.open_notes.as_deref() == Some(v.version.as_str()) {
-                    egui::Frame::new().fill(c.raised).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    c.card(6.0).fill(c.raised).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(v.notes.as_deref().filter(|n| !n.is_empty()).unwrap_or("No release notes.")).monospace().size(12.0));
                     });

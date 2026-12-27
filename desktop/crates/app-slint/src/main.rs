@@ -403,7 +403,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = weak.upgrade_in_event_loop(|ui| bring_forward(&ui));
         });
     }
-    let windows_dark = Rc::new(std::cell::Cell::new(discoverium_platform::windows_dark()));
+    let windows_appearance = || {
+        (discoverium_platform::windows_dark(), discoverium_platform::windows_transparency())
+    };
+    let appearance = Rc::new(std::cell::Cell::new(windows_appearance()));
+    let backdrop = Rc::new(settings::Backdrop::default());
     let platform = backend.target().os;
     ui.set_platform_index(PLATFORMS.iter().position(|p| *p == platform).unwrap_or(0) as i32);
     let state = Rc::new(RefCell::new(State {
@@ -486,7 +490,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let apps_model = apps_model.clone();
         let installed = installed.clone();
         let icons = icons.clone();
-        let windows_dark = windows_dark.clone();
+        let appearance = appearance.clone();
+        let backdrop = backdrop.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
             let mut st = state.borrow_mut();
@@ -500,7 +505,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .repo_icon_url(url)
                     .and_then(|url| load_icon(&st.backend, &icons, &url))
             };
-            settings::appearance(&ui, &snap, windows_dark.get());
+            settings::appearance(&ui, &snap, appearance.get(), &backdrop);
             settings::refresh(&ui, &snap, &st.backend, &icons);
             let filter = &st.library_filter;
             let reports = snap
@@ -1342,20 +1347,28 @@ fn main() -> Result<(), slint::PlatformError> {
     let theme_timer = slint::Timer::default();
     let weak = ui.as_weak();
     let b = backend.clone();
+    let initial_backdrop = backdrop.clone();
     theme_timer.start(
         slint::TimerMode::Repeated,
         std::time::Duration::from_secs(2),
         move || {
-            let dark = discoverium_platform::windows_dark();
-            if windows_dark.replace(dark) != dark {
-                if let Some(ui) = weak.upgrade() {
-                    settings::appearance(&ui, &b.snapshot(), dark);
-                }
+            let Some(ui) = weak.upgrade() else { return };
+            let current = windows_appearance();
+            if appearance.replace(current) != current {
+                settings::appearance(&ui, &b.snapshot(), current, &backdrop);
+            } else {
+                backdrop.sync(&ui);
             }
         },
     );
 
     ui.show()?;
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            initial_backdrop.sync(&ui);
+        }
+    });
     // Hiding the window (to the tray) must not end the event loop.
     slint::run_event_loop_until_quit()?;
     ui.hide()

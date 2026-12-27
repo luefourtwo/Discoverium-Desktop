@@ -23,6 +23,7 @@ impl DiscoveriumApp {
         let pane_w = if collapsed { 52.0 } else { 210.0 };
         ui.horizontal_top(|ui| {
             // Left pane.
+            let sidebar = ui.painter().add(egui::Shape::Noop);
             let pane = ui.allocate_ui_with_layout(egui::vec2(pane_w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(pane_w);
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -75,10 +76,24 @@ impl DiscoveriumApp {
                     self.set_ui("settings_collapsed", if on { Value::Null } else { Value::Bool(true) });
                 }
             });
+            if c.style.key != "default" {
+                let rect = pane.response.rect.expand(2.0);
+                let frame = c.card(0.0).fill(c.chrome());
+                ui.painter().set(sidebar, egui::Shape::Vec(vec![
+                    frame.shadow.as_shape(rect, frame.corner_radius).into(),
+                    egui::Shape::rect_filled(rect, frame.corner_radius, frame.fill),
+                ]));
+            }
             let x = pane.response.rect.right() + 4.0;
             ui.painter().vline(x, pane.response.rect.y_range(), egui::Stroke::new(1.0, c.line));
             ui.add_space(16.0);
             // Right: the chosen category.
+            if c.style.chrome_alpha < 1.0 {
+                let rect = ui.available_rect_before_wrap();
+                let frame = c.card(0.0).fill(self.content_fill(c.bg));
+                ui.painter().add(frame.shadow.as_shape(rect, frame.corner_radius));
+                ui.painter().rect_filled(rect, frame.corner_radius, frame.fill);
+            }
             egui::ScrollArea::vertical().id_salt(("settings", section)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_max_width(ui.available_width().min(860.0));
@@ -99,17 +114,31 @@ impl DiscoveriumApp {
     #[allow(clippy::too_many_arguments)]
     fn pane_item(&mut self, ui: &mut egui::Ui, w: f32, collapsed: bool, active: bool, icon: &'static str, name: &str, badge: usize, enabled: bool, label: &str) -> egui::Response {
         let c = self.c.clone();
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 38.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 38.0_f32.max(c.style.control_height)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
         let label = label.to_string();
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, &label));
         let p = ui.painter();
-        if active {
-            p.rect_filled(rect, 8.0, look::blend(c.accent, c.bg, 0.22));
-        } else if r.hovered() && enabled {
-            p.rect_filled(rect, 8.0, c.btn_hover);
+        let radius = if c.style.nav_pill || c.style.pill_buttons {
+            rect.height() / 2.0
+        } else if c.style.key == "default" {
+            8.0
+        } else {
+            c.style.radius
+        };
+        let hover = r.hovered() && enabled;
+        if active || hover {
+            let base = if active {
+                look::blend(c.accent, if c.style.nav_pill { c.surface } else { c.bg }, 0.22)
+            } else if c.style.hover_layer > 0.0 {
+                c.btn
+            } else {
+                c.btn_hover
+            };
+            let fill = if hover { look::blend(c.text, base, c.style.hover_layer) } else { base };
+            p.rect_filled(rect, radius, fill);
         }
         if r.has_focus() {
-            p.rect_stroke(rect.shrink(1.0), 8.0, egui::Stroke::new(2.0, c.accent), egui::StrokeKind::Inside);
+            p.rect_stroke(rect.shrink(1.0), radius, egui::Stroke::new(2.0, c.accent), egui::StrokeKind::Inside);
         }
         let opacity = if enabled { 1.0 } else { 0.5 };
         let icon_x = if collapsed { rect.center().x - 10.0 } else { rect.left() + 10.0 };
@@ -121,7 +150,7 @@ impl DiscoveriumApp {
             let text = badge.to_string();
             let wdt = 16f32.max(8.0 + 6.0 * text.len() as f32);
             let b = egui::Rect::from_center_size(center, egui::vec2(wdt, 16.0));
-            p.rect_filled(b, 8.0, egui::Color32::from_rgb(0xc7, 0x7d, 0x10));
+            p.rect_filled(b, if c.style.key == "default" { 8.0 } else { c.style.radius_chip }, egui::Color32::from_rgb(0xc7, 0x7d, 0x10));
             p.text(b.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(10.0), egui::Color32::WHITE);
         }
         if !collapsed {
@@ -137,25 +166,26 @@ impl DiscoveriumApp {
     }
 
     fn heading(&self, ui: &mut egui::Ui, text: &str) {
-        ui.label(look::bold(text).size(15.0).color(self.c.text));
+        ui.label(look::heading(&self.c, text).size(15.0).color(self.c.text));
         ui.add_space(4.0);
     }
 
     fn subheading(&self, ui: &mut egui::Ui, text: &str) {
         ui.add_space(6.0);
-        ui.label(look::bold(text).size(15.0).color(self.c.heading));
+        ui.label(look::heading(&self.c, text).size(15.0).color(self.c.heading));
     }
 
     fn updates_section(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         self.heading(ui, "Updates");
         self.subheading(ui, "Versions");
+        let prereleases = "Show pre-releases (betas, release candidates) in version lists";
         let mut on = snap.ui.get("show_prereleases").and_then(|v| v.as_bool()).unwrap_or(false);
-        if ui.checkbox(&mut on, "Show pre-releases (betas, release candidates) in version lists").changed() {
+        if look::setting_toggle(ui, &self.c, &mut on, prereleases, prereleases).changed() {
             self.set_ui("show_prereleases", Value::Bool(on));
         }
         self.subheading(ui, view::CLOSE_TO_TRAY_HEADING);
         let mut tray = view::close_to_tray(&snap.ui);
-        if ui.checkbox(&mut tray, view::CLOSE_TO_TRAY_LABEL).changed() {
+        if look::setting_toggle(ui, &self.c, &mut tray, view::CLOSE_TO_TRAY_LABEL, view::CLOSE_TO_TRAY_LABEL).changed() {
             self.set_ui(view::CLOSE_TO_TRAY, Value::Bool(tray));
         }
         ui.label(look::small_muted(&self.c, view::CLOSE_TO_TRAY_NOTE));
@@ -181,7 +211,7 @@ impl DiscoveriumApp {
                 ui.label(check.label);
                 if check.options.is_empty() {
                     let mut on = view::health_bool(&snap.ui, check);
-                    if ui.checkbox(&mut on, "").changed() {
+                    if look::setting_toggle(ui, &c, &mut on, "", check.label).changed() {
                         self.set_ui(check.global, Value::Bool(on));
                     }
                 } else {
@@ -201,7 +231,7 @@ impl DiscoveriumApp {
             for (key, text) in [(health::SHOW_INDICATOR, "Show an indicator in the app list"), (health::HIDE_NON_INSTALLED, "Hide non-installed apps")] {
                 ui.label(text);
                 let mut on = health::global_bool(&snap.ui, key);
-                if ui.checkbox(&mut on, "").changed() {
+                if look::setting_toggle(ui, &c, &mut on, "", text).changed() {
                     self.set_ui(key.0, Value::Bool(on));
                 }
                 ui.end_row();
@@ -219,7 +249,7 @@ impl DiscoveriumApp {
         }
         if !flagged.is_empty() {
             ui.horizontal(|ui| {
-                ui.label(look::bold(format!("Detected apps ({})", flagged.len())).size(15.0).color(c.heading));
+                ui.label(look::heading(&c, format!("Detected apps ({})", flagged.len())).size(15.0).color(c.heading));
                 if look::mini(ui, true, "Ignore all for this version").on_hover_text("Hide these warnings until each app's latest version changes").clicked() {
                     self.health_ignore(&flagged, HealthIgnore::Version);
                 }
@@ -246,7 +276,7 @@ impl DiscoveriumApp {
         }
         if !ignored.is_empty() {
             ui.add_space(6.0);
-            ui.label(look::bold(format!("Ignored apps ({})", ignored.len())).size(15.0).color(c.heading));
+            ui.label(look::heading(&c, format!("Ignored apps ({})", ignored.len())).size(15.0).color(c.heading));
             for app in &ignored {
                 let how = if app.health.enabled { "Ignored for the current version" } else { "Ignored permanently" };
                 self.health_row(ui, app, |this, ui| {
@@ -264,7 +294,7 @@ impl DiscoveriumApp {
     /// (added right to left).
     fn health_row(&mut self, ui: &mut egui::Ui, app: &App, details: impl FnOnce(&mut Self, &mut egui::Ui), buttons: impl FnOnce(&mut Self, &mut egui::Ui)) {
         let c = self.c.clone();
-        egui::Frame::new().stroke(egui::Stroke::new(1.0, c.line)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        c.card(8.0).stroke(egui::Stroke::new(1.0, c.line)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let url = self.backend.repo_icon_url(&app.url);
@@ -295,7 +325,7 @@ impl DiscoveriumApp {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(look::bold(t.name));
+                    ui.label(look::heading(&c, t.name));
                     look::badge(ui, &c, !set, if set { "set" } else { "not set" });
                 });
                 let mut draft = self.token_draft.remove(t.key).unwrap_or_default();
@@ -378,7 +408,7 @@ impl DiscoveriumApp {
         }
         ui.add_space(8.0);
         ui.vertical(|ui| {
-            ui.label(look::bold("GitHub request proxy"));
+            ui.label(look::heading(&c, "GitHub request proxy"));
             let mut text = self.proxy_draft.clone().unwrap_or_else(|| snap.sources.gh_req_prefix.clone());
             let mut save = false;
             ui.horizontal(|ui| {
@@ -411,6 +441,37 @@ impl DiscoveriumApp {
     fn appearance_section(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let c = self.c.clone();
         self.heading(ui, "Appearance");
+        self.subheading(ui, view::STYLE_HEADING);
+        let picked = view::style_key(&snap.ui);
+        let style_cols = (((ui.available_width() + 10.0) / 198.0).floor() as usize).clamp(1, view::STYLES.len());
+        egui::Grid::new("styles").num_columns(style_cols).spacing([10.0, 10.0]).show(ui, |ui| {
+            for (index, style) in view::STYLES.iter().enumerate() {
+                let on = style.key == picked;
+                let mut card = choice_card(&c, on);
+                let response = ui.scope_builder(egui::UiBuilder::new().id_salt(style.key).sense(egui::Sense::click()), |ui| {
+                    if ui.response().hovered() {
+                        card.fill = look::blend(c.text, card.fill, c.style.hover_layer);
+                    }
+                    card.show(ui, |ui| {
+                        ui.set_width(170.0);
+                        ui.set_max_width(170.0);
+                        ui.label(look::heading(&c, style.name));
+                        ui.label(look::small_muted(&c, style.note));
+                    });
+                }).response;
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, style.name));
+                if response.has_focus() {
+                    ui.painter().rect_stroke(response.rect, card.corner_radius, egui::Stroke::new(1.0, c.accent_text), egui::StrokeKind::Inside);
+                }
+                if response.clicked() && !on {
+                    self.set_ui("style", style.key.into());
+                }
+                if (index + 1) % style_cols == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+        ui.label(look::small_muted(&c, view::STYLE_NOTE));
         self.subheading(ui, "Theme");
         let current = snap.ui.get("theme").and_then(|v| v.as_str()).unwrap_or("system").to_string();
         let windows_dark = ui.ctx().system_theme() != Some(egui::Theme::Light);
@@ -420,28 +481,28 @@ impl DiscoveriumApp {
                 let key = if th.key == "system" { view::resolve_theme(None, windows_dark) } else { th.key };
                 let p = view::palette(key);
                 let on = current == th.key;
-                let frame = egui::Frame::new()
-                    .fill(c.btn)
-                    .stroke(egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { c.accent } else { c.border }))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::same(8));
+                let mut frame = choice_card(&c, on);
                 let r = ui
                     .scope_builder(egui::UiBuilder::new().id_salt(("theme", th.key)).sense(egui::Sense::click()), |ui| {
+                        if ui.response().hovered() {
+                            frame.fill = look::blend(c.text, frame.fill, c.style.hover_layer);
+                        }
                         frame.show(ui, |ui| ui.vertical(|ui| {
                             ui.set_width(170.0);
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(170.0, 38.0), egui::Sense::hover());
                             let w = rect.width() / 4.0;
+                            let corner = frame.corner_radius.nw;
                             for (i, col) in [p.bg, p.btn, p.text, p.accent].into_iter().enumerate() {
                                 let r = egui::Rect::from_min_size(rect.min + egui::vec2(w * i as f32, 0.0), egui::vec2(w, rect.height()));
                                 let cr = match i {
-                                    0 => egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 },
-                                    3 => egui::CornerRadius { nw: 0, sw: 0, ne: 6, se: 6 },
+                                    0 => egui::CornerRadius { nw: corner, sw: corner, ne: 0, se: 0 },
+                                    3 => egui::CornerRadius { nw: 0, sw: 0, ne: corner, se: corner },
                                     _ => egui::CornerRadius::ZERO,
                                 };
                                 ui.painter().rect_filled(r, cr, look::hex(col));
                             }
-                            ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.0, c.line), egui::StrokeKind::Inside);
-                            ui.label(look::bold(th.name));
+                            ui.painter().rect_stroke(rect, corner, egui::Stroke::new(1.0, c.line), egui::StrokeKind::Inside);
+                            ui.label(look::heading(&c, th.name));
                             if !th.note.is_empty() {
                                 ui.label(look::small_muted(&c, th.note));
                             }
@@ -458,12 +519,13 @@ impl DiscoveriumApp {
             }
         });
         self.subheading(ui, "Accent colour");
-        let lk = view::look(&snap.ui, windows_dark);
+        let lk = &self.look;
         let saved = snap.ui.get("accent").and_then(|v| v.as_str()).map(str::to_lowercase);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for preset in &view::ACCENT_PRESETS {
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                let size = 26.0_f32.max(c.style.control_height);
+                let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
                 let on = lk.accent == *preset;
                 let p = ui.painter();
                 p.circle_filled(rect.center(), 13.0, look::hex(preset));
@@ -487,7 +549,8 @@ impl DiscoveriumApp {
         ui.label(look::muted(&c, "Text on accent-coloured buttons switches between black and white, whichever is easier to read."));
         self.subheading(ui, "Layout");
         let mut compact = lk.compact;
-        if ui.checkbox(&mut compact, "Compact: smaller spacing and icons, more rows on screen").changed() {
+        let layout = "Compact: smaller spacing and icons, more rows on screen";
+        if look::setting_toggle(ui, &c, &mut compact, layout, layout).changed() {
             self.set_ui("compact", Value::Bool(compact));
         }
     }
@@ -501,4 +564,11 @@ impl DiscoveriumApp {
         ui.label(RichText::new(format!("Build {}", discoverium_platform::BUILD)).monospace());
         ui.label(look::small_muted(&c, view::ICON_LICENCE));
     }
+}
+
+fn choice_card(c: &look::Colors, on: bool) -> egui::Frame {
+    c.card(6.0)
+        .fill(c.btn)
+        .stroke(egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { c.accent } else { c.border }))
+        .inner_margin(egui::Margin::same(8))
 }

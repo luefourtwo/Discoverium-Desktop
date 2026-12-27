@@ -15,6 +15,11 @@ discoverium-platform = { path = "../discoverium-platform" }
 discoverium-tray = { path = "../discoverium-tray" }
 slint = { version = "1.19", features = ["unstable-winit-030"] }
 
+fontique = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
 # Another prototype in the workspace turns on yeslogic-fontconfig-sys's
 # `dlopen` feature; fontique must then be told too, or a whole-workspace
 # build fails to compile it. Harmless when Slint builds alone.

@@ -109,24 +109,22 @@ fn counted_chip(
         color(s.look.palette.muted)
     };
     let caption = row![
-        text(label.to_owned()).size(12).font(iced::Font {
-            style,
-            ..look::FONT
-        }),
-        text(count.to_string()).size(10).color(count_color),
+        text(s, label.to_owned())
+            .size(12)
+            .font(iced::Font { style, ..s.font }),
+        text(s, count.to_string()).size(10).color(count_color),
     ]
     .spacing(4)
     .align_y(iced::Center);
     button(s, caption)
-        .padding([1, 8])
-        .style(button_skin(
+        .padding(control_padding(s, [1, 8], 12.0))
+        .style(chip_skin(
             s,
             if selected {
                 ButtonKind::Primary
             } else {
                 ButtonKind::Normal
             },
-            10.0,
         ))
         .on_press(message)
 }
@@ -157,6 +155,7 @@ pub fn show_bar(s: &State) -> Element<'_, Message> {
     .align_y(iced::Center);
     for (spec, count) in chips.iter().zip(counts) {
         bar = bar.push(tip(
+            s,
             counted_chip(
                 s,
                 spec.label,
@@ -179,7 +178,8 @@ pub fn show_bar(s: &State) -> Element<'_, Message> {
         || (tab == Tab::Search && !s.query.is_empty())
     {
         bar = bar.push(tip(
-            button(s, "Clear filters").on_press(Message::ClearFilters(tab)),
+            s,
+            button(s, text(s, "Clear filters")).on_press(Message::ClearFilters(tab)),
             "Show everything: clears Show, tag and text filters",
         ));
     }
@@ -215,12 +215,14 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
         .align_y(iced::Center);
     if !counts.counts.is_empty() || counts.untagged > 0 {
         bar = bar.push(tip(
+            s,
             chip(s, "All".into(), false, change(v::tags_select_all(&counts))),
             "Pick every tag here (and Untagged), then click off the ones you don't want",
         ));
         bar = bar.push(tip(
-            button(s, text("None").size(12))
-                .padding([3, 6])
+            s,
+            button(s, text(s, "None").size(12))
+                .padding(control_padding(s, [3, 6], 12.0))
                 .on_press_maybe(
                     v::tag_filter_active(filter).then(|| change(v::tags_select_none(filter))),
                 ),
@@ -256,6 +258,7 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
         let mut next = filter.clone();
         next.untagged = !next.untagged;
         bar = bar.push(tip(
+            s,
             counted_chip(
                 s,
                 "Untagged",
@@ -271,6 +274,7 @@ pub fn tag_bar(s: &State) -> Element<'_, Message> {
         let mut next = filter.clone();
         next.match_all = !next.match_all;
         bar = bar.push(tip(
+            s,
             chip(
                 s,
                 if filter.match_all {
@@ -296,8 +300,8 @@ pub fn nothing_matches(s: &State) -> Element<'_, Message> {
     panel(
         s,
         row![
-            text("Nothing matches these filters."),
-            button(s, "Clear filters").on_press(Message::ClearFilters(s.tab)),
+            text(s, "Nothing matches these filters."),
+            button(s, text(s, "Clear filters")).on_press(Message::ClearFilters(s.tab)),
         ]
         .spacing(s.look.density.gap)
         .align_y(iced::Center)

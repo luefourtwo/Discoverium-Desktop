@@ -19,21 +19,28 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         actions = actions.push(
             // The arrow from Segoe UI Symbol: the default fallback picks the
             // colour emoji.
-            button(s, row![text("⬇").font(iced::Font::with_name("Segoe UI Symbol")), text("Download")].spacing(4))
-                .style(button_skin(s, ButtonKind::Primary, 6.0))
-                .on_press(Message::Download(id.0.clone(), id.1)),
+            button(
+                s,
+                row![
+                    text(s, "⬇").font(iced::Font::with_name("Segoe UI Symbol")),
+                    text(s, "Download")
+                ]
+                .spacing(4),
+            )
+            .style(button_skin(s, ButtonKind::Primary))
+            .on_press(Message::Download(id.0.clone(), id.1)),
         );
     }
     actions = actions
-        .push(button(s, "Check").on_press(Message::Check(id.0.clone(), id.1)))
-        .push(tip(button(s, "Guess tags").on_press(Message::GuessTags(TagTarget::App { url: id.0.clone(), os: id.1 })),
+        .push(button(s, text(s, "Check")).on_press(Message::Check(id.0.clone(), id.1)))
+        .push(tip(s, button(s, text(s, "Guess tags")).on_press(Message::GuessTags(TagTarget::App { url: id.0.clone(), os: id.1 })),
             "Guess again from the catalog and the repo's GitHub topics; tags you removed stay removed"))
         .push(
-            button(s, "Versions")
-                .style(button_skin(s, if s.detail.versions { ButtonKind::Primary } else { ButtonKind::Normal }, 6.0))
+            button(s, text(s, "Versions"))
+                .style(button_skin(s, if s.detail.versions { ButtonKind::Primary } else { ButtonKind::Normal }))
                 .on_press(Message::ToggleVersions(id.clone())),
         )
-        .push(button(s, "Remove").style(button_skin(s, ButtonKind::Danger, 6.0)).on_press(Message::Remove(id.0.clone(), id.1)));
+        .push(button(s, text(s, "Remove")).style(button_skin(s, ButtonKind::Danger)).on_press(Message::Remove(id.0.clone(), id.1)));
 
     let facts = [
         ("Platform", shared::os_label(app.platform).into()),
@@ -55,8 +62,8 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let facts = column(facts.into_iter().map(|(key, value)| {
         row![
             muted(s, key).width(66),
-            text(value)
-                .wrapping(text::Wrapping::WordOrGlyph)
+            text(s, value)
+                .wrapping(text_widget::Wrapping::WordOrGlyph)
                 .width(Fill)
         ]
         .spacing(gap)
@@ -66,10 +73,10 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let mut body = column![
         row![
             app_icon(s, s.backend.repo_icon_url(&app.url), &app.name, 64),
-            bold(&app.name).size(20).width(Fill),
-            button(s, "✕")
-                .padding([3, 7])
-                .style(button_style::text)
+            bold(s, &app.name).size(20).width(Fill),
+            button(s, text(s, "✕"))
+                .padding(control_padding(s, [3, 7], 14.0))
+                .style(flat_button_skin(s))
                 .on_press(Message::Select(None)),
         ]
         .spacing(gap)
@@ -88,8 +95,8 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         body = body.push(panel(
             s,
             column![
-                text(shared::held_text(app.installed_version.as_deref())),
-                button(s, "Release hold").on_press(Message::Hold(id.clone(), false)),
+                text(s, shared::held_text(app.installed_version.as_deref())),
+                button(s, text(s, "Release hold")).on_press(Message::Hold(id.clone(), false)),
             ]
             .spacing(gap),
             true,
@@ -103,17 +110,21 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             .unwrap_or_default();
         let opener = button(
             s,
-            if dl.kind == LaunchKind::Installer {
-                "Run installer"
-            } else {
-                "Show in folder"
-            },
+            text(
+                s,
+                if dl.kind == LaunchKind::Installer {
+                    "Run installer"
+                } else {
+                    "Show in folder"
+                },
+            ),
         )
         .on_press(Message::OpenDownload(id.clone()));
         let mut open = row![].spacing(gap).align_y(iced::Center);
         if dl.kind == LaunchKind::Installer {
             open = open.push(tip(
-                opener.style(button_skin(s, ButtonKind::Primary, 6.0)),
+                s,
+                opener.style(button_skin(s, ButtonKind::Primary)),
                 shared::RUN_INSTALLER_TIP,
             ));
         } else {
@@ -127,39 +138,41 @@ pub fn view<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
         }
         if !app.held && dl.version != app.latest_version {
             open = open.push(tip(
-                button(s, "Stay on this version").on_press(Message::Hold(id.clone(), true)),
+                s,
+                button(s, text(s, "Stay on this version"))
+                    .on_press(Message::Hold(id.clone(), true)),
                 "Hide the update badge for this app until you release it",
             ));
         }
         let mut downloaded = column![
-            bold(format!("Downloaded {}: {file}", dl.version)),
+            bold(s, format!("Downloaded {}: {file}", dl.version)),
             muted(s, shared::checksum_text(dl.verified)),
             open.wrap(),
         ]
         .spacing(gap);
         if !s.detail.open_error.is_empty() {
-            downloaded = downloaded.push(panel(s, text(&s.detail.open_error), true));
+            downloaded = downloaded.push(panel(s, text(s, &s.detail.open_error), true));
         }
         body = body.push(panel(s, downloaded, false));
     }
     body = if s.detail.versions {
         body.push(versions(s, app))
     } else {
-        body.push(bold("Changelog").size(16)).push(panel(
+        body.push(bold(s, "Changelog").size(16)).push(panel(
             s,
-            notes(app.changelog.as_deref().unwrap_or("—")),
+            notes(s, app.changelog.as_deref().unwrap_or("—")),
             false,
         ))
     };
     let surface = color(s.look.palette.surface);
     let line = color(s.look.palette.line);
+    let skin = card_skin(s, 0.0);
     container(scrollable(body.padding([14.0, s.look.density.main_pad_x])).height(Fill))
         .width(detail_width(s))
         .height(Fill)
         .style(move |_| {
-            container::Style::default()
-                .background(surface)
-                .border(border::rounded(0).width(1).color(line))
+            skin.background(surface)
+                .border(skin.border.width(1).color(line))
         })
         .into()
 }
@@ -170,14 +183,18 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let gap = s.look.density.gap;
     let mut body = column![].spacing(gap);
     if hr.has_issues() {
-        let labels = column(hr.labels.into_iter().map(|l| text(format!("• {l}")).into()));
+        let labels = column(
+            hr.labels
+                .into_iter()
+                .map(|l| text(s, format!("• {l}")).into()),
+        );
         body = body.push(panel(
             s,
             column![
                 row![
-                    bold("Update health"),
-                    button(s, "Open in Settings")
-                        .style(button_style::text)
+                    bold(s, "Update health"),
+                    button(s, text(s, "Open in Settings"))
+                        .style(flat_button_skin(s))
                         .on_press(Message::Settings("health"))
                 ]
                 .spacing(gap)
@@ -185,11 +202,11 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                 .wrap(),
                 labels,
                 row![
-                    button(s, "Ignore for this version").on_press(Message::HealthIgnore(
+                    button(s, text(s, "Ignore for this version")).on_press(Message::HealthIgnore(
                         vec![id.clone()],
                         HealthIgnore::Version
                     )),
-                    button(s, "Ignore permanently").on_press(Message::HealthIgnore(
+                    button(s, text(s, "Ignore permanently")).on_press(Message::HealthIgnore(
                         vec![id.clone()],
                         HealthIgnore::Always
                     )),
@@ -212,7 +229,7 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                     s,
                     format!("Update health checks are ignored for this app ({how}).")
                 ),
-                button(s, "Restore")
+                button(s, text(s, "Restore"))
                     .on_press(Message::HealthIgnore(vec![id.clone()], HealthIgnore::Watch)),
             ]
             .spacing(gap)
@@ -224,10 +241,13 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     body = body.push(
         button(
             s,
-            text(format!("{disclosure}  Update health settings for this app")),
+            text(
+                s,
+                format!("{disclosure}  Update health settings for this app"),
+            ),
         )
-        .padding([2, 0])
-        .style(button_style::text)
+        .padding(control_padding(s, [2, 0], 14.0))
+        .style(flat_button_skin(s))
         .on_press(Message::HealthOverrides),
     );
     if s.detail.overrides {
@@ -242,7 +262,7 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             body = body.push(
                 column![
                     muted(s, check.label),
-                    pick_list(choices, current, move |c| Message::HealthOverride(
+                    pick_list(s, choices, current, move |c| Message::HealthOverride(
                         id.clone(),
                         check.per_app,
                         c.0
@@ -255,33 +275,36 @@ fn health_box<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     body.into()
 }
 
-fn notes(value: &str) -> iced::widget::Text<'_> {
-    text(value)
-        .font(iced::Font::MONOSPACE)
+fn notes<'a>(s: &State, value: &'a str) -> iced::widget::Text<'a> {
+    text(s, value)
+        .font(look::notes_font(s))
         .size(12)
-        .wrapping(text::Wrapping::WordOrGlyph)
+        .wrapping(text_widget::Wrapping::WordOrGlyph)
 }
 
 fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     let id = app_id(app);
     let pre = ui_bool(s, "show_prereleases");
     let gap = s.look.density.gap;
-    let mut body = column![bold("Versions").size(16)].spacing(gap);
+    let mut body = column![bold(s, "Versions").size(16)].spacing(gap);
     if let Some(version) = &s.detail.rollback {
         body = body.push(panel(
             s,
             column![
-                bold(format!(
-                    "Going back from {} to {version}.",
-                    app.installed_version.as_deref().unwrap_or_default()
-                )),
-                text(shared::ROLLBACK_INSTALLER),
-                text(shared::ROLLBACK_SETTINGS),
+                bold(
+                    s,
+                    format!(
+                        "Going back from {} to {version}.",
+                        app.installed_version.as_deref().unwrap_or_default()
+                    )
+                ),
+                text(s, shared::ROLLBACK_INSTALLER),
+                text(s, shared::ROLLBACK_SETTINGS),
                 row![
-                    button(s, text(format!("Download {version}")))
-                        .style(button_skin(s, ButtonKind::Primary, 6.0))
+                    button(s, text(s, format!("Download {version}")))
+                        .style(button_skin(s, ButtonKind::Primary))
                         .on_press(Message::DownloadVersion(id.clone(), version.clone())),
-                    button(s, "Cancel").on_press(Message::Rollback(None)),
+                    button(s, text(s, "Cancel")).on_press(Message::Rollback(None)),
                 ]
                 .spacing(gap)
                 .wrap(),
@@ -292,14 +315,14 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
     }
     if let Some(list) = s.snap.versions.get(&app_key(&id.0, id.1)) {
         if let Some(error) = &list.error {
-            body = body.push(panel(s, text(error), true));
+            body = body.push(panel(s, text(s, error), true));
         }
         for release in list
             .items
             .iter()
             .filter(|r| pre || !r.prerelease || r.installed)
         {
-            let mut heading = row![bold(&release.version)]
+            let mut heading = row![bold(s, &release.version)]
                 .spacing(4)
                 .align_y(iced::Center);
             for (active, warning, label) in [
@@ -326,7 +349,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             let is_open = s.detail.notes.as_ref() == Some(&release.version);
             let mut info = column![
                 heading.wrap(),
-                muted(s, metadata).wrapping(text::Wrapping::WordOrGlyph)
+                muted(s, metadata).wrapping(text_widget::Wrapping::WordOrGlyph)
             ]
             .spacing(3)
             .width(Fill);
@@ -335,6 +358,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             }
             if is_open {
                 info = info.push(notes(
+                    s,
                     release
                         .notes
                         .as_deref()
@@ -356,7 +380,7 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
                         info,
                         mini(s, if is_open { "Hide notes" } else { "Notes" })
                             .on_press(Message::ToggleNotes(release.version.clone())),
-                        tip(mini(s, "Download").on_press_maybe(download), help),
+                        tip(s, mini(s, "Download").on_press_maybe(download), help),
                     ]
                     .spacing(gap)
                     .align_y(iced::Center),
@@ -368,7 +392,8 @@ fn versions<'a>(s: &'a State, app: &'a App) -> Element<'a, Message> {
             body = body.push(row![spinner(s), muted(s, "Loading releases…")].spacing(gap));
         } else if list.more {
             body = body.push(
-                button(s, "Load more (one GitHub request)").on_press(Message::Versions(id, true)),
+                button(s, text(s, "Load more (one GitHub request)"))
+                    .on_press(Message::Versions(id, true)),
             );
         } else if list.items.is_empty() && list.error.is_none() {
             body = body.push(muted(s, "No releases found."));
