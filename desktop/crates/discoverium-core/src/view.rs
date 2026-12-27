@@ -195,6 +195,8 @@ pub struct Look {
     pub density: Density,
     /// Shapes, type and translucency: Discoverium, Material 3 or macOS 27.
     pub style: StyleSpec,
+    /// Material 3 colour roles (from the accent under Material).
+    pub roles: Roles,
 }
 
 /// Spacing in logical pixels, normal or compact.
@@ -230,6 +232,9 @@ pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, tr
     let base = palette(theme);
     let accent = saved_accent.clone().unwrap_or_else(|| style_accent(style_key, theme).unwrap_or(base.accent).to_string());
     let palette = styled_palette(base, theme, style_key, &accent);
+    let material = style_key == "material" && (theme == "dark" || theme == "light");
+    // Material: the accent is the source colour; buttons use its primary tone.
+    let accent = if material { palette.accent.to_string() } else { accent };
     let compact = ui.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
     let accent_text = if !palette.dark { mix(&accent, "#000000", 0.30) } else { accent.clone() };
     let mut style = style_spec(style_key);
@@ -239,7 +244,10 @@ pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, tr
         style.backdrop = "none";
     }
     let density = style_density(style_key, compact);
-    Look { theme, on_accent: on_accent(&accent), accent_text, palette, accent, compact, density, style }
+    let roles = if material { m3_scheme(saved_accent.as_deref().unwrap_or(&accent), palette.dark) } else { roles_from(&palette, &accent, on_accent(&accent)) };
+    let on = if material { intern(roles.on_primary.clone()) } else { on_accent(&accent) };
+    let accent_text = if material { roles.primary.clone() } else { accent_text };
+    Look { theme, on_accent: on, accent_text, palette, accent, compact, density, style, roles }
 }
 
 // --------------------------------------------------------------- style ---
@@ -450,55 +458,190 @@ pub fn styled_palette(base: &Palette, theme: &str, style: &str, accent: &str) ->
     match (style, theme) {
         ("macos", "dark") => MAC_DARK,
         ("macos", "light") => MAC_LIGHT,
-        ("material", "dark") => {
-            let t = |grey: &str, share: f64| intern(mix(grey, accent, share));
-            let btn = t("#2b2a2f", 0.16);
-            Palette {
-                dark: true,
-                bg: t("#131315", 0.04),
-                surface: t("#1b1b1e", 0.06),
-                raised: t("#222225", 0.08),
-                btn,
-                btn_hover: intern(mix(btn, "#ffffff", 0.08)),
-                input: t("#2a292d", 0.06),
-                border: t("#8e8d93", 0.10),
-                line: t("#45444a", 0.08),
-                line_strong: t("#4c4b51", 0.10),
-                text: "#e6e1e5",
-                muted: "#c9c5ca",
-                heading: "#c9c5ca",
-                danger_border: "#f2b8b5",
-                danger_text: "#f2b8b5",
-                warn_bg: base.warn_bg,
-                warn_text: base.warn_text,
-                accent: "#d0bcff",
-            }
-        }
-        ("material", "light") => {
-            let t = |grey: &str, share: f64| intern(mix(grey, accent, share));
-            let btn = t("#e9e7ec", 0.18);
-            Palette {
-                dark: false,
-                bg: t("#fdfbff", 0.03),
-                surface: t("#f6f4f8", 0.05),
-                raised: t("#f0eef3", 0.07),
-                btn,
-                btn_hover: intern(mix(btn, "#000000", 0.06)),
-                input: t("#e6e4e9", 0.06),
-                border: t("#79777d", 0.10),
-                line: t("#cac8cd", 0.10),
-                line_strong: t("#c2c0c6", 0.12),
-                text: "#1c1b1f",
-                muted: "#49474d",
-                heading: "#49474d",
-                danger_border: "#b3261e",
-                danger_text: "#b3261e",
-                warn_bg: base.warn_bg,
-                warn_text: base.warn_text,
-                accent: "#6750a4",
-            }
-        }
+        ("material", _) if theme == "dark" || theme == "light" => m3_palette(m3_scheme(accent, theme == "dark"), base),
         _ => base.clone(),
+    }
+}
+
+// ------------------------------------------------- Material colour roles ---
+
+/// Colour roles as Material 3 names them. Under Material they come from
+/// the accent through tonal palettes; under the other styles they are
+/// mapped from the theme's own colours, so front ends can use them always.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Roles {
+    pub primary: String,
+    pub on_primary: String,
+    pub primary_container: String,
+    pub on_primary_container: String,
+    pub secondary_container: String,
+    pub on_secondary_container: String,
+    pub surface: String,
+    pub surface_lowest: String,
+    pub surface_low: String,
+    pub surface_container: String,
+    pub surface_high: String,
+    pub surface_highest: String,
+    pub on_surface: String,
+    pub on_surface_variant: String,
+    pub outline: String,
+    pub outline_variant: String,
+}
+
+fn srgb_to_linear(c: u8) -> f64 {
+    let c = f64::from(c) / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+fn linear_to_srgb(c: f64) -> Option<u8> {
+    if !(-0.0005..=1.0005).contains(&c) {
+        return None;
+    }
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    Some((s * 255.0).round() as u8)
+}
+const WHITE: (f64, f64, f64) = (0.95047, 1.0, 1.08883);
+fn lab_f(t: f64) -> f64 {
+    if t > 216.0 / 24389.0 { t.cbrt() } else { (24389.0 / 27.0 * t + 16.0) / 116.0 }
+}
+fn lab_f_inv(t: f64) -> f64 {
+    let t3 = t * t * t;
+    if t3 > 216.0 / 24389.0 { t3 } else { (116.0 * t - 16.0) / (24389.0 / 27.0) }
+}
+
+/// (L*, chroma, hue in degrees) of a colour, in CIE LCh(ab).
+fn lch(hex: &str) -> (f64, f64, f64) {
+    let Some((r, g, b)) = parse_hex(hex) else { return (50.0, 0.0, 0.0) };
+    let (r, g, b) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
+    let x = 0.4124 * r + 0.3576 * g + 0.1805 * b;
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let z = 0.0193 * r + 0.1192 * g + 0.9505 * b;
+    let (fx, fy, fz) = (lab_f(x / WHITE.0), lab_f(y / WHITE.1), lab_f(z / WHITE.2));
+    let (l, a, bb) = (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz));
+    (l, a.hypot(bb), bb.atan2(a).to_degrees().rem_euclid(360.0))
+}
+
+fn lab_to_hex(l: f64, a: f64, b: f64) -> Option<String> {
+    let fy = (l + 16.0) / 116.0;
+    let (fx, fz) = (fy + a / 500.0, fy - b / 200.0);
+    let (x, y, z) = (lab_f_inv(fx) * WHITE.0, lab_f_inv(fy) * WHITE.1, lab_f_inv(fz) * WHITE.2);
+    let r = 3.2406 * x - 1.5372 * y - 0.4986 * z;
+    let g = -0.9689 * x + 1.8758 * y + 0.0415 * z;
+    let bl = 0.0557 * x - 0.2040 * y + 1.0570 * z;
+    Some(format!("#{:02x}{:02x}{:02x}", linear_to_srgb(r)?, linear_to_srgb(g)?, linear_to_srgb(bl)?))
+}
+
+/// The colour of `hue` and `chroma` at lightness `tone` (0-100), with the
+/// chroma lowered until it fits in sRGB. Material's tone is CIE L*, so this
+/// is close to its HCT palettes (HCT measures hue and chroma with CAM16;
+/// this uses CIE LCh, so strongly saturated hues can differ slightly).
+pub fn tone(hue: f64, chroma: f64, tone: f64) -> String {
+    let h = hue.to_radians();
+    let mut c = chroma;
+    loop {
+        if let Some(hex) = lab_to_hex(tone, c * h.cos(), c * h.sin()) {
+            return hex;
+        }
+        if c <= 0.0 {
+            return lab_to_hex(tone, 0.0, 0.0).unwrap_or_else(|| "#808080".into());
+        }
+        c = (c - 1.0).max(0.0);
+    }
+}
+
+/// Material 3's tonal scheme ("tonal spot") from one source colour.
+pub fn m3_scheme(source: &str, dark: bool) -> Roles {
+    let (_, c, h) = lch(source);
+    let p = |t: f64| tone(h, c.max(36.0) * 1.15, t); // primary palette
+    let s = |t: f64| tone(h, 16.0, t); // secondary
+    let n = |t: f64| tone(h, 5.0, t); // neutral (surfaces)
+    let nv = |t: f64| tone(h, 9.0, t); // neutral variant
+    if dark {
+        Roles {
+            primary: p(80.0),
+            on_primary: p(20.0),
+            primary_container: p(30.0),
+            on_primary_container: p(90.0),
+            secondary_container: s(30.0),
+            on_secondary_container: s(90.0),
+            surface: n(6.0),
+            surface_lowest: n(4.0),
+            surface_low: n(10.0),
+            surface_container: n(12.0),
+            surface_high: n(17.0),
+            surface_highest: n(22.0),
+            on_surface: n(90.0),
+            on_surface_variant: nv(80.0),
+            outline: nv(60.0),
+            outline_variant: nv(30.0),
+        }
+    } else {
+        Roles {
+            primary: p(40.0),
+            on_primary: p(100.0),
+            primary_container: p(90.0),
+            on_primary_container: p(10.0),
+            secondary_container: s(90.0),
+            on_secondary_container: s(10.0),
+            surface: n(98.0),
+            surface_lowest: n(100.0),
+            surface_low: n(96.0),
+            surface_container: n(94.0),
+            surface_high: n(92.0),
+            surface_highest: n(90.0),
+            on_surface: n(10.0),
+            on_surface_variant: nv(30.0),
+            outline: nv(50.0),
+            outline_variant: nv(80.0),
+        }
+    }
+}
+
+/// The app's colour slots filled from Material roles.
+fn m3_palette(r: Roles, base: &Palette) -> Palette {
+    let i = |s: &str| intern(s.to_string());
+    Palette {
+        dark: base.dark,
+        bg: i(&r.surface),
+        surface: i(&r.surface_container),
+        raised: i(&r.surface_low),
+        btn: i(&r.secondary_container),
+        btn_hover: intern(mix(&r.secondary_container, &r.on_secondary_container, 0.08)),
+        input: i(&r.surface_highest),
+        border: i(&r.outline),
+        line: i(&r.outline_variant),
+        line_strong: i(&r.outline_variant),
+        text: i(&r.on_surface),
+        muted: i(&r.on_surface_variant),
+        heading: i(&r.on_surface_variant),
+        danger_border: if base.dark { "#f2b8b5" } else { "#b3261e" },
+        danger_text: if base.dark { "#f2b8b5" } else { "#b3261e" },
+        warn_bg: base.warn_bg,
+        warn_text: base.warn_text,
+        accent: i(&r.primary),
+    }
+}
+
+/// Roles for the styles that don't derive them: from the theme's colours.
+fn roles_from(p: &Palette, accent: &str, on_accent: &str) -> Roles {
+    let tint = |t: f64| mix(p.bg, accent, t);
+    Roles {
+        primary: accent.into(),
+        on_primary: on_accent.into(),
+        primary_container: tint(0.22),
+        on_primary_container: p.text.into(),
+        secondary_container: tint(0.14),
+        on_secondary_container: p.text.into(),
+        surface: p.bg.into(),
+        surface_lowest: p.input.into(),
+        surface_low: p.surface.into(),
+        surface_container: p.surface.into(),
+        surface_high: p.raised.into(),
+        surface_highest: p.btn.into(),
+        on_surface: p.text.into(),
+        on_surface_variant: p.muted.into(),
+        outline: p.border.into(),
+        outline_variant: p.line.into(),
     }
 }
 
@@ -773,6 +916,14 @@ pub fn icon_svg_paths(name: &str) -> &'static [&'static str] {
         "info" => &["M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"],
         "collapse" => &["M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"],
         "expand" => &["M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"],
+        // Navigation (Material 3 rail, macOS tab bar).
+        "apps" => &["M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"],
+        "search" => &["M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"],
+        "installed" => &["M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"],
+        "settings" => &["M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"],
+        "add" => &["M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"],
+        "check" => &["M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"],
+        "chevron" => &["M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"],
         _ => &[],
     }
 }
@@ -1012,7 +1163,12 @@ mod tests {
         let m = look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true);
         assert_eq!(m.style.key, "material");
         assert_ne!(m.palette.bg, DARK.bg);
-        assert_eq!(m.accent, "#1fa19a");
+        // Primary is the accent's tone 80 on dark (tone 40 on light).
+        assert_eq!(m.accent, m.roles.primary);
+        assert!((lch(&m.accent).0 - 80.0).abs() < 1.5);
+        let light = look(&ui(json!({"style": "material", "accent": "#1fa19a", "theme": "light"})), true);
+        assert!((lch(&light.roles.primary).0 - 40.0).abs() < 1.5);
+        assert!((lch(&light.roles.surface).0 - 98.0).abs() < 1.5);
         assert!(m.density.btn_pad_x > NORMAL.btn_pad_x);
         assert_eq!(look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true).palette.bg, m.palette.bg);
         // No accent saved: the style's own.

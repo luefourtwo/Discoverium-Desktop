@@ -32,7 +32,9 @@
   let glassNote = $state("");
   const STYLE_VARS = ["--bg", "--surface", "--raised", "--btn", "--btn-hover", "--input", "--border", "--line", "--line-strong", "--text", "--muted", "--heading",
     "--danger-border", "--danger-text", "--warn-bg", "--warn-text", "--accent-text", "--font-family", "--r", "--r-input", "--r-card", "--r-box", "--r-chip", "--r-nav",
-    "--ctl-h", "--btn-border", "--heading-weight", "--shadow", "--chrome-alpha", "--pad-btn", "--gap", "--font"];
+    "--ctl-h", "--btn-border", "--heading-weight", "--shadow", "--chrome-alpha", "--pad-btn", "--gap", "--font",
+    "--secondary-container", "--on-secondary-container", "--primary-container", "--on-primary-container", "--outline", "--outline-variant",
+    "--sc-low", "--sc-high", "--sc-highest"];
   let glassOn = false;
   $effect(() => {
     const key = `${ui.style}|${ui.theme}|${ui.accent}|${ui.compact}|${systemDark}`;
@@ -47,6 +49,11 @@
           "--border": p.border, "--line": p.line, "--line-strong": p.line_strong, "--text": p.text, "--muted": p.muted, "--heading": p.heading,
           "--danger-border": p.danger_border, "--danger-text": p.danger_text, "--warn-bg": p.warn_bg, "--warn-text": p.warn_text, "--accent-text": lk.accent_text };
         for (const [k, v] of Object.entries(colours)) set(k, v);
+        const ro = lk.roles;
+        const roles = { "--secondary-container": ro.secondary_container, "--on-secondary-container": ro.on_secondary_container,
+          "--primary-container": ro.primary_container, "--on-primary-container": ro.on_primary_container, "--outline": ro.outline,
+          "--outline-variant": ro.outline_variant, "--sc-low": ro.surface_low, "--sc-high": ro.surface_high, "--sc-highest": ro.surface_highest };
+        for (const [k, v] of Object.entries(roles)) set(k, v);
         set("--font-family", s.fonts.map((f) => `"${f}"`).join(", "));
         const pill = s.pill_buttons ? "999px" : `${s.radius}px`;
         set("--r", pill); set("--r-input", `${Math.min(s.radius, 12)}px`); set("--r-card", `${s.radius_card}px`); set("--r-box", `${s.radius_card}px`);
@@ -58,6 +65,7 @@
         set("--chrome-alpha", `${Math.round(s.chrome_alpha * 100)}%`);
         set("--pad-btn", `${d.btn_pad_y}px ${d.btn_pad_x}px`); set("--gap", `${d.gap}px`); set("--font", `${d.font}px`);
       }
+      r.dataset.theme = p.dark ? "dark" : "light";
       r.dataset.switches = s.switches ? "on" : "off";
       r.dataset.chrome = s.chrome_alpha < 1 ? "translucent" : "solid";
       const wantGlass = s.backdrop === "glass";
@@ -172,6 +180,10 @@
   // Narrow windows show icons only, without changing the saved choice.
   let paneNarrow = $derived(winWidth < (VIEW?.settings_narrow_px ?? 820));
   let paneCollapsed = $derived(!!ui.settings_collapsed || paneNarrow);
+  // macOS-style Settings sidebar: a search field and group labels (shown
+  // only under that style; the search filters the categories).
+  let setQuery = $state("");
+  const SET_GROUPS = { updates: "Updates", sources: "Accounts", appearance: "Personalisation", about: "Discoverium" };
   const pickSection = (id) => id !== settingsSection && setUi({ settings_section: id === "updates" ? null : id });
   function goSettings(id) {
     tab = "settings";
@@ -488,10 +500,15 @@
 <main>
   <header>
     <h1>Discoverium</h1>
-    <button class:active={tab === "apps"} onclick={() => (tab = "apps")}>Apps ({snap.apps.length})</button>
-    <button class:active={tab === "search"} onclick={() => (tab = "search")}>Search</button>
-    <button class:active={tab === "installed"} onclick={() => (tab = "installed")}>Installed</button>
-    <button class="gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}>⚙</button>
+    <!-- Tabs: a row of buttons here; Material 3 turns this into a rail and
+         macOS into a segmented control (CSS only, same buttons). -->
+    <nav class="tabs" aria-label="Pages">
+      <button class="tab" class:active={tab === "apps"} aria-current={tab === "apps" ? "page" : undefined} onclick={() => (tab = "apps")}><span class="tabicon">{@render matIcon("apps")}</span><span class="tablabel">Apps</span><span class="tabcount">&nbsp;({snap.apps.length})</span></button>
+      <button class="tab" class:active={tab === "search"} aria-current={tab === "search" ? "page" : undefined} onclick={() => (tab = "search")}><span class="tabicon">{@render matIcon("search")}</span><span class="tablabel">Search</span></button>
+      <button class="tab" class:active={tab === "installed"} aria-current={tab === "installed" ? "page" : undefined} onclick={() => (tab = "installed")}><span class="tabicon">{@render matIcon("installed")}</span><span class="tablabel">Installed</span></button>
+      <span class="tabgap"></span>
+      <button class="tab gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" aria-current={tab === "settings" ? "page" : undefined} onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}><span class="tabicon">{@render matIcon("settings")}</span><span class="gearglyph">⚙</span><span class="tablabel">Settings</span></button>
+    </nav>
   </header>
 
   <div class="body">
@@ -499,7 +516,7 @@
       {#if tab === "apps"}
         <div class="toolbar">
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
-          <input placeholder="A GitHub, GitLab or Codeberg project URL" bind:value={addUrl}
+          <input id="addurl" placeholder="A GitHub, GitLab or Codeberg project URL" bind:value={addUrl}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
         </div>
@@ -705,7 +722,9 @@
       {:else if tab === "settings"}
         <div class="setlayout">
           <nav class="setpane" class:collapsed={paneCollapsed} aria-label="Settings categories" onkeydown={paneKeys}>
-            {#each SETTINGS_SECTIONS as [id, name, ic] (id)}
+            <input class="setsearch" type="search" placeholder="Search settings" aria-label="Search settings" bind:value={setQuery} />
+            {#each SETTINGS_SECTIONS.filter(([id, name]) => !setQuery.trim() || name.toLowerCase().includes(setQuery.trim().toLowerCase())) as [id, name, ic], i (id)}
+              {#if SET_GROUPS[id]}<span class="setgroup">{SET_GROUPS[id]}</span>{/if}
               <button class="setitem" class:active={settingsSection === id} aria-current={settingsSection === id ? "page" : undefined}
                 aria-label={id === "health" && healthFlagged.length ? `${name}, ${healthFlagged.length} flagged` : name}
                 title={paneCollapsed ? name : ""} onclick={() => pickSection(id)}>
@@ -1024,6 +1043,10 @@
     {/if}
   </div>
 
+  {#if tab === "apps"}
+    <!-- Material 3's floating action button: jumps to the add field. -->
+    <button class="fab" aria-label="Add app" title="Add an app from its project URL" onclick={() => { const f = document.getElementById("addurl"); f?.focus(); f?.scrollIntoView({ block: "center" }); }}>{@render matIcon("add")}<span>Add app</span></button>
+  {/if}
   <footer>{#if snap.busy > 0}<span class="spin"></span>{/if}{snap.status}</footer>
 </main>
 
@@ -1137,31 +1160,176 @@
      (style_look) as CSS variables; Default sets none, so the rules above
      keep today's look. */
   :global(h2), :global(h3), :global(h4) { font-weight: var(--heading-weight, 700); }
-  :global([data-style="material"]) button:hover:not(:disabled):not(.primary):not(.active),
-  :global([data-style="material"]) .setitem:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
-  :global([data-style="material"]) button.primary:hover:not(:disabled), :global([data-style="material"]) button.active:hover { background: color-mix(in srgb, var(--accent) 92%, var(--on-accent)); }
-  :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--danger-border); }
-  :global([data-style="material"]) input, :global([data-style="material"]) select { border-width: 0 0 1px; min-height: var(--ctl-h, 0); box-sizing: border-box; }
-  :global([data-style="macos"]) button:not(.setitem):not(.theme):not(.stylecard):not(.dot):not(.link) { box-shadow: 0 0.5px 1.5px rgba(0,0,0,.25), inset 0 0.5px 0 rgba(255,255,255,.08); }
-  :global([data-style="macos"]) button.primary, :global([data-style="macos"]) button.active:not(.setitem) { background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 88%, black)); }
-  :global([data-style="macos"]) input:focus-visible, :global([data-style="macos"]) select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; }
-  /* Translucent toolbar and sidebar; with "glass" the window itself is see-through. */
+  /* Translucent toolbar and sidebar (macOS); with "glass" the window itself
+     is see-through and Windows draws its material behind it. Solid when
+     Transparency effects are off or the theme is High contrast. */
   :global([data-chrome="translucent"]) header, :global([data-chrome="translucent"]) .setpane {
-    background: color-mix(in srgb, var(--surface) var(--chrome-alpha, 100%), transparent);
-    backdrop-filter: blur(24px) saturate(1.6);
-  }
+    background: color-mix(in srgb, var(--surface) var(--chrome-alpha, 100%), transparent); backdrop-filter: blur(24px) saturate(1.6); }
   :global([data-glass="on"]), :global([data-glass="on"] body) { background: transparent !important; }
-  :global([data-glass="on"]) main { background: color-mix(in srgb, var(--bg) 92%, transparent); }
-  /* On/off settings as switches (Material 3, macOS). */
-  :global([data-switches="on"]) .check input[type="checkbox"] {
-    appearance: none; width: 36px; height: 20px; border-radius: 10px; margin: 0; position: relative; cursor: pointer;
-    background: var(--btn); border: 2px solid var(--border); box-sizing: border-box; transition: background .15s;
+  :global([data-glass="on"]) .main, :global([data-glass="on"]) aside, :global([data-glass="on"]) footer { background: var(--bg); }
+  :global([data-glass="on"]) main { background: transparent; }
+  /* Default look: the tab icons, settings search/groups and FAB are hidden. */
+  .tabs { display: contents; }
+  .tabicon, .gear .tablabel, .tabgap, .setsearch, .setgroup, .fab { display: none; }
+  .tabicon :global(svg) { display: block; }
+
+  /* ---------------------------------------------------------- Material 3 --
+     Rail navigation, top app bar, tonal surfaces, list cards, pill buttons,
+     chips with checks, segmented Show filters, 52x32 switches, FAB. */
+  :global([data-style="material"]) main { display: grid; grid-template-columns: 80px 1fr; grid-template-rows: 64px 1fr auto; }
+  :global([data-style="material"]) header { display: contents; }
+  :global([data-style="material"]) h1 { grid-column: 2; grid-row: 1; align-self: center; margin: 0 24px; font: 400 22px/28px var(--font-family); color: var(--text); }
+  :global([data-style="material"]) .tabs { display: flex; flex-direction: column; align-items: center; gap: 12px; grid-column: 1; grid-row: 1 / 3; padding: 12px 0; background: var(--surface); }
+  :global([data-style="material"]) .tabgap { display: block; flex: 1; }
+  :global([data-style="material"]) .tab, :global([data-style="material"]) .tab.gear {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; min-height: 0; padding: 0; margin: 0;
+    background: none !important; border: 0; color: var(--muted); font: 500 12px/16px var(--font-family);
   }
-  :global([data-switches="on"]) .check input[type="checkbox"]::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left .15s;
-  }
-  :global([data-switches="on"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
-  :global([data-switches="on"]) .check input[type="checkbox"]:checked::after { left: 18px; background: var(--on-accent); }
+  :global([data-style="material"]) .tab .tabicon { display: grid; place-items: center; width: 56px; height: 32px; border-radius: 16px; color: var(--muted); }
+  :global([data-style="material"]) .tab:hover .tabicon { background: color-mix(in srgb, var(--text) 8%, transparent); }
+  :global([data-style="material"]) .tab.active .tabicon { background: var(--secondary-container); color: var(--on-secondary-container); }
+  :global([data-style="material"]) .tab.active { color: var(--text); font-weight: 700; }
+  :global([data-style="material"]) .tabcount, :global([data-style="material"]) .gearglyph { display: none; }
+  :global([data-style="material"]) .gear .tablabel { display: inline; }
+  :global([data-style="material"]) .body { grid-column: 2; grid-row: 2; }
+  :global([data-style="material"]) footer { grid-column: 1 / 3; border-top: 0; background: var(--surface); }
+  :global([data-style="material"]) .main { padding: 8px 24px 96px; }
+  :global([data-style="material"]) button { border: 0; border-radius: 20px; min-height: 40px; padding: 0 24px; font-weight: 500; letter-spacing: .1px; }
+  :global([data-style="material"]) button.mini, :global([data-style="material"]) .chips button.mini { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; }
+  :global([data-style="material"]) button:hover:not(:disabled) { background: color-mix(in srgb, var(--btn) 92%, var(--text)); }
+  :global([data-style="material"]) button:active:not(:disabled) { background: color-mix(in srgb, var(--btn) 88%, var(--text)); }
+  :global([data-style="material"]) button.primary, :global([data-style="material"]) button.active:not(.tab):not(.setitem) { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="material"]) button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 92%, var(--on-accent)); }
+  :global([data-style="material"]) button.danger { background: transparent; border: 1px solid var(--outline); color: var(--danger-text); }
+  :global([data-style="material"]) button:disabled { opacity: .38; }
+  :global([data-style="material"]) button.link { min-height: 0; padding: 0; border-radius: 0; background: none; }
+  :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="material"]) select {
+    min-height: 56px; border: 0; border-radius: 28px; padding: 0 24px; background: var(--sc-high); box-sizing: border-box; }
+  :global([data-style="material"]) input.small:not([type="checkbox"]) { min-height: 40px; height: 40px; border-radius: 20px; padding: 0 16px; }
+  :global([data-style="material"]) .toolbar button:last-child { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="material"]) .tag { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; font-size: 14px; font-weight: 500; box-sizing: border-box; }
+  :global([data-style="material"]) .tag.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+  :global([data-style="material"]) button.tag.on::before { content: "✓"; margin-right: 6px; }
+  :global([data-style="material"]) .tagbar, :global([data-style="material"]) .groups { gap: 8px; margin-bottom: 12px; }
+  /* Show filters as one segmented button. */
+  :global([data-style="material"]) .showbar { gap: 0; }
+  :global([data-style="material"]) .showbar .tag { border-radius: 0; margin-left: -1px; min-height: 40px; padding: 0 16px; }
+  :global([data-style="material"]) .showbar .tag:nth-child(2) { border-radius: 20px 0 0 20px; margin-left: 8px; }
+  :global([data-style="material"]) .showbar .tag:last-child { border-radius: 0 20px 20px 0; }
+  :global([data-style="material"]) .showbar > .muted { margin-right: 0; }
+  :global([data-style="material"]) .selbar, :global([data-style="material"]) .form { background: var(--sc-low); border: 0; border-radius: 16px; padding: 12px 16px; box-shadow: none; }
+  /* Lists as cards of 72 px items. */
+  :global([data-style="material"]) table { border-collapse: separate; border-spacing: 0; background: var(--sc-low); border-radius: 12px; overflow: hidden; }
+  :global([data-style="material"]) th { padding: 12px 16px; font: 500 14px/20px var(--font-family); color: var(--muted); }
+  :global([data-style="material"]) td { padding: 8px 16px; min-height: 72px; height: 72px; border-top: 1px solid var(--outline-variant); }
+  :global([data-style="material"]) tr:hover td { background: color-mix(in srgb, var(--text) 8%, var(--sc-low)); }
+  :global([data-style="material"]) tr.sel td { background: var(--secondary-container); color: var(--on-secondary-container); }
+  :global([data-style="material"]) .who b { font: 400 16px/24px var(--font-family); }
+  :global([data-style="material"]) .who small { font-size: 14px; }
+  :global([data-style="material"]) .card { background: var(--sc-low); border: 0; border-radius: 12px; padding: 16px; }
+  :global([data-style="material"]) aside { background: var(--sc-low); border-left: 0; border-radius: 16px 0 0 16px; padding: 16px 20px; }
+  :global([data-style="material"]) .badge { border-radius: 8px; padding: 2px 8px; background: var(--primary-container); color: var(--on-primary-container); font-weight: 500; }
+  /* Settings: a drawer of 56 px fully rounded items; sections as cards. */
+  :global([data-style="material"]) .setpane { width: 280px; border-right: 0; padding: 12px; gap: 0; }
+  :global([data-style="material"]) .setitem { min-height: 56px; border-radius: 28px; padding: 0 16px 0 16px; font: 500 14px/20px var(--font-family); color: var(--muted); }
+  :global([data-style="material"]) .setitem.active { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 700; }
+  :global([data-style="material"]) .setitem.active .seticon { color: var(--on-secondary-container); }
+  :global([data-style="material"]) .settings h3, :global([data-style="material"]) .setsec > h3 { font: 400 22px/28px var(--font-family); margin: 8px 0 16px; }
+  :global([data-style="material"]) .settings h4 { font: 500 14px/20px var(--font-family); color: var(--accent); margin: 20px 0 8px; }
+  :global([data-style="material"]) .setsec .check { min-height: 56px; padding: 0 16px; margin: 0; background: var(--sc-low); flex-direction: row-reverse; justify-content: space-between; font-size: 16px; }
+  :global([data-style="material"]) .setsec h4 + .check { border-radius: 12px 12px 0 0; }
+  :global([data-style="material"]) .setsec .check:not(:has(+ .check)) { border-radius: 0 0 12px 12px; }
+  :global([data-style="material"]) .setsec h4 + .check:not(:has(+ .check)) { border-radius: 12px; }
+  :global([data-style="material"]) .setsec .check + .check { border-top: 1px solid var(--outline-variant); }
+  :global([data-style="material"]) .theme, :global([data-style="material"]) .stylecard { background: var(--sc-low); border: 1px solid var(--outline-variant); border-radius: 12px; padding: 12px; }
+  :global([data-style="material"]) .theme.on, :global([data-style="material"]) .stylecard.on { background: var(--secondary-container); color: var(--on-secondary-container); outline: 0; border-color: transparent; }
+  /* 52x32 switch: outlined track, 16 px thumb off; primary track, 24 px thumb on. */
+  :global([data-style="material"]) .check input[type="checkbox"] {
+    appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; position: relative; cursor: pointer;
+    background: var(--sc-highest); border: 2px solid var(--outline); box-sizing: border-box; transition: background .15s, border-color .15s; }
+  :global([data-style="material"]) .check input[type="checkbox"]::after {
+    content: ""; position: absolute; top: 50%; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline);
+    transform: translateY(-50%); transition: left .15s, width .15s, height .15s, background .15s; }
+  :global([data-style="material"]) .check input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+  :global([data-style="material"]) .check input[type="checkbox"]:checked::after { left: 22px; width: 24px; height: 24px; background: var(--on-accent); }
+  :global([data-style="material"]) .check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :global([data-style="material"]) .fab {
+    display: flex; align-items: center; gap: 12px; position: fixed; right: 24px; bottom: 40px; z-index: 5; min-height: 56px; padding: 0 20px 0 16px;
+    border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); box-shadow: 0 3px 6px rgba(0,0,0,.3); font-weight: 500; }
+  :global([data-style="material"]) .fab:hover { background: color-mix(in srgb, var(--primary-container) 92%, var(--on-primary-container)) !important; }
+
+  /* ------------------------------------------------------------ macOS 27 --
+     Segmented tab bar, translucent sidebar with search and groups, grouped
+     inset sections with hairlines, switches, small 6 px buttons. */
+  :global([data-style="macos"]) header { padding: 10px 16px; border-bottom: 1px solid var(--line); gap: 12px; }
+  :global([data-style="macos"]) h1 { font-size: 15px; font-weight: 600; }
+  :global([data-style="macos"]) .tabs { display: flex; flex: 1; align-items: center; gap: 2px; }
+  :global([data-style="macos"]) .tab:not(.gear) { min-height: 0; padding: 3px 14px; border-radius: 6px; background: transparent; box-shadow: none !important; font-size: 13px; }
+  :global([data-style="macos"]) .tabs { background: none; }
+  :global([data-style="macos"]) .tab:first-child { margin-left: 4px; }
+  :global([data-style="macos"]) .tab.active:not(.gear) { background: var(--accent) !important; color: var(--on-accent); }
+  :global([data-style="macos"]) .tab:not(.gear):not(.active):hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+  :global([data-style="macos"]) .tabgap { display: block; flex: 1; }
+  :global([data-style="macos"]) .tab.gear { background: transparent; box-shadow: none !important; padding: 4px; border-radius: 7px; min-height: 0; }
+  :global([data-style="macos"]) .tab.gear .tabicon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
+  :global([data-style="macos"]) .tab.gear.active .tabicon { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+  :global([data-style="macos"]) .tab.gear.active { background: transparent !important; }
+  :global([data-style="macos"]) .gearglyph { display: none; }
+  :global([data-style="macos"]) button { border: 0; border-radius: 6px; background: var(--btn); font-size: 13px; padding: 3px 10px; }
+  :global([data-style="macos"]) button.mini { padding: 1px 8px; font-size: 11px; border-radius: 5px; }
+  :global([data-style="macos"]) button:hover:not(:disabled) { background: var(--btn-hover); }
+  :global([data-style="macos"]) input:not([type="checkbox"]):not([type="color"]), :global([data-style="macos"]) select { border: 0; border-radius: 6px; background: var(--input); box-shadow: inset 0 0 0 0.5px var(--border); padding: 4px 10px; font-size: 13px; }
+  :global([data-style="macos"]) .tag { border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 9%, transparent); padding: 1px 8px; font-size: 11px; color: var(--muted); }
+  :global([data-style="macos"]) .tag.on { background: var(--accent); color: var(--on-accent); }
+  :global([data-style="macos"]) .badge { border-radius: 8px; font-size: 10px; padding: 1px 7px; }
+  :global([data-style="macos"]) .selbar, :global([data-style="macos"]) .form, :global([data-style="macos"]) .card { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none; padding: 12px 14px; }
+  :global([data-style="macos"]) .main { padding: 18px 24px; }
+  :global([data-style="macos"]) table { border-collapse: separate; border-spacing: 0; background: var(--raised); border-radius: 12px; overflow: hidden; }
+  :global([data-style="macos"]) th { font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); padding: 8px 14px; background: var(--bg); }
+  :global([data-style="macos"]) td { padding: 10px 14px; border-top: 0; box-shadow: inset 0 1px 0 var(--line); }
+  :global([data-style="macos"]) td:first-child { box-shadow: inset 52px 1px 0 -51px var(--line); }
+  :global([data-style="macos"]) tbody tr:first-child td { box-shadow: none; }
+  :global([data-style="macos"]) tr:hover td { background: color-mix(in srgb, var(--text) 4%, var(--raised)); }
+  :global([data-style="macos"]) tr.sel td { background: color-mix(in srgb, var(--accent) 18%, var(--raised)); }
+  :global([data-style="macos"]) .who b { font-size: 13px; font-weight: 600; }
+  :global([data-style="macos"]) .who small { font-size: 12px; }
+  :global([data-style="macos"]) aside { border-left: 1px solid var(--line); }
+  /* Settings sidebar. */
+  :global([data-style="macos"]) .setlayout { gap: 0; margin: -18px -24px; min-height: calc(100vh - 92px); }
+  :global([data-style="macos"]) .setpane { width: 240px; padding: 12px 10px; border-right: 0; min-height: calc(100vh - 92px); gap: 1px; box-sizing: border-box; }
+  :global([data-style="macos"]) .setpane.collapsed { width: 60px; }
+  :global([data-style="macos"]) .setsearch { display: block; flex: none; height: 28px; min-height: 0 !important; width: 100%; box-sizing: border-box; margin: 0 0 10px; border-radius: 8px !important; background: color-mix(in srgb, var(--text) 9%, transparent) !important; box-shadow: none !important; padding: 5px 10px 5px 28px !important;
+    background-image: radial-gradient(circle at 12px 50%, transparent 4px, var(--muted) 4.5px, transparent 5.5px) !important; }
+  :global([data-style="macos"]) .setpane.collapsed .setsearch, :global([data-style="macos"]) .setpane.collapsed .setgroup { display: none; }
+  :global([data-style="macos"]) .setgroup { display: block; margin: 10px 10px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  :global([data-style="macos"]) .setitem { padding: 5px 10px; border-radius: 7px; font-size: 13px; gap: 8px; background: transparent; }
+  :global([data-style="macos"]) .setitem .seticon { color: var(--accent); }
+  :global([data-style="macos"]) .setitem .seticon :global(svg) { width: 16px; height: 16px; }
+  :global([data-style="macos"]) .setitem.active { background: var(--accent); color: var(--on-accent); font-weight: 400; }
+  :global([data-style="macos"]) .setitem.active .seticon { color: var(--on-accent); }
+  :global([data-style="macos"]) .setbody { padding: 24px 28px; max-width: 720px; }
+  :global([data-style="macos"]) .settings h3, :global([data-style="macos"]) .setsec > h3 { font-size: 17px; font-weight: 600; margin: 0 0 14px; }
+  :global([data-style="macos"]) .settings h4 { font-size: 13px; font-weight: 600; margin: 22px 0 6px 4px; color: var(--text); }
+  /* Grouped inset rows: each run of rows under a heading is one card. */
+  :global([data-style="macos"]) .setsec .check { margin: 0; padding: 10px 14px; background: var(--raised); flex-direction: row-reverse; justify-content: space-between; font-size: 13px; }
+  :global([data-style="macos"]) .setsec h4 + .check { border-radius: 12px 12px 0 0; }
+  :global([data-style="macos"]) .setsec .check:not(:has(+ .check)) { border-radius: 0 0 12px 12px; }
+  :global([data-style="macos"]) .setsec h4 + .check:not(:has(+ .check)) { border-radius: 12px; }
+  :global([data-style="macos"]) .setsec .check + .check { box-shadow: inset 0 1px 0 var(--line); }
+  :global([data-style="macos"]) .setsec p.muted { font-size: 11px; margin: 6px 4px; }
+  :global([data-style="macos"]) .theme, :global([data-style="macos"]) .stylecard { background: var(--raised); border: 0; border-radius: 12px; box-shadow: none !important; }
+  :global([data-style="macos"]) .theme.on, :global([data-style="macos"]) .stylecard.on { outline: 2px solid var(--accent); outline-offset: 0; }
+  /* Switches: pill track, white thumb with a soft shadow. */
+  :global([data-style="macos"]) .check input[type="checkbox"] {
+    appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; position: relative; cursor: pointer;
+    background: var(--switch-off, #39393d); border: 0; transition: background .15s; }
+  :global([data-style="macos"]) .check input[type="checkbox"]::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: left .15s; }
+  :global([data-style="macos"]) .check input[type="checkbox"]:checked { background: var(--accent); }
+  :global([data-style="macos"]) .check input[type="checkbox"]:checked::after { left: 18px; }
+  :global([data-style="macos"]) .check input[type="checkbox"]:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; }
+  :global([data-style="macos"][data-theme="light"]) { --switch-off: #e3e3e6; }
   /* Only ordinary buttons take the style's button shape and height. */
   button.mini, button.tag, .chipbtn, button.x, button.link, button.dot, .setitem, button.theme, button.stylecard { min-height: 0; }
   button.theme, button.stylecard { border-radius: var(--r-card, 8px); border: 1px solid var(--border); }
@@ -1178,6 +1346,14 @@
   .accents { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dot { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
   .dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+  /* Accent swatches: always circles, whatever the style's button rules say. */
+  button.dot { flex: none; box-sizing: border-box; aspect-ratio: 1; min-width: 0; min-height: 0 !important; padding: 0 !important; border-radius: 50% !important; position: relative; }
+  :global([data-style="material"]) button.dot { width: 40px; height: 40px; border: 0; }
+  :global([data-style="material"]) button.dot.on { outline: 3px solid var(--text); outline-offset: 3px; }
+  :global([data-style="material"]) button.dot.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--on-accent); font-size: 18px; font-weight: 700; text-shadow: 0 0 2px rgba(0,0,0,.5); }
+  :global([data-style="macos"]) button.dot { width: 20px; height: 20px; border: 0; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.25) !important; }
+  :global([data-style="macos"]) button.dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+  :global([data-style="macos"]) button.dot.on::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff; }
   input[type="color"] { flex: none; width: 44px; height: 30px; padding: 2px; }
   .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
   .token { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 14px; }

@@ -164,7 +164,7 @@ fn view_info() -> ViewInfo {
         [p.bg, p.btn, p.text, p.accent]
     };
     let mut icons: BTreeMap<&'static str, &'static [&'static str]> = BTreeMap::new();
-    for n in ["update", "health", "source", "palette", "info", "collapse", "expand"] {
+    for n in ["update", "health", "source", "palette", "info", "collapse", "expand", "apps", "search", "installed", "settings", "add", "check", "chevron"] {
         icons.insert(n, view::icon_svg_paths(n));
     }
     ViewInfo {
