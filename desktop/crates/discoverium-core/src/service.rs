@@ -45,6 +45,7 @@ mod library;
 mod source_settings;
 mod versions;
 mod app_options;
+pub mod misc;
 pub mod order;
 pub use app_options::AppAction;
 /// A saved UI value, for front ends that do not depend on serde_json.
@@ -92,6 +93,9 @@ pub struct Store {
     /// `GHReqPrefix`). Tokens are never stored here.
     #[serde(default)]
     pub source_settings: BTreeMap<String, serde_json::Value>,
+    /// Misc items (scripts, mods, files).
+    #[serde(default)]
+    pub misc: Vec<misc::MiscItem>,
     /// File format version (see [`STORE_SCHEMA`]); 0 for files from before it.
     #[serde(default)]
     pub schema: u32,
@@ -428,6 +432,7 @@ pub struct Snapshot {
     pub downloads: BTreeMap<String, DownloadedFile>,
     /// Source-specific settings that aren't secret (see [`Store::source_settings`]).
     pub source_settings: BTreeMap<String, serde_json::Value>,
+    pub misc: Vec<misc::MiscItem>,
     /// Which tokens are set (never the tokens).
     pub sources: SourceConfigView,
 }
@@ -551,6 +556,7 @@ impl Backend {
                 ui: store.ui,
                 sources: proxy_config(&store.source_settings).view(),
                 source_settings: store.source_settings,
+                misc: store.misc,
                 found: store.found,
                 searched: store.searched,
                 ..Default::default()
@@ -1025,7 +1031,7 @@ impl Backend {
 
     fn persist(&self) {
         let s = self.state.lock().unwrap();
-        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), found: s.found.clone(), searched: s.searched.clone(), schema: STORE_SCHEMA };
+        let store = Store { apps: s.apps.clone(), tags: s.tags.clone(), groups: s.groups.clone(), manual: s.manual.clone(), ui: s.ui.clone(), source_settings: s.source_settings.clone(), misc: s.misc.clone(), found: s.found.clone(), searched: s.searched.clone(), schema: STORE_SCHEMA };
         drop(s);
         if let Err(e) = store.save(&self.path) {
             self.set_status(format!("Couldn't save: {e}"));

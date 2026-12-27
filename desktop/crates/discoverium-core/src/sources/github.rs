@@ -218,6 +218,45 @@ impl Source for GitHub {
         Ok(RepoInfo { archived: Some(repo.archived || repo.disabled), web_url: repo.html_url })
     }
 
+    async fn revision(&self, client: &reqwest::Client, standard_url: &Url, watch: &super::Watch) -> anyhow::Result<super::Revision> {
+        use super::{path_segments, query_value, Revision, Watch};
+        #[derive(Deserialize)]
+        struct Tag {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct CommitInner {
+            message: String,
+        }
+        #[derive(Deserialize)]
+        struct Commit {
+            sha: String,
+            commit: CommitInner,
+        }
+        #[derive(Deserialize)]
+        struct Content {
+            sha: String,
+        }
+        let (o, r) = Self::owner_repo(standard_url)?;
+        let base = format!("https://api.github.com/repos/{o}/{r}");
+        match watch {
+            Watch::Tag => {
+                let tags: Vec<Tag> = config::github_get(client, &format!("{base}/tags?per_page=1")).await?.json("Tags")?;
+                tags.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::anyhow!("no tags yet"))
+            }
+            Watch::Commit { branch } => {
+                let b = branch.as_deref().map(|b| format!("&sha={}", query_value(b))).unwrap_or_default();
+                let c: Vec<Commit> = config::github_get(client, &format!("{base}/commits?per_page=1{b}")).await?.json("Commits")?;
+                c.first().map(|c| Revision::sha(&c.sha, &c.commit.message)).ok_or_else(|| anyhow::anyhow!("no commits"))
+            }
+            Watch::File { branch, path } => {
+                let b = branch.as_deref().map(|b| format!("?ref={}", query_value(b))).unwrap_or_default();
+                let c: Content = config::github_get(client, &format!("{base}/contents/{}{b}", path_segments(path))).await?.json("File")?;
+                Ok(Revision::sha(&c.sha, ""))
+            }
+        }
+    }
+
     async fn releases(
         &self,
         client: &reqwest::Client,

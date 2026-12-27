@@ -89,6 +89,50 @@ impl Source for Codeberg {
         Ok(super::RepoInfo { archived: Some(repo.archived), web_url: repo.html_url })
     }
 
+    async fn revision(&self, client: &reqwest::Client, standard_url: &Url, watch: &super::Watch) -> anyhow::Result<super::Revision> {
+        use super::{path_segments, query_value, Revision, Watch};
+        #[derive(serde::Deserialize)]
+        struct Tag {
+            name: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct CommitInner {
+            message: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Commit {
+            sha: String,
+            commit: CommitInner,
+        }
+        #[derive(serde::Deserialize)]
+        struct Content {
+            sha: String,
+        }
+        let (o, r) = Self::owner_repo(standard_url)?;
+        let base = format!("https://{CODEBERG}/api/v1/repos/{o}/{r}");
+        let token = config::current().forgejo_token;
+        let get = |url: String| {
+            let token = token.clone();
+            async move { config::api_get(client, &url, CODEBERG, token.as_deref(), Auth::TokenHeader, "Codeberg").await }
+        };
+        match watch {
+            Watch::Tag => {
+                let t: Vec<Tag> = get(format!("{base}/tags?limit=1")).await?.json("Tags")?;
+                t.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::anyhow!("no tags yet"))
+            }
+            Watch::Commit { branch } => {
+                let b = branch.as_deref().map(|b| format!("&sha={}", query_value(b))).unwrap_or_default();
+                let c: Vec<Commit> = get(format!("{base}/commits?limit=1&stat=false{b}")).await?.json("Commits")?;
+                c.first().map(|c| Revision::sha(&c.sha, &c.commit.message)).ok_or_else(|| anyhow::anyhow!("no commits"))
+            }
+            Watch::File { branch, path } => {
+                let b = branch.as_deref().map(|b| format!("?ref={}", query_value(b))).unwrap_or_default();
+                let c: Content = get(format!("{base}/contents/{}{b}", path_segments(path))).await?.json("File")?;
+                Ok(Revision::sha(&c.sha, ""))
+            }
+        }
+    }
+
     async fn releases(&self, client: &reqwest::Client, standard_url: &Url, settings: &CommonSettings, page: u32) -> anyhow::Result<ReleasePage> {
         let raw = self.fetch(client, standard_url, VERSIONS_PER_PAGE, page.max(1)).await?;
         let more = raw.len() as u32 == VERSIONS_PER_PAGE;

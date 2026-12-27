@@ -90,6 +90,11 @@ pub trait Source: Send + Sync {
         Ok(RepoInfo::default())
     }
 
+    /// The current tag, commit or file version (Misc items).
+    async fn revision(&self, _client: &reqwest::Client, _standard_url: &Url, _watch: &Watch) -> anyhow::Result<Revision> {
+        anyhow::bail!("{} can only watch releases", self.name())
+    }
+
     /// One page (from 1) of releases, newest first, pre-releases included
     /// and marked, for picking a version. Sources that can't list releases
     /// return just the latest one.
@@ -106,6 +111,53 @@ pub trait Source: Send + Sync {
         let latest = self.latest_release(client, standard_url, settings).await?;
         Ok(ReleasePage { releases: vec![latest], more: false })
     }
+}
+
+/// What a Misc item watches besides releases.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Watch {
+    /// The newest tag, in the host's order.
+    Tag,
+    /// The newest commit on a branch (`None`: the default branch).
+    Commit { branch: Option<String> },
+    /// One file in the repo, compared by its blob SHA.
+    File { branch: Option<String>, path: String },
+}
+
+/// A tag, commit or file version.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Revision {
+    /// What is compared: tag name, commit SHA or blob SHA.
+    pub id: String,
+    /// Short form to show (a tag, or 7 characters of a SHA).
+    pub label: String,
+    /// The commit message's first line, when known.
+    #[serde(default)]
+    pub note: String,
+}
+
+impl Revision {
+    pub fn sha(id: &str, note: &str) -> Self {
+        Revision { id: id.into(), label: id.chars().take(7).collect(), note: note.lines().next().unwrap_or("").into() }
+    }
+    pub fn tag(name: &str) -> Self {
+        Revision { id: name.into(), label: name.into(), note: String::new() }
+    }
+}
+
+/// A repo path made safe for a URL, each segment encoded.
+pub(crate) fn path_segments(path: &str) -> String {
+    path.trim_matches('/')
+        .split('/')
+        .map(|s| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().replace('+', "%20"))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A branch for a query string ("" when none).
+pub(crate) fn query_value(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 /// A page of [`Source::releases`].

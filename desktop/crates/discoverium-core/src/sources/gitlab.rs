@@ -187,6 +187,47 @@ impl Source for GitLab {
         Ok(super::RepoInfo { archived: Some(p.archived), web_url: p.web_url })
     }
 
+    async fn revision(&self, client: &reqwest::Client, standard_url: &Url, watch: &super::Watch) -> anyhow::Result<super::Revision> {
+        use super::{query_value, Revision, Watch};
+        #[derive(Deserialize)]
+        struct Tag {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct Commit {
+            id: String,
+            #[serde(default)]
+            title: String,
+        }
+        #[derive(Deserialize)]
+        struct File {
+            blob_id: String,
+        }
+        let base = format!("https://{GITLAB}/api/v4/projects/{}/repository", urlencode(&Self::project_path(standard_url)?));
+        let token = config::current().gitlab_token;
+        let get = |url: String| {
+            let token = token.clone();
+            async move { config::api_get(client, &url, GITLAB, token.as_deref(), Auth::Bearer, "GitLab").await }
+        };
+        match watch {
+            Watch::Tag => {
+                let t: Vec<Tag> = get(format!("{base}/tags?per_page=1")).await?.json("Tags")?;
+                t.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::anyhow!("no tags yet"))
+            }
+            Watch::Commit { branch } => {
+                let b = branch.as_deref().map(|b| format!("&ref_name={}", query_value(b))).unwrap_or_default();
+                let c: Vec<Commit> = get(format!("{base}/commits?per_page=1{b}")).await?.json("Commits")?;
+                c.first().map(|c| Revision::sha(&c.id, &c.title)).ok_or_else(|| anyhow::anyhow!("no commits"))
+            }
+            Watch::File { branch, path } => {
+                // GitLab wants the whole path as one encoded segment.
+                let p = urlencode(path.trim_matches('/'));
+                let f: File = get(format!("{base}/files/{p}?ref={}", query_value(branch.as_deref().unwrap_or("HEAD")))).await?.json("File")?;
+                Ok(Revision::sha(&f.blob_id, ""))
+            }
+        }
+    }
+
     async fn releases(&self, client: &reqwest::Client, standard_url: &Url, settings: &CommonSettings, page: u32) -> anyhow::Result<ReleasePage> {
         let raw = self.fetch(client, standard_url, VERSIONS_PER_PAGE, page.max(1)).await?;
         let more = raw.len() as u32 == VERSIONS_PER_PAGE;
