@@ -193,6 +193,8 @@ pub struct Look {
     pub accent_text: String,
     pub compact: bool,
     pub density: Density,
+    /// Shapes, type and translucency: Discoverium, Material 3 or macOS 27.
+    pub style: StyleSpec,
 }
 
 /// Spacing in logical pixels, normal or compact.
@@ -212,17 +214,292 @@ pub const NORMAL: Density = Density { gap: 8.0, btn_pad_x: 12.0, btn_pad_y: 6.0,
 pub const COMPACT: Density = Density { gap: 5.0, btn_pad_x: 8.0, btn_pad_y: 3.0, cell_pad: 5.0, main_pad_x: 10.0, main_pad_y: 8.0, font: 13.0, icon: 24.0 };
 
 pub fn look(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool) -> Look {
+    look_env(ui, windows_dark, true)
+}
+
+/// As [`look`], with Windows' "Transparency effects" setting: when it is
+/// off, translucent styles use solid fills.
+pub fn look_env(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool, transparency: bool) -> Look {
     let theme = resolve_theme(ui.get("theme").and_then(|v| v.as_str()), windows_dark);
-    let palette = palette(theme).clone();
-    let accent = ui
+    let style_key = style_key(ui);
+    let saved_accent = ui
         .get("accent")
         .and_then(|v| v.as_str())
         .filter(|a| parse_hex(a).is_some())
-        .map(str::to_lowercase)
-        .unwrap_or_else(|| palette.accent.to_string());
+        .map(str::to_lowercase);
+    let base = palette(theme);
+    let accent = saved_accent.clone().unwrap_or_else(|| style_accent(style_key, theme).unwrap_or(base.accent).to_string());
+    let palette = styled_palette(base, theme, style_key, &accent);
     let compact = ui.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
-    let accent_text = if theme == "light" { mix(&accent, "#000000", 0.30) } else { accent.clone() };
-    Look { theme, on_accent: on_accent(&accent), accent_text, palette, accent, compact, density: if compact { COMPACT } else { NORMAL } }
+    let accent_text = if !palette.dark { mix(&accent, "#000000", 0.30) } else { accent.clone() };
+    let mut style = style_spec(style_key);
+    // High contrast and "Transparency effects" off: no see-through parts.
+    if theme == "contrast" || !transparency {
+        style.chrome_alpha = 1.0;
+        style.backdrop = "none";
+    }
+    let density = style_density(style_key, compact);
+    Look { theme, on_accent: on_accent(&accent), accent_text, palette, accent, compact, density, style }
+}
+
+// --------------------------------------------------------------- style ---
+
+/// A style as Settings › Appearance lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StyleInfo {
+    /// Saved as `style` in the look settings.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub note: &'static str,
+}
+
+pub const STYLES: [StyleInfo; 3] = [
+    StyleInfo { key: "default", name: "Discoverium", note: "The standard look" },
+    StyleInfo { key: "material", name: "Material 3", note: "Tonal colours from the accent, pill buttons, rounded cards" },
+    StyleInfo { key: "macos", name: "macOS 27", note: "Translucent sidebar and toolbar, small controls, round corners" },
+];
+
+pub const STYLE_HEADING: &str = "Style";
+pub const STYLE_NOTE: &str = "Works with every theme and accent colour. Translucency follows Windows' Transparency effects setting.";
+
+/// Shapes, type and effects of a style, in logical pixels. Each front end
+/// uses what its toolkit can draw (see docs/frontend-parity.md).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct StyleSpec {
+    pub key: &'static str,
+    /// Font families in order of preference: the first one installed wins.
+    pub fonts: &'static [&'static str],
+    /// Buttons and text fields.
+    pub radius: f32,
+    /// Panels, cards and boxes.
+    pub radius_card: f32,
+    /// Tag and filter chips.
+    pub radius_chip: f32,
+    /// Buttons fully rounded (radius = half the height).
+    pub pill_buttons: bool,
+    /// Ordinary buttons drawn with an outline (else a filled, tonal fill).
+    pub button_border: bool,
+    /// Smallest height of a button or text field.
+    pub control_height: f32,
+    /// On/off settings as switches instead of checkboxes.
+    pub switches: bool,
+    /// Settings categories drawn as rounded pills with a tonal fill.
+    pub nav_pill: bool,
+    pub heading_weight: u16,
+    /// Blur radius of the shadow under cards and panels (0 = none).
+    pub shadow: f32,
+    /// Opacity of the toolbar and Settings sidebar (1 = solid).
+    pub chrome_alpha: f32,
+    /// What shows through the translucent parts: "none", or "glass" (the
+    /// Windows backdrop: Mica on Windows 11, acrylic blur on Windows 10).
+    pub backdrop: &'static str,
+    /// Opacity of the hover tint over a control (Material's state layer).
+    pub hover_layer: f32,
+}
+
+const STYLE_DEFAULT: StyleSpec = StyleSpec {
+    key: "default",
+    fonts: &["Segoe UI"],
+    radius: 6.0,
+    radius_card: 8.0,
+    radius_chip: 10.0,
+    pill_buttons: false,
+    button_border: true,
+    control_height: 0.0,
+    switches: false,
+    nav_pill: false,
+    heading_weight: 700,
+    shadow: 0.0,
+    chrome_alpha: 1.0,
+    backdrop: "none",
+    hover_layer: 0.0,
+};
+const STYLE_MATERIAL: StyleSpec = StyleSpec {
+    key: "material",
+    // Roboto when installed (Apache 2.0), else Windows' own font.
+    fonts: &["Roboto", "Segoe UI Variable Text", "Segoe UI"],
+    radius: 20.0,
+    radius_card: 16.0,
+    radius_chip: 8.0,
+    pill_buttons: true,
+    button_border: false,
+    control_height: 40.0,
+    switches: true,
+    nav_pill: true,
+    heading_weight: 500,
+    shadow: 3.0,
+    chrome_alpha: 1.0,
+    backdrop: "none",
+    hover_layer: 0.08,
+};
+const STYLE_MACOS: StyleSpec = StyleSpec {
+    key: "macos",
+    // SF Pro may not be shipped with an app; Windows' variable font is closest.
+    fonts: &["SF Pro Text", "Segoe UI Variable Text", "Segoe UI"],
+    radius: 7.0,
+    radius_card: 12.0,
+    radius_chip: 12.0,
+    pill_buttons: false,
+    button_border: false,
+    control_height: 26.0,
+    switches: true,
+    nav_pill: false,
+    heading_weight: 600,
+    shadow: 8.0,
+    chrome_alpha: 0.72,
+    backdrop: "glass",
+    hover_layer: 0.0,
+};
+
+/// The saved style, or "default".
+pub fn style_key(ui: &BTreeMap<String, serde_json::Value>) -> &'static str {
+    match ui.get("style").and_then(|v| v.as_str()) {
+        Some("material") => "material",
+        Some("macos") => "macos",
+        _ => "default",
+    }
+}
+
+pub fn style_spec(key: &str) -> StyleSpec {
+    match key {
+        "material" => STYLE_MATERIAL,
+        "macos" => STYLE_MACOS,
+        _ => STYLE_DEFAULT,
+    }
+}
+
+/// Spacing per style: Material is roomier, macOS tighter.
+pub fn style_density(key: &str, compact: bool) -> Density {
+    let d = if compact { COMPACT } else { NORMAL };
+    match key {
+        "material" => Density { btn_pad_x: d.btn_pad_x + 8.0, btn_pad_y: d.btn_pad_y + 3.0, gap: d.gap + 2.0, ..d },
+        "macos" => Density { btn_pad_x: d.btn_pad_x - 2.0, btn_pad_y: (d.btn_pad_y - 2.0).max(1.0), font: d.font - 1.0, gap: d.gap - 1.0, ..d },
+        _ => d,
+    }
+}
+
+/// The style's own accent, used while none is saved (Dark and Light only).
+fn style_accent(style: &str, theme: &str) -> Option<&'static str> {
+    match (style, theme) {
+        ("material", "light") => Some("#6750a4"),
+        ("material", "dark") => Some("#d0bcff"),
+        ("macos", "light") => Some("#007aff"),
+        ("macos", "dark") => Some("#0a84ff"),
+        _ => None,
+    }
+}
+
+const MAC_DARK: Palette = Palette {
+    dark: true,
+    bg: "#1e1e1e",
+    surface: "#262626",
+    raised: "#2c2c2e",
+    btn: "#3a3a3c",
+    btn_hover: "#48484a",
+    input: "#1c1c1e",
+    border: "#3d3d40",
+    line: "#2c2c2e",
+    line_strong: "#38383a",
+    text: "#ebebf0",
+    muted: "#98989d",
+    heading: "#aeaeb2",
+    danger_border: "#ff453a",
+    danger_text: "#ff6961",
+    warn_bg: "#3a3220",
+    warn_text: "#ffd60a",
+    accent: "#0a84ff",
+};
+const MAC_LIGHT: Palette = Palette {
+    dark: false,
+    bg: "#f5f5f7",
+    surface: "#ffffff",
+    raised: "#f0f0f2",
+    btn: "#ffffff",
+    btn_hover: "#ececee",
+    input: "#ffffff",
+    border: "#d1d1d6",
+    line: "#e5e5ea",
+    line_strong: "#d8d8dc",
+    text: "#1d1d1f",
+    muted: "#6e6e73",
+    heading: "#3a3a3c",
+    danger_border: "#ff3b30",
+    danger_text: "#d70015",
+    warn_bg: "#fff4d6",
+    warn_text: "#6b4e00",
+    accent: "#007aff",
+};
+
+/// Colours are `&'static str`, so colours worked out at run time (Material's
+/// tonal surfaces) are kept once each; there are only a few per accent.
+fn intern(s: String) -> &'static str {
+    static SEEN: std::sync::Mutex<BTreeSet<&'static str>> = std::sync::Mutex::new(BTreeSet::new());
+    let mut seen = SEEN.lock().unwrap();
+    if let Some(found) = seen.get(s.as_str()) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(s.into_boxed_str());
+    seen.insert(leaked);
+    leaked
+}
+
+/// The theme's colours as the style draws them. Material derives tonal
+/// surfaces from the accent; macOS uses Apple's greys. OLED, High contrast
+/// and Warm keep their own colours under every style.
+pub fn styled_palette(base: &Palette, theme: &str, style: &str, accent: &str) -> Palette {
+    match (style, theme) {
+        ("macos", "dark") => MAC_DARK,
+        ("macos", "light") => MAC_LIGHT,
+        ("material", "dark") => {
+            let t = |grey: &str, share: f64| intern(mix(grey, accent, share));
+            let btn = t("#2b2a2f", 0.16);
+            Palette {
+                dark: true,
+                bg: t("#131315", 0.04),
+                surface: t("#1b1b1e", 0.06),
+                raised: t("#222225", 0.08),
+                btn,
+                btn_hover: intern(mix(btn, "#ffffff", 0.08)),
+                input: t("#2a292d", 0.06),
+                border: t("#8e8d93", 0.10),
+                line: t("#45444a", 0.08),
+                line_strong: t("#4c4b51", 0.10),
+                text: "#e6e1e5",
+                muted: "#c9c5ca",
+                heading: "#c9c5ca",
+                danger_border: "#f2b8b5",
+                danger_text: "#f2b8b5",
+                warn_bg: base.warn_bg,
+                warn_text: base.warn_text,
+                accent: "#d0bcff",
+            }
+        }
+        ("material", "light") => {
+            let t = |grey: &str, share: f64| intern(mix(grey, accent, share));
+            let btn = t("#e9e7ec", 0.18);
+            Palette {
+                dark: false,
+                bg: t("#fdfbff", 0.03),
+                surface: t("#f6f4f8", 0.05),
+                raised: t("#f0eef3", 0.07),
+                btn,
+                btn_hover: intern(mix(btn, "#000000", 0.06)),
+                input: t("#e6e4e9", 0.06),
+                border: t("#79777d", 0.10),
+                line: t("#cac8cd", 0.10),
+                line_strong: t("#c2c0c6", 0.12),
+                text: "#1c1b1f",
+                muted: "#49474d",
+                heading: "#49474d",
+                danger_border: "#b3261e",
+                danger_text: "#b3261e",
+                warn_bg: base.warn_bg,
+                warn_text: base.warn_text,
+                accent: "#6750a4",
+            }
+        }
+        _ => base.clone(),
+    }
 }
 
 /// "#rrggbb" to (r, g, b).
@@ -721,6 +998,42 @@ pub fn checksum_text(verified: Option<bool>) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn ui(v: serde_json::Value) -> BTreeMap<String, serde_json::Value> {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn styles_default_and_combine_with_themes() {
+        let plain = look(&ui(json!({})), true);
+        assert_eq!(plain.style.key, "default");
+        assert_eq!(plain.palette, DARK);
+        // Material: tonal colours from the saved accent, roomier buttons.
+        let m = look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true);
+        assert_eq!(m.style.key, "material");
+        assert_ne!(m.palette.bg, DARK.bg);
+        assert_eq!(m.accent, "#1fa19a");
+        assert!(m.density.btn_pad_x > NORMAL.btn_pad_x);
+        assert_eq!(look(&ui(json!({"style": "material", "accent": "#1fa19a"})), true).palette.bg, m.palette.bg);
+        // No accent saved: the style's own.
+        assert_eq!(look(&ui(json!({"style": "macos", "theme": "light"})), true).accent, "#007aff");
+        // Other themes keep their colours, but take the shapes.
+        let oled = look(&ui(json!({"style": "material", "theme": "oled"})), true);
+        assert_eq!(oled.palette, OLED);
+        assert!(oled.style.pill_buttons);
+    }
+
+    #[test]
+    fn glass_only_where_allowed() {
+        let mac = look(&ui(json!({"style": "macos"})), true);
+        assert!(mac.style.chrome_alpha < 1.0);
+        assert_eq!(mac.style.backdrop, "glass");
+        let solid = look_env(&ui(json!({"style": "macos"})), true, false);
+        assert_eq!(solid.style.chrome_alpha, 1.0);
+        assert_eq!(solid.style.backdrop, "none");
+        let hc = look(&ui(json!({"style": "macos", "theme": "contrast"})), true);
+        assert_eq!(hc.style.chrome_alpha, 1.0);
+    }
 
     fn set(ts: &[&str]) -> BTreeSet<String> {
         ts.iter().map(|t| t.to_string()).collect()
