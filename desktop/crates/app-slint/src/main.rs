@@ -22,6 +22,7 @@ mod detail;
 mod misc;
 mod filters;
 mod settings;
+mod shots;
 mod ui;
 
 use discoverium_core::{health, view};
@@ -407,9 +408,11 @@ struct State {
 fn main() -> Result<(), slint::PlatformError> {
     discoverium_platform::schedule::check_only_if_asked();
     // One running copy per data folder; held until the app exits.
-    let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
+    let headless = shots::wanted();
+    let instance = if headless.is_some() { None } else { discoverium_platform::instance::single_instance_or_exit(&Store::default_path()) };
     let ui = MainWindow::new()?;
     ui.set_add_sources(settings::model(view::SOURCE_CHOICES.iter().map(|(_, l)| SharedString::from(*l)).collect()));
+    ui.on_needs_source(|url| discoverium_core::sources::needs_choice(&url));
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(files::file_version_reader());
@@ -417,7 +420,9 @@ fn main() -> Result<(), slint::PlatformError> {
     backend.set_alerter(discoverium_platform::notify::alerter());
     backend.set_alert_forget(std::sync::Arc::new(discoverium_platform::notify::forget));
     backend.set_secret_store(discoverium_platform::secrets::store());
-    backend.start_scheduler();
+    if headless.is_none() {
+        backend.start_scheduler();
+    }
     if let Some(lock) = &instance {
         let weak = ui.as_weak();
         let _ = lock.listen(move || {
@@ -1397,6 +1402,9 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
 
+    if let Some((dir, name, window)) = headless {
+        shots::run(&ui, dir, name, window);
+    }
     ui.show()?;
     let weak = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {

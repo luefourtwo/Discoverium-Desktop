@@ -229,6 +229,22 @@ pub fn select<'a>(sources: &'a [Box<dyn Source>], url: &Url, override_id: Option
     })
 }
 
+/// Whether picking the source by hand can matter for `raw`: an http(s) URL
+/// whose host no source claims (a web page, a file, a Jenkins job). The add
+/// box shows its Source picker only then.
+pub fn needs_choice(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else { return false };
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return false;
+    }
+    for_url(&all(), &url).is_none()
+}
+
+/// Every host a source claims, for front ends that decide on their own.
+pub fn hosts() -> Vec<&'static str> {
+    all().iter().flat_map(|s| s.hosts().iter().copied()).collect()
+}
+
 /// (id, name) of every source, for the Override source picker.
 pub fn choices() -> Vec<(&'static str, &'static str)> {
     all().iter().map(|s| (s.id(), s.name())).collect()
@@ -266,4 +282,19 @@ pub(crate) fn notes_pass(notes: &str, settings: &CommonSettings) -> anyhow::Resu
     };
     let m = fancy_regex::Regex::new(p)?.is_match(notes.trim())?;
     Ok(m != settings.invert_release_notes_filter)
+}
+
+#[cfg(test)]
+mod choice_tests {
+    #[test]
+    fn source_choice_only_for_unclaimed_hosts() {
+        assert!(!super::needs_choice("https://github.com/obsproject/obs-studio"));
+        assert!(!super::needs_choice("https://www.gitlab.com/a/b"));
+        assert!(!super::needs_choice("https://someone.itch.io/game"));
+        assert!(!super::needs_choice("not a url"));
+        assert!(!super::needs_choice("ftp://example.com/x"));
+        assert!(super::needs_choice("https://example.com/download"));
+        assert!(super::needs_choice("https://ci.example.org/job/tool"));
+        assert!(super::hosts().contains(&"github.com"));
+    }
 }

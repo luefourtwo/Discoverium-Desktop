@@ -321,6 +321,9 @@ component Button inherits Rectangle {
             color: root.primary ? Style.on-accent.transparentize(0.22) : Style.muted;
             vertical-alignment: center;
         }
+        // The same space as the ✓ slot on the right, so the label stays
+        // centered in every style.
+        if root.chip && !root.flat: Rectangle { width: Style.icon-small; }
     }
     if root.navigation && root.pane-active && Style.redmond: Rectangle {
         x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
@@ -1089,9 +1092,9 @@ component GroupsBar inherits VerticalLayout {
         if root.rename(root.renaming, root.new-title) { root.renaming = ""; }
     }
 
-    ChipStrip {
+    // Only when there is a group, or a tag filter to save as one.
+    if root.groups.length > 0 || root.has-tags: ChipStrip {
         Text { text: "Groups"; color: Style.muted; vertical-alignment: center; }
-        if root.groups.length == 0: Copy { text: "none yet: pick tags below, then save them as a group"; color: Style.muted; vertical-alignment: center; }
         ChipStrip {
             for group in root.groups: HorizontalLayout {
                 spacing: Style.gap / 2;
@@ -1139,6 +1142,12 @@ component GroupsBar inherits VerticalLayout {
 component RowTags inherits ChipStrip {
     in property <[TagChip]> tags;
     in property <string> identity;
+    // + and Guess tags show while the row is hovered, focused or selected
+    // (their space stays, so rows never change height).
+    in property <bool> reveal: true;
+    private property <bool> hover-add;
+    private property <bool> hover-guess;
+    out property <bool> busy: root.editing || root.hover-add || root.hover-guess;
     callback action(TagAction, string);
     private property <bool> editing;
     private property <string> new-tag;
@@ -1166,6 +1175,8 @@ component RowTags inherits ChipStrip {
     }
     if !root.editing: Button {
         text: "+"; mini: true;
+        opacity: root.reveal || root.busy ? 1 : 0;
+        changed hovered => { root.hover-add = self.hovered; }
         accessible-label: "Add tag"; tip: "Add a tag";
         clicked => { root.new-tag = ""; root.editing = true; }
     }
@@ -1185,7 +1196,13 @@ component RowTags inherits ChipStrip {
         Button { text: "Add"; primary: true; enabled: root.new-tag != ""; clicked => { root.action(TagAction.add, root.new-tag); root.editing = false; } }
         Button { text: "Cancel"; clicked => { root.editing = false; } }
     }
-    Button { text: "Guess tags"; mini: true; tip: "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed"; clicked => { root.action(TagAction.guess, ""); } }
+    Button {
+        text: "Guess tags"; mini: true;
+        opacity: root.reveal || root.busy ? 1 : 0;
+        changed hovered => { root.hover-guess = self.hovered; }
+        tip: "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed";
+        clicked => { root.action(TagAction.guess, ""); }
+    }
 }
 
 component BulkTags inherits ChipStrip {
@@ -1226,6 +1243,8 @@ export global SettingsData {
     in property <image> expand-icon;
     in property <[Choice]> checks;
     in property <[Choice]> update-prefs;
+    in property <[Choice]> check-prefs;
+    in property <[Choice]> notify-prefs;
     in property <[Choice]> source-prefs;
     in property <[Choice]> list-prefs;
     callback pref(string, int);
@@ -1507,6 +1526,20 @@ component SettingsPane inherits HorizontalLayout {
                         }
                         for c in SettingsData.update-prefs: VerticalLayout {
                             SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: "Checking"; min-height: Style.section-gap; vertical-alignment: bottom; }
+                    SettingGroup {
+                        for c[i] in SettingsData.check-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: "Notifications"; min-height: Style.section-gap; vertical-alignment: bottom; }
+                    SettingGroup {
+                        for c[i] in SettingsData.notify-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
                             Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
                         }
                     }
@@ -1847,6 +1880,10 @@ export component MainWindow inherits Window {
     /// Override source for an added URL: 0 = from the URL.
     in-out property <int> add-source;
     in property <[string]> add-sources;
+    // The Source picker shows only for a URL no source claims by host.
+    pure callback needs-source(string) -> bool;
+    in-out property <bool> view-open;
+    in-out property <bool> bulk-more;
     in-out property <string> installed-query;
     in property <string> find-all-label: "Find repos for all";
     in property <bool> finding;
@@ -2033,11 +2070,18 @@ export component MainWindow inherits Window {
                                         placeholder-text: "A project, download page or file URL";
                                         text <=> root.add-url; accepted => { root.add-url-clicked(); }
                                     }
-                                    SelectBox {
+                                    if root.add-source != 0 || root.needs-source(root.add-url): SelectBox {
                                         label: "Source"; model: root.add-sources; current-index <=> root.add-source;
                                         horizontal-stretch: 0; width: Style.control-height * 6;
                                     }
                                     Button { text: "Add"; primary: Style.material; clicked => { root.add-url-clicked(); } }
+                                    Button { text: "View"; primary: root.view-open && Style.material; tip: "Order, direction and grouping of the list"; clicked => { root.view-open = !root.view-open; } }
+                                }
+                                if root.view-open: SettingGroup {
+                                    for c[i] in SettingsData.list-prefs: VerticalLayout {
+                                        if i > 0: SettingDivider {}
+                                        Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                                    }
                                 }
                                 GroupsBar {
                                     groups: root.groups;
@@ -2047,14 +2091,15 @@ export component MainWindow inherits Window {
                                     rename(old, name) => { return root.rename-group(old, name); }
                                     remove(name) => { root.delete-group(name); }
                                 }
-                                TagFilterBar {
-                                    chips: root.library-tags;
-                                    action(action, tag) => { root.filter-tags("apps", action, tag); }
-                                }
+                                // Show first, then Tags (the same order as Tauri).
                                 ShowBar {
                                     chips: root.apps-show; filtered: root.apps-filtered;
                                     pick(key) => { root.pick-show("apps", key); }
                                     clear => { root.clear-filters("apps"); }
+                                }
+                                TagFilterBar {
+                                    chips: root.library-tags;
+                                    action(action, tag) => { root.filter-tags("apps", action, tag); }
                                 }
                                 if root.confirm-remove: HorizontalBox {
                                     Text { text: "Remove " + root.apps-selected + " apps from the list? Their files and installs stay."; vertical-alignment: center; }
@@ -2065,7 +2110,8 @@ export component MainWindow inherits Window {
                                     }
                                     Button { text: "Cancel"; clicked => { root.confirm-remove = false; } }
                                 }
-                                if !root.confirm-remove: Panel {
+                                // Bulk actions: only while rows are selected.
+                                if !root.confirm-remove && root.apps-selected > 0: Panel {
                                     ChipStrip {
                                         alignment: stretch;
                                         Text { text: "Select"; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
@@ -2075,27 +2121,24 @@ export component MainWindow inherits Window {
                                         Text { text: root.apps-selection; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
                                         Rectangle { preferred-width: 0px; horizontal-stretch: 1; }
                                         Button {
-                                            text: "Check selected";
-                                            enabled: root.apps-selected > 0;
+                                            text: "Check";
                                             clicked => { root.act-on-apps(AppAction.check); }
                                         }
                                         Button {
-                                            text: "Update selected (" + root.updates-selected + ")"; primary: Style.material;
+                                            text: "Update (" + root.updates-selected + ")"; primary: Style.material;
                                             enabled: root.updates-selected > 0;
                                             clicked => { root.act-on-apps(AppAction.update); }
                                         }
                                         Button {
-                                            text: "Download selected";
-                                            enabled: root.apps-selected > 0;
+                                            text: "Download";
                                             clicked => { root.act-on-apps(AppAction.download); }
                                         }
                                         Button {
-                                            text: "Remove selected"; danger: true;
-                                            enabled: root.apps-selected > 0;
-                                            clicked => { root.confirm-remove = true; }
+                                            text: root.bulk-more ? "Fewer" : "More"; tip: "Pin, mark, turn checks on or off, tags, remove";
+                                            clicked => { root.bulk-more = !root.bulk-more; }
                                         }
                                     }
-                                    ChipStrip {
+                                    if root.bulk-more: ChipStrip {
                                         Text { text: "Mark"; color: Style.muted; vertical-alignment: center; }
                                         Button { text: "Pin"; mini: true; tip: "Keep the selected apps at the top of the list"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.pin); } }
                                         Button { text: "Unpin"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.unpin); } }
@@ -2103,9 +2146,15 @@ export component MainWindow inherits Window {
                                         Button { text: "Turn checks on"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.enable); } }
                                         Button { text: "Turn checks off"; mini: true; danger: true; tip: "Skip the selected apps in update checks until you turn them back on"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.disable); } }
                                     }
-                                    BulkTags {
+                                    if root.bulk-more: BulkTags {
                                         selected: root.apps-selected > 0;
                                         action(action, tag) => { root.tag-selected(false, action, tag); }
+                                    }
+                                    if root.bulk-more: ChipStrip {
+                                        Button {
+                                            text: "Remove from the list"; danger: true;
+                                            clicked => { root.confirm-remove = true; }
+                                        }
                                     }
                                 }
                                 if apps.length == 0: Copy {
@@ -2116,7 +2165,11 @@ export component MainWindow inherits Window {
                                 ListCard {
                                 if root.app-count > 0: HorizontalLayout {
                                     padding: Style.cell; spacing: Style.gap;
-                                    Rectangle { width: Style.icon-small; }
+                                    RowCheckBox {
+                                        accessible-label: "Select every app shown"; tip: "Select every app shown";
+                                        selected: apps.length > 0 && root.apps-selected >= apps.length; enabled: !root.confirm-remove;
+                                        toggled => { root.select-apps(self.checked ? AppSelection.all : AppSelection.none); }
+                                    }
                                     ColumnLabel { label: "App"; color: Style.liquid ? Style.muted : Style.heading; horizontal-stretch: 1; min-width: Style.pad * 10.5; }
                                     ColumnLabel { label: "Platform"; color: Style.liquid ? Style.muted : Style.heading; width: Style.pad * 4; }
                                     ColumnLabel { label: "Installed"; color: Style.liquid ? Style.muted : Style.heading; width: Style.pad * 6.25; }
@@ -2176,6 +2229,7 @@ export component MainWindow inherits Window {
                                                     Text { text: app.author; color: Style.muted; font-size: Style.font-small; overflow: elide; }
                                                     RowTags {
                                                         tags: app.tags; identity: app.identity;
+                                                        reveal: row-hit.has-hover || app.selected || app.focused || row-keys.has-focus;
                                                         action(action, tag) => { root.tag-app(app.key, action, tag); }
                                                     }
                                                 }

@@ -127,6 +127,10 @@ fn log_ui_error(message: String) {
 
 #[tauri::command]
 fn snapshot(b: State<'_, Backend>) -> SnapshotView {
+    snapshot_of(&b)
+}
+
+fn snapshot_of(b: &Backend) -> SnapshotView {
     let mut s = b.snapshot();
     let tag_counts = s.tag_counts();
     let heads = s.order_apps();
@@ -313,6 +317,7 @@ struct ViewInfo {
     app_options: &'static [view::AppOption],
     app_options_heading: &'static str,
     source_choices: &'static [(&'static str, &'static str)],
+    source_hosts: Vec<&'static str>,
     about_text: &'static str,
     about_credits: &'static str,
     alert_switches: &'static [(&'static str, &'static str)],
@@ -369,6 +374,7 @@ fn view_info() -> ViewInfo {
         app_options: view::APP_OPTIONS,
         app_options_heading: view::APP_OPTIONS_HEADING,
         source_choices: view::SOURCE_CHOICES,
+        source_hosts: discoverium_core::sources::hosts(),
         about_text: view::ABOUT_TEXT,
         about_credits: view::ABOUT_CREDITS,
         alert_switches: discoverium_core::service::alerts::SWITCHES,
@@ -571,7 +577,11 @@ fn remove(b: State<'_, Backend>, url: String, os: Os) {
 
 #[tauri::command]
 fn installed(b: State<'_, Backend>, query: String) -> Vec<InstalledView> {
-    b.installed_rows(&query)
+    installed_of(&b, &query)
+}
+
+fn installed_of(b: &Backend, query: &str) -> Vec<InstalledView> {
+    b.installed_rows(query)
         .into_iter()
         .map(|row| {
             let repo = row.tracked.first().map(|t| t.url.clone()).or_else(|| row.suggestion.as_ref().map(|s| s.url.clone()));
@@ -752,6 +762,27 @@ fn main() {
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
     backend.set_launcher(discoverium_platform::files::launcher());
+    // Layout tests: write what the page is given at start, as JSON, and exit
+    // (no window), so the UI can be drawn in a test browser.
+    if let Some(dir) = std::env::args().skip_while(|a| a != "--dump-ui-state").nth(1) {
+        let dir = std::path::PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let w = |name: &str, v: serde_json::Value| std::fs::write(dir.join(name), serde_json::to_string(&v).unwrap_or_default());
+        w("view_info.json", serde_json::to_value(view_info()).unwrap_or_default()).ok();
+        w("snapshot.json", serde_json::to_value(snapshot_of(&backend)).unwrap_or_default()).ok();
+        w("installed.json", serde_json::to_value(installed_of(&backend, "")).unwrap_or_default()).ok();
+        w("platform.json", serde_json::to_value(backend.target().os).unwrap_or_default()).ok();
+        let looks: BTreeMap<String, serde_json::Value> = ["default", "material", "liquid", "redmond"]
+            .iter()
+            .flat_map(|st| ["dark", "light"].map(move |th| (st, th)))
+            .map(|(st, th)| {
+                let ui = BTreeMap::from([("style".to_string(), serde_json::json!(st)), ("theme".to_string(), serde_json::json!(th))]);
+                (format!("{st}|{th}"), serde_json::to_value(view::look_env(&ui, th == "dark", false)).unwrap_or_default())
+            })
+            .collect();
+        w("looks.json", serde_json::to_value(looks).unwrap_or_default()).ok();
+        std::process::exit(0);
+    }
     backend.set_alerter(discoverium_platform::notify::alerter());
     backend.set_alert_forget(std::sync::Arc::new(discoverium_platform::notify::forget));
     backend.set_secret_store(discoverium_platform::secrets::store());

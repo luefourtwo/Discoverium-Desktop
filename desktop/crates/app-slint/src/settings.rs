@@ -423,8 +423,9 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
         view::MIN_AGE_HOURS_LABEL,
         service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| view::min_age_hours_label(*h)).collect(),
         service::MIN_AGE_HOUR_OPTIONS.iter().position(|h| *h == hours).unwrap_or(0),
-    ),
-    {
+    )];
+    // Settings › Updates › Checking and Notifications: one card each.
+    let check_prefs = vec![{
         let every = records::interval_minutes(&snap.ui);
         choice(
             records::CHECK_INTERVAL,
@@ -435,6 +436,8 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     },
     toggle(records::CHECK_ON_START, "Check for updates when Discoverium opens"),
     toggle(records::SCHEDULED_TASK, "Check even when Discoverium is closed (Windows scheduled task)"),
+    ];
+    let notify_prefs = vec![
     toggle(alerts::NOTIFY_UPDATES, alerts::SWITCHES[0].1),
     toggle(alerts::NOTIFY_ERRORS, alerts::SWITCHES[1].1),
     toggle(alerts::NOTIFY_MISC, alerts::SWITCHES[2].1),
@@ -470,6 +473,8 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     ];
     for (rows, new) in [
         (data.get_update_prefs(), update_prefs),
+        (data.get_check_prefs(), check_prefs),
+        (data.get_notify_prefs(), notify_prefs),
         (data.get_source_prefs(), source_prefs),
         (data.get_list_prefs(), list_prefs),
     ] {
@@ -621,6 +626,8 @@ pub(super) fn wire(
     ));
     data.set_checks(model(Vec::<Choice>::new()));
     data.set_update_prefs(model(Vec::<Choice>::new()));
+    data.set_check_prefs(model(Vec::<Choice>::new()));
+    data.set_notify_prefs(model(Vec::<Choice>::new()));
     data.set_source_prefs(model(Vec::<Choice>::new()));
     data.set_list_prefs(model(Vec::<Choice>::new()));
     data.set_log(model(Vec::<LogLine>::new()));

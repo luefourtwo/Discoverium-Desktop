@@ -154,6 +154,15 @@
   let query = $state("");
   let addUrl = $state("");
   let addSource = $state("");
+  let viewOpen = $state(false);
+  let moreOpen = $state(false);
+  // The Source picker shows only for a URL no known host claims (a web
+  // page, a file, a Jenkins job), where choosing one can matter.
+  const KNOWN_HOSTS = ["github.com", "gitlab.com", "codeberg.org", "sourceforge.net", "git.sr.ht", "itch.io"]; // until VIEW loads
+  const needsSource = (u) => {
+    try { const p = new URL(u.trim()); if (!/^https?:$/.test(p.protocol)) return false; const h = p.hostname.replace(/^www\./, ""); return !(VIEW?.source_hosts ?? KNOWN_HOSTS).some((k) => h === k || h.endsWith("." + k)); } catch { return false; }
+  };
+  const closeMenus = (e) => { if (!e.target.closest?.(".menuwrap, .selectpop, [role=listbox]")) { viewOpen = false; moreOpen = false; } };
   // The options that apply to the app's source.
   const optsFor = (app) => (VIEW?.app_options ?? []).filter((o) => !o.sources?.length || o.sources.includes(app.source_id));
   let results = $state([]);
@@ -527,6 +536,7 @@
 {/snippet}
 
 {#snippet groupsBar()}
+  {#if (snap.groups ?? []).length || groupEdit || filterActive(filter)}
   <div class="groups">
     <span class="muted">Groups</span>
     {#each snap.groups ?? [] as g (g.name)}
@@ -544,8 +554,6 @@
           <button class="x danger" title="Delete group" onclick={() => invoke("delete_group", { name: g.name })}>✕</button>
         </span>
       {/if}
-    {:else}
-      <small class="muted">none yet: pick tags below, then save them as a group</small>
     {/each}
     {#if groupEdit && !groupEdit.old}
       <input class="small" placeholder="Group name" bind:value={groupEdit.name} onkeydown={(e) => e.key === "Enter" && saveGroup()} />
@@ -555,6 +563,7 @@
       <button class="mini" onclick={() => (groupEdit = { old: null, name: "" })}>+ Save filter as group</button>
     {/if}
   </div>
+  {/if}
 {/snippet}
 
 {#snippet showBar(t, base, otherFilters)}
@@ -654,7 +663,7 @@
   </div>
 {/snippet}
 
-<svelte:window bind:innerWidth={winWidth} onpointerover={tipShow} onfocusin={tipShow} onpointerdown={tipHide} onscroll={tipHide} onkeydown={(e) => e.key === "Escape" && tipHide()} />
+<svelte:window bind:innerWidth={winWidth} onpointerover={tipShow} onfocusin={tipShow} onpointerdown={(e) => { tipHide(e); closeMenus(e); }} onscroll={tipHide} onkeydown={(e) => { if (e.key === "Escape") { tipHide(); viewOpen = false; moreOpen = false; } }} />
 
 <main>
   <header>
@@ -678,16 +687,37 @@
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
           <input id="addurl" placeholder="A project, download page or file URL" bind:value={addUrl}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
-          <Select label="Source" value={addSource} options={(VIEW?.source_choices ?? [["", "Automatic (from the URL)"]]).map(([value, label]) => ({ value, label }))}
-            onchange={(v) => (addSource = v)} />
+          {#if addSource || needsSource(addUrl)}
+            <Select label="Source" value={addSource} options={(VIEW?.source_choices ?? [["", "Automatic (from the URL)"]]).map(([value, label]) => ({ value, label }))}
+              onchange={(v) => (addSource = v)} />
+          {/if}
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim(), source: addSource || null }); addUrl = ""; addSource = ""; } }}>Add</button>
+          <div class="menuwrap">
+            <button aria-haspopup="true" aria-expanded={viewOpen} onclick={() => (viewOpen = !viewOpen)}>View ▾</button>
+            {#if viewOpen}
+              <div class="menu" role="group" aria-label="View">
+                <label><span>Order</span>
+                  <Select label="Order" value={ui.sortColumn ?? "nameAuthor"} options={(VIEW?.sorts ?? []).map(([v, l]) => ({ value: v, label: l }))}
+                    onchange={(v) => setUi({ sortColumn: v === "nameAuthor" ? null : v })} /></label>
+                <label><span>Direction</span>
+                  <Select label="Direction" value={ui.sortOrder ?? "ascending"} options={[{ value: "ascending", label: "Ascending" }, { value: "descending", label: "Descending" }]}
+                    onchange={(v) => setUi({ sortOrder: v === "ascending" ? null : v })} /></label>
+                <label class="mcheck"><input type="checkbox" checked={!!ui.pinUpdates} onchange={(e) => setUi({ pinUpdates: e.currentTarget.checked || null })} /> <span>Apps with updates first</span></label>
+                <label class="mcheck"><input type="checkbox" checked={!!ui.buryNonInstalled} onchange={(e) => setUi({ buryNonInstalled: e.currentTarget.checked || null })} /> <span>Not-installed apps last</span></label>
+                <label class="mcheck"><input type="checkbox" checked={!!ui.groupByCategory} onchange={(e) => setUi({ groupByCategory: e.currentTarget.checked || null })} /> <span>Group by tag</span></label>
+              </div>
+            {/if}
+          </div>
         </div>
         {@render groupsBar()}
-        {@render tagFilterBar("apps", appTags, filter, (f) => (filter = f))}
-        {@render showBar("apps", appsBase, filterActive(filter))}
+        <div class="filterrow">
+          {@render showBar("apps", appsBase, filterActive(filter))}
+          {@render tagFilterBar("apps", appTags, filter, (f) => (filter = f))}
+        </div>
         {#if snap.apps.length === 0}
           <p class="muted">No apps tracked yet. Find some in Search, or add a project URL above.</p>
         {:else}
+          {#if selectedApps.length || confirmRemove}
           <div class="selbar">
             {#if confirmRemove}
               <span>Remove {selectedApps.length} apps from the list? Their files and installs stay.</span>
@@ -699,30 +729,40 @@
               <button class="mini" onclick={() => (selApps = {})}>None</button>
               <button class="mini" onclick={() => (selApps = pick(shownApps, appKey, (a) => a.has_update))}>With updates</button>
               <span class="muted nowrap" title={hiddenApps ? "Hidden rows stay selected, but actions only act on the ones shown" : ""}>{selText(selectedApps.length, hiddenApps)}</span>
-              <span class="grow"></span>
-              <button disabled={!selectedApps.length} onclick={() => bulk("check_many", { apps: selectedIds })}>Check selected</button>
-              <button disabled={!selectedUpdates} onclick={() => bulk("update_many", { apps: selectedIds })}>Update selected ({selectedUpdates})</button>
-              <button disabled={!selectedApps.length} onclick={() => bulk("download_many", { apps: selectedIds })}>Download selected</button>
-              <button class="danger" disabled={!selectedApps.length} onclick={() => (confirmRemove = true)}>Remove selected</button>
-              <span class="break"></span>
-              <span class="muted">Mark</span>
-              <button class="mini" disabled={!selectedApps.length} title="Keep the selected apps at the top of the list" onclick={() => bulk("app_action", { apps: selectedIds, action: "pin" })}>Pin</button>
-              <button class="mini" disabled={!selectedApps.length} onclick={() => bulk("app_action", { apps: selectedIds, action: "unpin" })}>Unpin</button>
-              <button class="mini" disabled={!selectedUpdates} title="Count the latest version of each selected app as installed" onclick={() => bulk("app_action", { apps: selectedIds, action: "mark_updated" })}>Mark as updated ({selectedUpdates})</button>
-              <button class="mini" disabled={!selectedApps.length} onclick={() => bulk("app_action", { apps: selectedIds, action: "enable" })}>Turn checks on</button>
-              <button class="mini danger" disabled={!selectedApps.length} title="Skip the selected apps in update checks until you turn them back on" onclick={() => bulk("app_action", { apps: selectedIds, action: "disable" })}>Turn checks off</button>
-              <span class="break"></span>
-              <span class="muted">Tags</span>
-              <input class="small" placeholder="tag" bind:value={bulkTag} />
-              <button class="mini" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add tag to selected</button>
-              <button class="mini danger" disabled={!selectedApps.length || !bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove tag from selected</button>
-              <button class="mini" disabled={!selectedApps.length} title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
-                onclick={() => invoke("guess_tags", { targets: selectedApps.map(appTarget) })}>Guess tags for selected</button>
+              {#if selectedApps.length}
+                <span class="grow"></span>
+                <button onclick={() => bulk("check_many", { apps: selectedIds })}>Check</button>
+                <button disabled={!selectedUpdates} onclick={() => bulk("update_many", { apps: selectedIds })}>Update ({selectedUpdates})</button>
+                <button onclick={() => bulk("download_many", { apps: selectedIds })}>Download</button>
+                <div class="menuwrap">
+                  <button aria-haspopup="true" aria-expanded={moreOpen} onclick={() => (moreOpen = !moreOpen)}>More ▾</button>
+                  {#if moreOpen}
+                    <div class="menu" role="group" aria-label="More actions for the selected apps">
+                      <button title="Keep the selected apps at the top of the list" onclick={() => bulk("app_action", { apps: selectedIds, action: "pin" })}>Pin to top</button>
+                      <button onclick={() => bulk("app_action", { apps: selectedIds, action: "unpin" })}>Unpin</button>
+                      <button disabled={!selectedUpdates} title="Count the latest version of each selected app as installed" onclick={() => bulk("app_action", { apps: selectedIds, action: "mark_updated" })}>Mark as updated ({selectedUpdates})</button>
+                      <button onclick={() => bulk("app_action", { apps: selectedIds, action: "enable" })}>Turn checks on</button>
+                      <button class="danger" title="Skip the selected apps in update checks until you turn them back on" onclick={() => bulk("app_action", { apps: selectedIds, action: "disable" })}>Turn checks off</button>
+                      <hr />
+                      <input placeholder="Tag" bind:value={bulkTag} />
+                      <button disabled={!bulkTag.trim()} onclick={() => addTag(selectedApps.map(appTarget), bulkTag)}>Add this tag</button>
+                      <button class="danger" disabled={!bulkTag.trim()} onclick={() => invoke("remove_tag", { targets: selectedApps.map(appTarget), tag: bulkTag.trim() })}>Remove this tag</button>
+                      <button title="Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed"
+                        onclick={() => invoke("guess_tags", { targets: selectedApps.map(appTarget) })}>Guess tags</button>
+                      <hr />
+                      <button class="danger" onclick={() => { moreOpen = false; confirmRemove = true; }}>Remove from the list</button>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           </div>
+          {/if}
           {#if !shownApps.length}{@render nothingMatches("apps")}{/if}
           <table>
-            <thead><tr><th class="ck"></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
+            <thead><tr><th class="ck"><input type="checkbox" title="Select every app shown" aria-label="Select every app shown"
+              checked={shownApps.length > 0 && selectedApps.length >= shownApps.length} indeterminate={selectedApps.length > 0 && selectedApps.length < shownApps.length}
+              onchange={(e) => (selApps = e.currentTarget.checked ? pick(shownApps, appKey) : {})} /></th><th>App</th><th>Platform</th><th>Installed</th><th>Latest</th><th></th></tr></thead>
             <tbody>
               {#each shownApps as app, i (app.url + app.platform)}
                 {#if app.group && app.group !== shownApps[i - 1]?.group}
@@ -787,8 +827,10 @@
           </div>
         {/if}
         {@render groupsBar()}
-        {@render tagFilterBar("installed", installedTags, filter, (f) => (filter = f))}
-        {@render showBar("installed", installedBase, filterActive(filter) || !!installedQuery)}
+        <div class="filterrow">
+          {@render showBar("installed", installedBase, filterActive(filter) || !!installedQuery)}
+          {@render tagFilterBar("installed", installedTags, filter, (f) => (filter = f))}
+        </div>
         {#if shownInstalled.length === 0}
           {#if installed.length && (showOn("installed").length || filterActive(filter) || installedQuery)}
             {@render nothingMatches("installed")}
@@ -968,26 +1010,32 @@
           <section class="setsec" id="set-updates">
             <h3>Updates</h3>
           <h4>Versions</h4>
-          <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> <span>Show pre-releases (betas, release candidates) in version lists {@render help("show_prereleases")}</span></label>
           <div class="healthset">
+            <label class="check"><input type="checkbox" checked={!!ui.show_prereleases} onchange={(e) => setUi({ show_prereleases: e.currentTarget.checked })} /> <span>Show pre-releases (betas, release candidates) in version lists {@render help("show_prereleases")}</span></label>
             <label><span>{VIEW?.min_age_hours_label ?? "Minimum update age"} {@render help("minimumUpdateAgeHours")}</span>
               <Select label={VIEW?.min_age_hours_label ?? "Minimum update age"} value={String(ui.minimumUpdateAgeHours ?? 0)}
                 options={(VIEW?.min_age_hours ?? []).map(([h, l]) => ({ value: String(h), label: l }))}
                 onchange={(v) => setUi({ minimumUpdateAgeHours: Number(v) || null })} /></label>
+          </div>
+          <h4>Checking</h4>
+          <div class="healthset">
             <label><span>Check for updates {@render help("updateInterval")}</span>
               <Select label="Check for updates" value={String(ui.updateInterval ?? 0)}
                 options={(VIEW?.intervals ?? []).map(([m, l]) => ({ value: String(m), label: l }))}
                 onchange={async (v) => { setUi({ updateInterval: Number(v) || null }); await tick(); setTimeout(() => invoke("set_scheduled_task", { on: null }).catch((e) => (taskNote = String(e))), 300); }} /></label>
+            <label class="check"><input type="checkbox" checked={!!ui.checkOnStart} onchange={(e) => setUi({ checkOnStart: e.currentTarget.checked || null })} /> <span>Check for updates when Discoverium opens {@render help("checkOnStart")}</span></label>
+            <label class="check"><input type="checkbox" checked={!!ui.scheduledTask}
+              onchange={async (e) => { const on = e.currentTarget.checked; taskNote = ""; try { await invoke("set_scheduled_task", { on }); } catch (err) { taskNote = String(err); e.currentTarget.checked = !on; } }} />
+              <span>Check even when Discoverium is closed (Windows scheduled task) {@render help("scheduledTask")}</span></label>
           </div>
-          <label class="check"><input type="checkbox" checked={!!ui.checkOnStart} onchange={(e) => setUi({ checkOnStart: e.currentTarget.checked || null })} /> <span>Check for updates when Discoverium opens {@render help("checkOnStart")}</span></label>
-          <label class="check"><input type="checkbox" checked={!!ui.scheduledTask}
-            onchange={async (e) => { const on = e.currentTarget.checked; taskNote = ""; try { await invoke("set_scheduled_task", { on }); } catch (err) { taskNote = String(err); e.currentTarget.checked = !on; } }} />
-            <span>Check even when Discoverium is closed (Windows scheduled task) {@render help("scheduledTask")}</span></label>
           {#if taskNote}<p class="err small">{taskNote}</p>{/if}
-          {#each (VIEW?.alert_switches ?? []) as [key, label] (key)}
-            <label class="check"><input type="checkbox" checked={!!ui[key]} onchange={(e) => setUi({ [key]: e.currentTarget.checked || null })} />
-              <span>{label} {@render help(key)}</span></label>
-          {/each}
+          <h4>Notifications</h4>
+          <div class="healthset">
+            {#each (VIEW?.alert_switches ?? []) as [key, label] (key)}
+              <label class="check"><input type="checkbox" checked={!!ui[key]} onchange={(e) => setUi({ [key]: e.currentTarget.checked || null })} />
+                <span>{label} {@render help(key)}</span></label>
+            {/each}
+          </div>
           <h4>Window</h4>
           <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>
@@ -1096,10 +1144,10 @@
               <Select label="Direction" value={ui.sortOrder ?? "ascending"}
                 options={[{ value: "ascending", label: "Ascending" }, { value: "descending", label: "Descending" }]}
                 onchange={(v) => setUi({ sortOrder: v === "ascending" ? null : v })} /></label>
+            <label class="check"><input type="checkbox" checked={!!ui.pinUpdates} onchange={(e) => setUi({ pinUpdates: e.currentTarget.checked || null })} /> <span>Apps with updates first {@render help("pinUpdates")}</span></label>
+            <label class="check"><input type="checkbox" checked={!!ui.buryNonInstalled} onchange={(e) => setUi({ buryNonInstalled: e.currentTarget.checked || null })} /> <span>Not-installed apps last {@render help("buryNonInstalled")}</span></label>
+            <label class="check"><input type="checkbox" checked={!!ui.groupByCategory} onchange={(e) => setUi({ groupByCategory: e.currentTarget.checked || null })} /> <span>Group by tag {@render help("groupByCategory")}</span></label>
           </div>
-          <label class="check"><input type="checkbox" checked={!!ui.pinUpdates} onchange={(e) => setUi({ pinUpdates: e.currentTarget.checked || null })} /> <span>Apps with updates first {@render help("pinUpdates")}</span></label>
-          <label class="check"><input type="checkbox" checked={!!ui.buryNonInstalled} onchange={(e) => setUi({ buryNonInstalled: e.currentTarget.checked || null })} /> <span>Not-installed apps last {@render help("buryNonInstalled")}</span></label>
-          <label class="check"><input type="checkbox" checked={!!ui.groupByCategory} onchange={(e) => setUi({ groupByCategory: e.currentTarget.checked || null })} /> <span>Group by tag {@render help("groupByCategory")}</span></label>
           <h4>{VIEW?.style_heading ?? "Style"}</h4>
           <div class="styles">
             {#each VIEW?.styles ?? [] as st (st.key)}
@@ -1214,8 +1262,10 @@
           <input placeholder="Search apps…" bind:value={query} oninput={() => { selEntries = {}; runSearch(); }} />
           <span class="muted">{results.length} apps</span>
         </div>
-        {@render tagFilterBar("search", searchTags, searchFilter, (f) => (searchFilter = f))}
-        {@render showBar("search", resultsBase, filterActive(searchFilter))}
+        <div class="filterrow">
+          {@render showBar("search", resultsBase, filterActive(searchFilter))}
+          {@render tagFilterBar("search", searchTags, searchFilter, (f) => (searchFilter = f))}
+        </div>
         {#if results.length && !shownResults.length}{@render nothingMatches("search")}{/if}
         <div class="selbar">
           <span class="muted">Select</span>
@@ -1503,7 +1553,10 @@
   .healthover label { margin: 4px 0; font-size: 0.92em; }
   .empty { padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; margin: 8px 0; }
   .empty p { margin: 0 0 8px; color: var(--muted); }
-  .groups { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .groups { padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+  /* Show and Tags share one wrapping row. */
+  .filterrow { display: flex; flex-wrap: wrap; align-items: center; column-gap: calc(var(--pad, 16px) * 1.5); row-gap: var(--gap, 8px); margin: 0 0 var(--pad, 16px); }
+  .filterrow > .tagbar { margin: 0; }
   .group { display: inline-flex; align-items: center; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
   .group.on { border-color: var(--accent); background: var(--accent-soft); }
   .chipbtn { border: none; background: none; padding: 3px 8px; font-size: 13px; }
@@ -1514,8 +1567,20 @@
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
   .chips .x, .group .x { padding: 0 4px; font-size: 12px; color: var(--muted); } .group .x.danger { color: var(--danger-text); }
   .chips button.mini { margin-left: 0; }
+  /* A row's tag buttons (+, Guess tags) show on hover, focus or selection;
+     their space stays, so rows never change height. */
+  tbody tr .chips > button.mini { opacity: 0; transition: opacity .12s; }
+  tbody tr:is(:hover, :focus-within, .sel) .chips > button.mini { opacity: 1; }
   input.small { flex: 0 1 140px; padding: 2px 8px; font-size: 12px; }
   .selbar .break { flex-basis: 100%; height: 0; }
+  /* View and More: small menus under their button. */
+  .menuwrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; display: grid; gap: 6px; min-width: 260px; padding: 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card, 8px); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+  .menu > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .menu > label.mcheck { justify-content: flex-start; }
+  .menu > button { text-align: left; justify-content: flex-start; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
   .form { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-box, 8px); padding: 10px; margin-bottom: 10px; box-shadow: var(--shadow, none); }
   .form .toolbar { margin: 8px 0 0; }
   .warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-text); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
@@ -1792,12 +1857,12 @@
   :is(.settings, .healthover) input[type="checkbox"]:not(.box):focus-visible, input.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   :is(.settings, .healthover) input[type="checkbox"]:not(.box):disabled, input.sw:disabled { opacity: .45; cursor: default; }
   /* Checkboxes (selection): 18 px in every style. */
-  input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"] {
+  input[type="checkbox"].box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"] {
     appearance: none; flex: none; position: relative; width: 18px; height: 18px; margin: 0; padding: 0; box-sizing: border-box; cursor: pointer;
     border: 1.5px solid var(--muted); border-radius: 4px; background: var(--input); }
-  input[type="checkbox"].box:checked, td.ck input[type="checkbox"]:checked, .card > input[type="checkbox"]:checked, label.nowrap input[type="checkbox"]:checked, .selbar input[type="checkbox"]:checked {
+  input[type="checkbox"].box:checked, td.ck input[type="checkbox"]:checked, th.ck input[type="checkbox"]:checked, .card > input[type="checkbox"]:checked, label.nowrap input[type="checkbox"]:checked, .selbar input[type="checkbox"]:checked {
     background: var(--accent); border-color: var(--accent); }
-  input[type="checkbox"].box:checked::after, td.ck input[type="checkbox"]:checked::after, .card > input[type="checkbox"]:checked::after, label.nowrap input[type="checkbox"]:checked::after, .selbar input[type="checkbox"]:checked::after {
+  input[type="checkbox"].box:checked::after, td.ck input[type="checkbox"]:checked::after, th.ck input[type="checkbox"]:checked::after, .card > input[type="checkbox"]:checked::after, label.nowrap input[type="checkbox"]:checked::after, .selbar input[type="checkbox"]:checked::after {
     content: ""; position: absolute; left: 5px; top: 1px; width: 4px; height: 9px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
   input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
   input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1826,7 +1891,7 @@
   :global([data-style="material"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="material"]) input.sw:checked::after {
     left: calc(100% - var(--sw-h, 22px) + 2px); width: calc(var(--sw-h, 22px) - 4px); height: calc(var(--sw-h, 22px) - 4px); background: var(--on-accent);
     content: "✓"; color: var(--accent); font-size: 11px; font-weight: 700; line-height: 1; }
-  :global([data-style="material"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+  :global([data-style="material"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
     border: 2px solid var(--muted); border-radius: 2px; background: transparent; }
   :global([data-style="material"]) input:not([type="checkbox"]):not([type="color"]):not(.setsearch):not(.small), :global([data-style="material"]) select {
     border: 1px solid var(--outline); border-radius: 4px; background-color: transparent; }
@@ -1841,7 +1906,7 @@
   :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box)::after, :global([data-style="liquid"]) input.sw::after {
     left: 2px; width: calc(var(--sw-h, 22px) - 4px); height: calc(var(--sw-h, 22px) - 4px); background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35), 0 0 0 .5px rgba(0,0,0,.08); }
   :global([data-style="liquid"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="liquid"]) input.sw:checked::after { left: calc(100% - var(--sw-h, 22px) + 2px); background: #fff; }
-  :global([data-style="liquid"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+  :global([data-style="liquid"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
     border: 0; border-radius: 5px; background: color-mix(in srgb, var(--text) 14%, transparent); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
   :global([data-style="liquid"]) select { border-color: transparent; border-radius: 6px; background-color: var(--btn); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 4.5L6 2l2.5 2.5M3.5 7.5L6 10l2.5-2.5' fill='none' stroke='%23999' stroke-width='1.4'/%3E%3C/svg%3E"); }
@@ -1862,14 +1927,28 @@
   :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):checked::after, :global([data-style="redmond"]) input.sw:checked::after {
     left: calc(100% - var(--sw-h, 22px) + 4px); width: calc(var(--sw-h, 22px) - 8px); height: calc(var(--sw-h, 22px) - 8px); background: var(--on-accent); }
   :global([data-style="redmond"]) :is(.settings, .healthover) input[type="checkbox"]:not(.box):focus-visible, :global([data-style="redmond"]) input[type="checkbox"]:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-  :global([data-style="redmond"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
+  :global([data-style="redmond"]) :is(input[type="checkbox"].box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]) {
     border: 1px solid var(--muted); border-radius: 4px; background: color-mix(in srgb, var(--text) 4%, transparent); }
   :global([data-style="redmond"]) select { border: 1px solid var(--line-strong); border-bottom-color: var(--muted); border-radius: 4px; background-color: var(--btn);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%23999' stroke-width='1.2'/%3E%3C/svg%3E"); }
   :global([data-style="redmond"]) .pvsearch { border-radius: 4px !important; }
   /* Update health settings: the same grouped rows as the other settings. */
   .healthset { gap: 0; max-width: none; }
-  .healthset > label { min-height: 48px; padding: 6px var(--pad, 16px); box-sizing: border-box; background: var(--raised); font-size: var(--fs, 14px); }
+  .healthset > label { min-height: 48px; padding: 8px var(--pad, 16px); box-sizing: border-box; background: var(--raised); font-size: var(--fs, 14px); }
+  /* A group can mix switches and dropdowns: one card, whatever the row
+     holds; only the card's first and last rows are rounded. */
+  .setsec .healthset > label.check { border-radius: 0; }
+  .setsec .healthset > label:first-child { border-radius: var(--r-card, 8px) var(--r-card, 8px) 0 0; }
+  .setsec .healthset > label:last-child { border-radius: 0 0 var(--r-card, 8px) var(--r-card, 8px); }
+  .setsec .healthset > label:only-child { border-radius: var(--r-card, 8px); }
+  .setsec .healthset > label + label { box-shadow: inset 0 1px 0 var(--line); }
+  :global([data-style="material"]) .setsec .healthset > label + label { box-shadow: inset 0 1px 0 var(--outline-variant); }
+  :global([data-style="material"]) .setsec .healthset > label { background: var(--sc-low); }
+  /* Redmond outlines the whole card (the outline is drawn over the rows),
+     so mixed rows don't each carry their own borders. */
+  :global([data-style="redmond"]) .setsec .healthset { outline: 1px solid var(--line); outline-offset: -1px; border-radius: var(--r-card, 8px); }
+  :global([data-style="redmond"]) .setsec .healthset > label, :global([data-style="redmond"]) .setsec .healthset > label.check { box-shadow: none; }
+  :global([data-style="redmond"]) .setsec .healthset > label + label, :global([data-style="redmond"]) .setsec .healthset > label.check + label, :global([data-style="redmond"]) .setsec .healthset > label + label.check { box-shadow: inset 0 1px 0 var(--line); }
   .healthset > label:first-child { border-radius: var(--r-card, 8px) var(--r-card, 8px) 0 0; }
   .healthset > label:last-child { border-radius: 0 0 var(--r-card, 8px) var(--r-card, 8px); }
   .healthset > label + label { box-shadow: inset 0 1px 0 var(--line); }
@@ -1904,9 +1983,9 @@
   /* Interactive controls. Off: warning buttons red text only; checked
      checkboxes, selections and focus in the text color. */
   :global([data-c-controls="off"]) button.danger:not(:disabled) { border-color: var(--btn-border, var(--border)); }
-  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked {
+  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked {
     background: var(--text) !important; border-color: var(--text) !important; }
-  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked::after { border-color: var(--bg) !important; }
+  :global([data-c-controls="off"]) :is(input.box, td.ck input[type="checkbox"], th.ck input[type="checkbox"], .card > input[type="checkbox"], label.nowrap input[type="checkbox"], .selbar input[type="checkbox"]):checked::after { border-color: var(--bg) !important; }
   :global([data-c-controls="off"]) :is(.showbar, .tagbar, .pvrow) .tag.on { background: color-mix(in srgb, var(--text) 18%, var(--btn)) !important; color: var(--text) !important; border-color: transparent !important; }
   :global([data-c-controls="off"]) :is(input, .select):focus-visible, :global([data-c-controls="off"]) .select.open { border-color: var(--text) !important; outline-color: var(--text) !important; }
   :global([data-c-controls="off"]) .selmenu li[aria-selected="true"] { color: var(--text); }
@@ -2000,7 +2079,7 @@
   :global(html[data-style]) :is(button.tab, button.setitem) { font-weight: 400 !important; }
   :global(html[data-style]) .setitem.active { font-weight: 600 !important; }
   :global(html[data-style]) .showbar { width: fit-content; padding: 2px !important; gap: 2px !important; margin-left: 0; }
-  :global(html[data-style]) .showbar > .muted { padding: 0 8px; }
+  :global(html[data-style]) .showbar > .muted { padding: 0 6px 0 0; margin-left: -2px; }
   :global(html[data-style]) .showbar .tag { margin: 0 !important; }
   :global(html[data-style]) button:is(.tab, .setitem, .x, .link) { border-width: 0 !important; }
   :global(html[data-style]) button.dot { border-width: 2px !important; }
@@ -2017,5 +2096,7 @@
   /* Material's ✓ on selected filter chips: the ✓ space is kept in every
      style and every state, and only drawn in Material on a selected chip. */
   .tagbar button.tag::before { content: "✓"; display: inline-block; width: 12px; margin-right: 4px; text-align: center; font-weight: 700; visibility: hidden; }
+  /* The same slot on the right, so the label stays centered. */
+  .tagbar button.tag::after { content: ""; display: inline-block; width: 12px; margin-left: 4px; }
   :global([data-style="material"]) .tagbar button.tag.on::before { visibility: visible; }
 </style>
