@@ -843,6 +843,8 @@ export struct AppOpt {
     on: bool, text: string, choices: [string], index: int, first: bool,
 }
 
+export struct LogLine { text: string, error: bool }
+
 export struct MiscRow {
     name: string, url: string, what-label: string, status: string,
     has-update: bool, error: bool, on-index: int, apply-label: string,
@@ -1227,6 +1229,11 @@ export global SettingsData {
     in property <[Choice]> source-prefs;
     in property <[Choice]> list-prefs;
     callback pref(string, int);
+    in property <[LogLine]> log;
+    in-out property <bool> log-errors-only;
+    in-out property <string> records-note;
+    // "export", "export-obtainium", "import", "show-log", "clear-log": returns a note.
+    callback records(string, string) -> string;
     in property <[HealthItem]> flagged;
     in property <[HealthItem]> ignored;
     in property <string> health-intro;
@@ -1708,6 +1715,32 @@ component SettingsPane inherits HorizontalLayout {
                         Copy { text: SettingsData.about-note; color: Style.muted; }
                         Copy { text: SettingsData.build; font-family: "monospace"; }
                         Copy { text: SettingsData.licence; color: Style.muted; }
+                    }
+                }
+                if SettingsData.section == 4: SettingHeading { text: "Export and import"; }
+                if SettingsData.section == 4: SettingGroup {
+                    VerticalBox {
+                        padding: Style.pad;
+                        Copy { text: "An export holds your apps, tags, groups, Misc items and settings; tokens are never in it. Import adds the apps you don't track yet. Obtainium's format is for Discoverium or Obtainium on Android."; color: Style.muted; font-size: Style.font-small; }
+                        ChipStrip {
+                            Button { text: "Export…"; clicked => { SettingsData.records-note = SettingsData.records("export", ""); } }
+                            Button { text: "Export for Obtainium…"; clicked => { SettingsData.records-note = SettingsData.records("export-obtainium", ""); } }
+                            Button { text: "Import…"; clicked => { SettingsData.records-note = SettingsData.records("import", ""); } }
+                        }
+                        if SettingsData.records-note != "": Copy { text: SettingsData.records-note; color: Style.muted; }
+                    }
+                }
+                if SettingsData.section == 4: SettingHeading { text: "Activity log"; }
+                if SettingsData.section == 4: SettingGroup {
+                    VerticalBox {
+                        padding: Style.pad;
+                        ChipStrip {
+                            Button { text: "Show the log file"; mini: true; clicked => { SettingsData.records-note = SettingsData.records("show-log", ""); } }
+                            Button { text: "Clear"; mini: true; enabled: SettingsData.log.length > 0; clicked => { SettingsData.records-note = SettingsData.records("clear-log", ""); } }
+                            CheckBox { text: "Errors only"; checked <=> SettingsData.log-errors-only; toggled => { SettingsData.records-note = SettingsData.records("refresh-log", ""); } }
+                        }
+                        if SettingsData.log.length == 0: Copy { text: "Nothing logged yet."; color: Style.muted; }
+                        for line in SettingsData.log: Copy { text: line.text; color: line.error ? Style.danger : Style.body-ink; font-size: Style.font-small; }
                     }
                 }
             }

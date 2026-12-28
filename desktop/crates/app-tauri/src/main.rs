@@ -59,6 +59,8 @@ struct SnapshotView {
     /// Which tokens are set (never the tokens) and the request proxy.
     sources: discoverium_core::sources::config::SourceConfigView,
     misc: Vec<MiscView>,
+    /// The newest 200 log lines, oldest first.
+    log: Vec<discoverium_core::service::records::LogEntry>,
 }
 
 #[derive(Serialize)]
@@ -167,6 +169,7 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         versions: s.versions,
         downloads: s.downloads,
         sources: s.sources,
+        log: s.log[s.log.len().saturating_sub(200)..].to_vec(),
         misc: s
             .misc
             .into_iter()
@@ -211,6 +214,41 @@ fn misc_check(b: State<'_, Backend>, urls: Option<Vec<String>>) {
     b.check_misc(urls);
 }
 
+/// Picks a folder and writes an export there; returns its path.
+#[tauri::command]
+async fn export_apps(b: State<'_, Backend>, format: discoverium_core::service::records::ExportFormat) -> Result<Option<String>, String> {
+    let b = b.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(dir) = discoverium_platform::files::pick_folder_titled("Pick where to save the export") else { return Ok(None) };
+        b.export_to(format, &dir).map(|p| Some(p.display().to_string())).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Picks an export file and adds its apps; returns what happened.
+#[tauri::command]
+async fn import_apps(b: State<'_, Backend>) -> Result<Option<String>, String> {
+    let b = b.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = discoverium_platform::files::pick_json() else { return Ok(None) };
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        b.import(&text).map(|r| Some(r.text())).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn clear_log(b: State<'_, Backend>) {
+    b.clear_log();
+}
+
+#[tauri::command]
+fn show_log_file(b: State<'_, Backend>) -> Result<(), String> {
+    discoverium_platform::files::show_in_folder(&b.log_path()).map_err(|e| e.to_string())
+}
+
 /// A folder picker with its own title (on a worker thread).
 #[tauri::command]
 async fn pick_folder(title: String) -> Option<String> {
@@ -250,6 +288,7 @@ struct ViewInfo {
     misc_what: &'static [(&'static str, &'static str)],
     misc_on_update: Vec<(discoverium_core::service::misc::OnUpdate, &'static str)>,
     misc_current_help: &'static str,
+    intervals: &'static [(i64, &'static str)],
     /// Hue per navigation and Settings category (Vibrant).
     category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
@@ -301,6 +340,7 @@ fn view_info() -> ViewInfo {
         misc_what: &view::MISC_WHAT_CHOICES,
         misc_on_update: discoverium_core::service::misc::ON_UPDATE_CHOICES.to_vec(),
         misc_current_help: view::MISC_CURRENT_HELP,
+        intervals: &discoverium_core::service::records::INTERVALS,
         category_hues: ["apps", "search", "installed", "misc", "settings", "updates", "health", "sources", "appearance", "about"]
             .into_iter()
             .filter_map(|c| view::category_hue(c).map(|h| (c, h)))
@@ -672,6 +712,7 @@ fn main() {
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
     backend.set_launcher(discoverium_platform::files::launcher());
     backend.set_secret_store(discoverium_platform::secrets::store());
+    backend.start_scheduler();
     tauri::Builder::default()
         .manage(backend.clone())
         .setup(move |app| {
@@ -706,6 +747,10 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            export_apps,
+            import_apps,
+            clear_log,
+            show_log_file,
             misc_add,
             misc_edit,
             misc_action,

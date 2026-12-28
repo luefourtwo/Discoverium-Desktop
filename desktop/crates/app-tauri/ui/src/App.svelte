@@ -118,6 +118,8 @@
   const label = (os) => PLATFORMS.find((p) => p[0] === os)?.[1] ?? os;
 
   let tab = $state("apps");
+  let recordsNote = $state("");
+  let logErrorsOnly = $state(false);
   // Misc: the add form, its error, and which item's options are open.
   const miscBlank = () => ({ url: "", what: "release", branch: "", path: "", prereleases: false, on_update: "notify", folder: "", current: "" });
   let miscForm = $state(miscBlank());
@@ -966,7 +968,12 @@
               <Select label={VIEW?.min_age_hours_label ?? "Minimum update age"} value={String(ui.minimumUpdateAgeHours ?? 0)}
                 options={(VIEW?.min_age_hours ?? []).map(([h, l]) => ({ value: String(h), label: l }))}
                 onchange={(v) => setUi({ minimumUpdateAgeHours: Number(v) || null })} /></label>
+            <label><span>Check for updates {@render help("updateInterval")}</span>
+              <Select label="Check for updates" value={String(ui.updateInterval ?? 0)}
+                options={(VIEW?.intervals ?? []).map(([m, l]) => ({ value: String(m), label: l }))}
+                onchange={(v) => setUi({ updateInterval: Number(v) || null })} /></label>
           </div>
+          <label class="check"><input type="checkbox" checked={!!ui.checkOnStart} onchange={(e) => setUi({ checkOnStart: e.currentTarget.checked || null })} /> <span>Check for updates when Discoverium opens {@render help("checkOnStart")}</span></label>
           <h4>Window</h4>
           <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>
@@ -1160,6 +1167,25 @@
             <p class="muted">Settings are saved with your apps and apply right away.</p>
             {#if BUILD}<p class="build">Build {BUILD}</p>{/if}
             <p class="muted small">{VIEW?.icon_licence ?? ""}</p>
+            <h4>Export and import</h4>
+            <p class="muted small">An export holds your apps, tags, groups, Misc items and settings; tokens are never in it. Import adds the apps you don't track yet. Obtainium's format is for Discoverium or Obtainium on Android.</p>
+            <div class="row wrap">
+              <button onclick={async () => { try { const p = await invoke("export_apps", { format: "discoverium" }); if (p) recordsNote = "Saved " + p; } catch (e) { recordsNote = String(e); } }}>Export…</button>
+              <button onclick={async () => { try { const p = await invoke("export_apps", { format: "obtainium" }); if (p) recordsNote = "Saved " + p; } catch (e) { recordsNote = String(e); } }}>Export for Obtainium…</button>
+              <button onclick={async () => { try { const t = await invoke("import_apps"); if (t) recordsNote = t; } catch (e) { recordsNote = String(e); } }}>Import…</button>
+            </div>
+            {#if recordsNote}<p class="muted small">{recordsNote}</p>{/if}
+            <h4>Activity log</h4>
+            <div class="row wrap">
+              <button class="mini" onclick={() => invoke("show_log_file").catch((e) => (recordsNote = String(e)))}>Show the log file</button>
+              <button class="mini" disabled={!snap.log?.length} onclick={() => invoke("clear_log")}>Clear</button>
+              <label class="check"><input type="checkbox" bind:checked={logErrorsOnly} /> <span>Errors only</span></label>
+            </div>
+            <div class="logbox" role="log" aria-label="Activity log">
+              {#each (snap.log ?? []).filter((l) => !logErrorsOnly || l.error).toReversed() as l}
+                <div class:err={l.error}><span class="muted">{new Date(l.at).toLocaleString()}</span> {l.text}</div>
+              {:else}<div class="muted">Nothing logged yet.</div>{/each}
+            </div>
           </section>
           {/if}
           </div>
@@ -1454,6 +1480,8 @@
   .miscform .row { display: flex; gap: 8px; }
   tr.miscopts td { background: transparent; }
   .accenttext { color: var(--accent-text, var(--accent)); }
+  .logbox { max-height: 320px; overflow: auto; font-size: 12px; line-height: 1.5; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+  .row.wrap { flex-wrap: wrap; }
   tr.grouphead th { text-align: left; padding: 14px 8px 6px; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); background: transparent; }
   .appopts h4 { margin: 10px 0 2px; }
   .appopts input.optext { width: 13em; min-width: 0; }

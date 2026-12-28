@@ -46,6 +46,7 @@ mod source_settings;
 mod versions;
 mod app_options;
 pub mod misc;
+pub mod records;
 pub mod order;
 pub use app_options::AppAction;
 /// A saved UI value, for front ends that do not depend on serde_json.
@@ -433,6 +434,8 @@ pub struct Snapshot {
     /// Source-specific settings that aren't secret (see [`Store::source_settings`]).
     pub source_settings: BTreeMap<String, serde_json::Value>,
     pub misc: Vec<misc::MiscItem>,
+    /// Activity log, oldest first (see [`records::LOG_KEEP`]).
+    pub log: Vec<records::LogEntry>,
     /// Which tokens are set (never the tokens).
     pub sources: SourceConfigView,
 }
@@ -557,6 +560,7 @@ impl Backend {
                 sources: proxy_config(&store.source_settings).view(),
                 source_settings: store.source_settings,
                 misc: store.misc,
+                log: Vec::new(),
                 found: store.found,
                 searched: store.searched,
                 ..Default::default()
@@ -1039,6 +1043,9 @@ impl Backend {
     }
 
     fn set_status(&self, msg: String) {
+        if !msg.is_empty() && !msg.ends_with('…') {
+            self.log(false, &msg);
+        }
         self.state.lock().unwrap().status = msg;
         self.notify();
     }
@@ -1210,6 +1217,7 @@ impl Backend {
                             }
                             slot.last_check_error = Some(e.to_string());
                         }
+                        me.log(true, &format!("{}: {e}", app.name));
                         errors.push(format!("{}: {e}", app.name));
                     }
                 }
@@ -1272,6 +1280,7 @@ impl Backend {
             for (i, app) in todo.iter().enumerate() {
                 me.set_status(format!("Downloading {}/{total}: {}…", i + 1, app.name));
                 if let Err(e) = me.download_one(app).await {
+                    me.log(true, &format!("{}: {e}", app.name));
                     errors.push(format!("{}: {e}", app.name));
                 }
             }

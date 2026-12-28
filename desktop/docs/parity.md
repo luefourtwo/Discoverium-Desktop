@@ -75,8 +75,8 @@ commands for most Batch 1 rows; the UI isn't started.
 | Item | Flutter key | Status | Batch |
 |---|---|---|---|
 | Pre-releases by default | `includePrereleasesByDefault` | Done (Show pre-releases) | – |
-| Check on start | `checkOnStart` | Missing | 6 |
-| Background checks and interval | `enableBackgroundUpdates`, `updateInterval` | Missing (scheduled task) | 6 |
+| Check on start | `checkOnStart` | Done | 6 |
+| Background checks and interval | `enableBackgroundUpdates`, `updateInterval` | Partial (every N hours while open or in the tray; no scheduled task) | 6 |
 | Only on Wi-Fi / charging / locked | `bgUpdatesOnWiFiOnly`, `bgUpdatesWhileChargingOnly`, `bgUpdatesWhileLockedOnly` | Android only | – |
 | Parallel downloads | `parallelDownloads` | Missing | 6 |
 | Only check installed or track-only apps | `onlyCheckInstalledOrTrackOnlyApps` | Missing | 1 |
@@ -144,10 +144,10 @@ commands for most Batch 1 rows; the UI isn't started.
 
 | Item | Flutter key | Status | Batch |
 |---|---|---|---|
-| Export apps (and settings) to a file | `exportSettings`, `exportInstalledOnly` | Missing | 6 |
-| Import the Flutter export / an app list | – | Missing | 6 |
+| Export apps (and settings) to a file | `exportSettings`, `exportInstalledOnly` | Done (own format and Obtainium's) | 6 |
+| Import the Flutter export / an app list | – | Done (Obtainium and own exports) | 6 |
 | Auto-export on changes, export folder and name | `autoExportOnChanges`, `exportDir`, `autoExportFileName` | Missing | 6 |
-| Logs page | – | Missing (a UI error log file exists) | 6 |
+| Logs page | – | Done (Settings › About › Activity log, and discoverium.log) | 6 |
 | Themes, accent, black theme | `theme`, `themeColor`, `useBlackTheme` | Done (six themes, accent picker) | – |
 | Styles (Default, Material, Liquid, Redmond), color per element | – | Done (desktop only) | – |
 | Material You colors from the wallpaper | `useMaterialYou` | Partial (accent from Windows not read) | 7 |

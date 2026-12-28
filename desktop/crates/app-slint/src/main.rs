@@ -413,6 +413,7 @@ fn main() -> Result<(), slint::PlatformError> {
     backend.set_file_version_reader(files::file_version_reader());
     backend.set_launcher(files::launcher());
     backend.set_secret_store(discoverium_platform::secrets::store());
+    backend.start_scheduler();
     if let Some(lock) = &instance {
         let weak = ui.as_weak();
         let _ = lock.listen(move || {

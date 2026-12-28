@@ -1386,6 +1386,8 @@ pub const SETTING_HELP: &[(&str, &str)] = &[
     (crate::service::order::PIN_UPDATES_KEY, "Apps with an update come right after pinned apps, whatever the order."),
     (crate::service::order::BURY_KEY, "Apps Discoverium has not seen installed go to the end of the list."),
     (crate::service::order::GROUP_KEY, "The list is split under headings, one per tag (an app's first tag); apps with no tags go under Untagged at the end."),
+    (crate::service::records::CHECK_ON_START, "Checks all apps and Misc items when Discoverium opens."),
+    (crate::service::records::CHECK_INTERVAL, "Checks again on this schedule while Discoverium is open (or in the tray). Nothing runs when it is closed."),
     (MIN_AGE_HOURS_KEY, "Releases younger than this are not offered yet, so a broken release has time to be replaced. Each app can set its own under Options for this app."),
     (REPO_RENAME_KEY, "Once a day, asks GitHub, GitLab or Codeberg whether a project moved, and offers to follow it. Costs one request per app."),
 ];

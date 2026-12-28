@@ -319,6 +319,11 @@ impl Backend {
                     Err(e) => {
                         m.checked_at = Some(Utc::now());
                         m.error = Some(e.to_string());
+                        let line = format!("Misc {}: {e}", m.name);
+                        drop(s);
+                        me.log(true, &line);
+                        me.notify();
+                        continue;
                     }
                 }
                 drop(s);

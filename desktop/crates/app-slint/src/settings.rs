@@ -1,6 +1,6 @@
 use super::*;
 use slint::{Color, ComponentHandle};
-use discoverium_core::service::{self, order};
+use discoverium_core::service::{self, order, records};
 
 pub(super) fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows))
@@ -423,7 +423,32 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
         view::MIN_AGE_HOURS_LABEL,
         service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| view::min_age_hours_label(*h)).collect(),
         service::MIN_AGE_HOUR_OPTIONS.iter().position(|h| *h == hours).unwrap_or(0),
-    )];
+    ),
+    {
+        let every = records::interval_minutes(&snap.ui);
+        choice(
+            records::CHECK_INTERVAL,
+            "Check for updates",
+            records::INTERVALS.iter().map(|(_, l)| l.to_string()).collect(),
+            records::INTERVALS.iter().position(|(m, _)| *m == every).unwrap_or(0),
+        )
+    },
+    toggle(records::CHECK_ON_START, "Check for updates when Discoverium opens"),
+    ];
+    // The activity log, newest first.
+    let only_errors = data.get_log_errors_only();
+    let log: Vec<LogLine> = snap
+        .log
+        .iter()
+        .rev()
+        .filter(|l| !only_errors || l.error)
+        .take(200)
+        .map(|l| LogLine { text: format!("{}  {}", l.at.format("%Y-%m-%d %H:%M"), l.text).into(), error: l.error })
+        .collect();
+    let rows = data.get_log();
+    if let Some(rows) = rows.as_any().downcast_ref::<VecModel<LogLine>>() {
+        update_rows(rows, log);
+    }
     let source_prefs = vec![toggle(view::REPO_RENAME_KEY, view::REPO_RENAME_LABEL)];
     let (col, desc) = order::sort_choice(snap);
     let list_prefs = vec![
@@ -593,11 +618,43 @@ pub(super) fn wire(
     data.set_update_prefs(model(Vec::<Choice>::new()));
     data.set_source_prefs(model(Vec::<Choice>::new()));
     data.set_list_prefs(model(Vec::<Choice>::new()));
+    data.set_log(model(Vec::<LogLine>::new()));
+    let b = backend.clone();
+    data.on_records(move |what, _| {
+        use records::ExportFormat;
+        let export = |f: ExportFormat| match files::pick_folder_titled("Pick where to save the export") {
+            None => String::new(),
+            Some(dir) => b.export_to(f, &dir).map_or_else(|e| e.to_string(), |p| format!("Saved {}", p.display())),
+        };
+        match what.as_str() {
+            "export" => export(ExportFormat::Discoverium),
+            "export-obtainium" => export(ExportFormat::Obtainium),
+            "import" => match files::pick_json() {
+                None => String::new(),
+                Some(p) => match std::fs::read_to_string(&p) {
+                    Err(e) => e.to_string(),
+                    Ok(t) => b.import(&t).map_or_else(|e| e.to_string(), |r| r.text()),
+                },
+            },
+            "show-log" => files::show_in_folder(&b.log_path()).err().map(|e| e.to_string()).unwrap_or_default(),
+            "clear-log" => {
+                b.clear_log();
+                String::new()
+            }
+            // "refresh-log": the filter changed; the next refresh redraws.
+            _ => {
+                b.poke();
+                String::new()
+            }
+        }
+        .into()
+    });
     let b = backend.clone();
     data.on_pref(move |key, index| {
         let i = index.max(0) as usize;
         // Defaults are saved as no value, as in Tauri.
         let value: service::UiValue = match key.as_str() {
+            records::CHECK_INTERVAL => records::INTERVALS.get(i).filter(|(m, _)| *m != 0).map_or(Default::default(), |(m, _)| (*m).into()),
             view::MIN_AGE_HOURS_KEY => service::MIN_AGE_HOUR_OPTIONS.get(i).filter(|h| **h != 0).map_or(Default::default(), |h| (*h).into()),
             order::SORT_KEY => order::SORTS.get(i).filter(|(k, _)| *k != "nameAuthor").map_or(Default::default(), |(k, _)| (*k).into()),
             order::ORDER_KEY => if i == 1 { "descending".into() } else { Default::default() },
