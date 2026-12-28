@@ -673,7 +673,7 @@
       {#if tab === "apps"}
         <div class="toolbar">
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
-          <input id="addurl" placeholder="A GitHub, GitLab or Codeberg project URL" bind:value={addUrl}
+          <input id="addurl" placeholder="A GitHub, GitLab, Codeberg, SourceForge or SourceHut URL" bind:value={addUrl}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
           <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
         </div>
@@ -681,7 +681,7 @@
         {@render tagFilterBar("apps", appTags, filter, (f) => (filter = f))}
         {@render showBar("apps", appsBase, filterActive(filter))}
         {#if snap.apps.length === 0}
-          <p class="muted">No apps tracked yet. Find some in Search, or add a GitHub, GitLab or Codeberg URL above.</p>
+          <p class="muted">No apps tracked yet. Find some in Search, or add a project URL above.</p>
         {:else}
           <div class="selbar">
             {#if confirmRemove}

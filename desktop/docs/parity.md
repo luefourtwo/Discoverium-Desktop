@@ -30,7 +30,7 @@ read later.
 | Minimum star count (search) | `minStarCount` | Missing | 7 |
 | Other sources (F-Droid, IzzyOnDroid, APKMirror, APKPure, Aptoide, Uptodown, Huawei, Samsung, Vivo, Tencent, RuStore, CoolApk, Telegram, Farsroid, LiteAPKs, RockMods, APK4Free, NeutronCode) | – | Android only | – |
 | HTML page source, direct file link | `html`, `direct_apk_link` | Missing | 7 |
-| SourceForge, SourceHut, Jenkins, itch.io | – | Missing | 7 |
+| SourceForge, SourceHut, Jenkins, itch.io | – | Partial (SourceForge and SourceHut done; Jenkins and itch.io not yet) | 7 |
 | GitHub Stars import | `githubstars` | Missing | 7 |
 
 ## Update health
@@ -109,7 +109,7 @@ commands for most Batch 1 rows; the UI isn't started.
 | winget (WinUtil catalogue seed) | Partial (reader and winget output parser; data file pending) | 2 |
 | Homebrew | Placeholder (provider and parser, tested on sample JSON; not tried on a Mac) | 3 |
 | Linux distro repos, third-party repos | Partial (APT, DNF, pacman, Flatpak readers and their repos, tested on samples; nothing runs yet) | 4 |
-| Scoop | Missing (desktop extra) | 7 |
+| Scoop | Partial (reader for export, status, buckets; sample tests, nothing runs) | 7 |
 
 ## Search and adding apps
 
@@ -163,7 +163,7 @@ commands for most Batch 1 rows; the UI isn't started.
 | Homebrew (provider trait, tests on canned `brew` JSON) | Placeholder done | 3 |
 | Linux distro repos plus third-party repos | Partial (readers done; no UI or runs yet) | 4 |
 | Misc section (see misc-section-plan.md) | Done (Slint and Tauri; not click-tested yet) | 5 |
-| Scoop | Missing | 7 |
+| Scoop | Partial (reader only) | 7 |
 | Installer for Discoverium itself | Missing | 7 |
 | arm64 builds | Missing | 7 |
 | Installed programs: rescan, find repo, link, manual programs | Done | – |

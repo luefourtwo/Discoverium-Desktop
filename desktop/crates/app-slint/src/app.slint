@@ -2027,7 +2027,7 @@ export component MainWindow inherits Window {
                                     LineEdit {
                                         private property <int> focus-request: root.add-focus-request;
                                         changed focus-request => { self.focus(); }
-                                        placeholder-text: "A GitHub, GitLab or Codeberg project URL";
+                                        placeholder-text: "A GitHub, GitLab, Codeberg, SourceForge or SourceHut URL";
                                         text <=> root.add-url; accepted => { root.add-url-clicked(); }
                                     }
                                     Button { text: "Add"; primary: Style.material; clicked => { root.add-url-clicked(); } }
@@ -2102,7 +2102,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 if apps.length == 0: Copy {
-                                    text: root.app-count > 0 ? "Nothing matches these filters." : "No apps tracked yet. Find some in Search, or add a GitHub, GitLab or Codeberg URL above.";
+                                    text: root.app-count > 0 ? "Nothing matches these filters." : "No apps tracked yet. Find some in Search, or add a project URL above.";
                                     color: Style.muted;
                                 }
                                 if apps.length == 0 && root.app-count > 0: Button { text: "Clear filters"; clicked => { root.clear-filters("apps"); } }

@@ -11,6 +11,7 @@ use crate::model::{AppNames, Release};
 use crate::target::Os;
 
 pub mod config;
+pub mod feeds;
 pub mod forgejo;
 pub mod github;
 pub mod gitlab;
@@ -174,6 +175,8 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(github::GitHub),
         Box::new(gitlab::GitLab),
         Box::new(forgejo::Codeberg),
+        Box::new(feeds::SourceForge),
+        Box::new(feeds::SourceHut),
     ]
 }
 
