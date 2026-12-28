@@ -184,7 +184,7 @@ pub fn save_verified(bytes: &[u8], asset: &Asset, dir: &Path) -> anyhow::Result<
 async fn fetch_page(client: &reqwest::Client, app: &App, page: u32) -> anyhow::Result<ReleasePage> {
     let url = Url::parse(&app.url)?;
     let all = sources::all();
-    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let source = super::source_of(&all, app, &url)?;
     source.releases(client, &url, &settings_for(app), page).await
 }
 
@@ -261,7 +261,7 @@ impl Backend {
         self.job(async move {
             me.set_status(format!("Downloading {} {}…", app.name, choice.version));
             let kind = LaunchKind::of(choice.asset_info.as_ref().map(|i| i.kind));
-            match me.fetch_and_save(&asset).await {
+            match me.fetch_and_save(&app, &asset).await {
                 Ok((path, verified)) => {
                     me.record_download(&app, &choice.version, path.clone(), kind, verified);
                     me.set_status(saved_text(&path, verified));
@@ -271,8 +271,9 @@ impl Backend {
         });
     }
 
-    pub(super) async fn fetch_and_save(&self, asset: &Asset) -> anyhow::Result<(PathBuf, Option<bool>)> {
-        let bytes = self.client.get(&asset.url).send().await?.error_for_status()?.bytes().await?;
+    pub(super) async fn fetch_and_save(&self, app: &App, asset: &Asset) -> anyhow::Result<(PathBuf, Option<bool>)> {
+        let link = sources::download_url(&self.client, &app.url, app.setting_str(sources::OVERRIDE_KEY), &asset.url).await?;
+        let bytes = self.client.get(&link).send().await?.error_for_status()?.bytes().await?;
         save_verified(&bytes, asset, &downloads_dir())
     }
 

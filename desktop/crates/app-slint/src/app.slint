@@ -1844,6 +1844,9 @@ export component MainWindow inherits Window {
     in-out property <int> platform-index;
     in-out property <string> query;
     in-out property <string> add-url;
+    /// Override source for an added URL: 0 = from the URL.
+    in-out property <int> add-source;
+    in property <[string]> add-sources;
     in-out property <string> installed-query;
     in property <string> find-all-label: "Find repos for all";
     in property <bool> finding;
@@ -2027,8 +2030,12 @@ export component MainWindow inherits Window {
                                     LineEdit {
                                         private property <int> focus-request: root.add-focus-request;
                                         changed focus-request => { self.focus(); }
-                                        placeholder-text: "A GitHub, GitLab, Codeberg, SourceForge or SourceHut URL";
+                                        placeholder-text: "A project, download page or file URL";
                                         text <=> root.add-url; accepted => { root.add-url-clicked(); }
+                                    }
+                                    SelectBox {
+                                        label: "Source"; model: root.add-sources; current-index <=> root.add-source;
+                                        horizontal-stretch: 0; width: Style.control-height * 6;
                                     }
                                     Button { text: "Add"; primary: Style.material; clicked => { root.add-url-clicked(); } }
                                 }

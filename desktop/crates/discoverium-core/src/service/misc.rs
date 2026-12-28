@@ -258,7 +258,7 @@ impl Backend {
     pub fn add_misc(&self, raw_url: &str, what: What, on_update: OnUpdate, folder: Option<PathBuf>, current: Option<String>) -> anyhow::Result<()> {
         let url = Url::parse(raw_url.trim())?;
         let all = sources::all();
-        let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("Misc works with GitHub, GitLab and Codeberg projects"))?;
+        let source = sources::select(&all, &url, None).ok_or_else(|| anyhow!("no source handles {url}"))?;
         let std_url = source.standardize_url(&url)?;
         let names = source.names(&std_url);
         if let What::File { path, .. } = &what {
@@ -395,7 +395,7 @@ impl Backend {
             OnUpdate::Download => {
                 let dir = item.folder.clone().unwrap_or_else(downloads_dir);
                 for f in &files {
-                    let bytes = self.client.get(&f.url).send().await?.error_for_status()?.bytes().await?;
+                    let bytes = self.client.get(sources::download_url(&self.client, &item.url, None, &f.url).await?).send().await?.error_for_status()?.bytes().await?;
                     save_verified(&bytes, f, &dir)?;
                 }
                 Ok((rev, None))
@@ -405,7 +405,7 @@ impl Backend {
                 // Fetch everything first, so a failed download changes nothing.
                 let mut fetched = Vec::new();
                 for f in &files {
-                    fetched.push((f.clone(), self.client.get(&f.url).send().await?.error_for_status()?.bytes().await?));
+                    fetched.push((f.clone(), self.client.get(sources::download_url(&self.client, &item.url, None, &f.url).await?).send().await?.error_for_status()?.bytes().await?));
                 }
                 let now = Utc::now();
                 let backup = if dir.exists() {
@@ -434,7 +434,7 @@ impl Backend {
 async fn latest_revision(client: &reqwest::Client, item: &MiscItem) -> anyhow::Result<(Revision, Vec<Asset>)> {
     let url = Url::parse(&item.url)?;
     let all = sources::all();
-    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let source = sources::select(&all, &url, None).ok_or_else(|| anyhow!("no source handles {url}"))?;
     let watch = match &item.what {
         What::Release { prereleases } => {
             let settings = CommonSettings { include_prereleases: *prereleases, fallback_to_older_releases: true, ..Default::default() };

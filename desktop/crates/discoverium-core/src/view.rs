@@ -1416,23 +1416,82 @@ pub struct AppOption {
     /// A choice's (saved value, label); "" = the default (unset).
     pub choices: &'static [(&'static str, &'static str)],
     pub help: &'static str,
+    /// Source ids the option applies to; empty = every source.
+    pub sources: &'static [&'static str],
+}
+
+impl AppOption {
+    const fn only(mut self, sources: &'static [&'static str]) -> Self {
+        self.sources = sources;
+        self
+    }
+    /// Whether the option applies to an app checked by `source_id`.
+    pub fn applies_to(&self, source_id: &str) -> bool {
+        self.sources.is_empty() || self.sources.contains(&source_id)
+    }
 }
 
 const fn switch(key: &'static str, section: &'static str, label: &'static str, default_on: bool, help: &'static str) -> AppOption {
-    AppOption { key, section, label, kind: "switch", default_on, placeholder: "", choices: &[], help }
+    AppOption { key, section, label, kind: "switch", default_on, placeholder: "", choices: &[], help, sources: &[] }
 }
 const fn text(key: &'static str, section: &'static str, label: &'static str, placeholder: &'static str, help: &'static str) -> AppOption {
-    AppOption { key, section, label, kind: "text", default_on: false, placeholder, choices: &[], help }
+    AppOption { key, section, label, kind: "text", default_on: false, placeholder, choices: &[], help, sources: &[] }
 }
 const fn choice(key: &'static str, section: &'static str, label: &'static str, choices: &'static [(&'static str, &'static str)], help: &'static str) -> AppOption {
-    AppOption { key, section, label, kind: "choice", default_on: false, placeholder: "", choices, help }
+    AppOption { key, section, label, kind: "choice", default_on: false, placeholder: "", choices, help, sources: &[] }
 }
 
 pub const APP_OPTIONS_HEADING: &str = "Options for this app";
 
+/// Override source's choices: "" (from the URL), then every source's id
+/// and name (kept in step with `sources::all`, see the test).
+pub const SOURCE_CHOICES: &[(&str, &str)] = &[
+    ("", "Automatic (from the URL)"),
+    ("GitHub", "GitHub"),
+    ("GitLab", "GitLab"),
+    ("Codeberg", "Codeberg"),
+    ("SourceHut", "SourceHut"),
+    ("ItchIO", "itch.io"),
+    ("SourceForge", "SourceForge"),
+    ("Jenkins", "Jenkins"),
+    ("DirectAPKLink", "Direct link"),
+    ("HTML", "HTML"),
+];
+
+/// Web page and direct link sources.
+const WEB: &[&str] = &["HTML"];
+const WEB_FILE: &[&str] = &["HTML", "DirectAPKLink"];
+const WEB_REQ: &[&str] = &["HTML", "DirectAPKLink", "Jenkins"];
+
+/// Options saved as upstream's lists of small objects, edited as one line:
+/// (key, each item's field, separator shown).
+pub const LIST_OPTIONS: &[(&str, &str, &str)] = &[("intermediateLink", "customLinkFilterRegex", " → "), ("requestHeader", "requestHeader", " | ")];
+
 pub const APP_OPTIONS: &[AppOption] = &[
     text("appName", "App", "Name", "The source's name", "Shown instead of the name the source gives. Leave empty to use the source's."),
     text("appAuthor", "App", "Author", "The source's author", "Shown instead of the author the source gives. Leave empty to use the source's."),
+    choice("overrideSource", "Source", "Override source", SOURCE_CHOICES,
+        "Checks this app with the chosen source instead of the one its URL picks. HTML reads any web page; Jenkins needs a …/job/<name> URL."),
+    text("intermediateLink", "Links", "Intermediate link steps", "Regex for each page to follow, separated by →",
+        "Pages to go through before the download page: for each, the last link matching its expression is followed (up to 10).").only(WEB),
+    text("customLinkFilterRegex", "Links", "Link filter", "Regular expression (default: download files)",
+        "Only links matching this count. Leave empty to take links to installers, packages and archives.").only(WEB),
+    switch("filterByLinkText", "Links", "Filter by link text", false, "The link filter looks at the link's text instead of its address.").only(WEB),
+    switch("matchLinksOutsideATags", "Links", "Also find links outside <a> tags", false, "Also takes addresses written in the page's text and attributes.").only(WEB),
+    switch("skipSort", "Links", "Keep the page's order", false, "Links are not sorted; the page's last matching link is used.").only(WEB),
+    switch("reverseSort", "Links", "Take the first link", false, "Uses the first matching link instead of the last.").only(WEB),
+    switch("sortByLastLinkSegment", "Links", "Sort by the link's last part", false, "Sorts links by the last part of their address (the file name).").only(WEB),
+    choice("versionSource", "Web version", "Version from",
+        &[("", "Automatic"), ("regex", "The version regex"), ("releaseDate", "The release date"), ("pseudo", "A fingerprint of the file")],
+        "Automatic uses the version regex when one is set, else a fingerprint of the file.").only(WEB),
+    switch("versionExtractWholePage", "Web version", "Search the whole page", false, "The version regex reads the whole page instead of the chosen link.").only(WEB),
+    choice("defaultPseudoVersioningMethod", "Web version", "Fingerprint",
+        &[("", "The file's first bytes"), ("ETag", "The server's ETag"), ("APKLinkHash", "The link itself")],
+        "How a file without a version is told apart from the last one.").only(WEB_FILE),
+    text("releaseDateRegEx", "Web version", "Release date regex", "Last modified: (.*)", "Finds the release date on the page, first near the chosen link.").only(WEB),
+    text("releaseDateMatchGroup", "Web version", "Release date match group", "0", "Which group of the expression is the date.").only(WEB),
+    text("releaseDateDateFormat", "Web version", "Release date format", "EEE. MMMM d, yyyy - h:mma", "The date's pattern, in the original app's letters (yyyy, MMMM, d, h:mma…). Leave empty for common forms.").only(WEB),
+    text("requestHeader", "Requests", "Request headers", "Name: value | Name: value", "Sent with each page and file request, e.g. a User-Agent.").only(WEB_REQ),
     switch("includePrereleases", "Releases", "Include pre-releases", false, "Betas and release candidates count as updates for this app."),
     switch("includeDrafts", "Releases", "Include drafts (GitHub)", false, "Draft releases count too. They are only visible with a token that can see them."),
     switch("fallbackToOlderReleases", "Releases", "Fall back to older releases", true, "When the newest release has no file for this platform, use the newest one that has."),
@@ -1462,9 +1521,36 @@ pub fn app_option_value(settings: &BTreeMap<String, serde_json::Value>, o: &AppO
     let s = match v {
         Some(serde_json::Value::String(s)) => s.clone(),
         Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(a @ serde_json::Value::Array(_)) => list_option_text(o.key, a).unwrap_or_default(),
         _ => String::new(),
     };
     (on, s)
+}
+
+/// A list option's items as one line (see [`LIST_OPTIONS`]).
+pub fn list_option_text(key: &str, v: &serde_json::Value) -> Option<String> {
+    let (_, field, sep) = LIST_OPTIONS.iter().find(|(k, ..)| *k == key)?;
+    let items: Vec<&str> = v.as_array()?.iter().filter_map(|i| i.get(*field)?.as_str()).collect();
+    Some(items.join(sep))
+}
+
+/// A list option typed as one line, back as upstream's list; an earlier
+/// item's other fields (per-step switches) are kept. `None` for other keys.
+pub fn list_option_value(key: &str, text: &str, old: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    let (_, field, sep) = LIST_OPTIONS.iter().find(|(k, ..)| *k == key)?;
+    let old: Vec<serde_json::Value> = old.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let items: Vec<serde_json::Value> = text
+        .split(sep.trim())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .enumerate()
+        .map(|(i, s)| {
+            let mut m = old.get(i).and_then(|o| o.as_object().cloned()).unwrap_or_default();
+            m.insert(field.to_string(), s.into());
+            serde_json::Value::Object(m)
+        })
+        .collect();
+    Some(if items.is_empty() { serde_json::Value::Null } else { serde_json::Value::Array(items) })
 }
 
 /// What to save for a new value: `None` removes it (the default).
@@ -1621,7 +1707,7 @@ pub fn rate_limit_text(r: &crate::sources::config::RateLimit, typed: bool) -> St
 pub const ROLLBACK_INSTALLER: &str = "Some installers refuse to install an older version over a newer one, so you may need to uninstall first (Discoverium never uninstalls anything).";
 pub const ROLLBACK_SETTINGS: &str = "Settings saved by the newer version may not work in the older one.";
 pub const RUN_INSTALLER_TIP: &str = "Opens the installer. Discoverium doesn't install or uninstall anything by itself.";
-pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab and Codeberg, from Discoverium and Obtainium.";
+pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
 pub const ABOUT_NOTE: &str = "Settings are saved with your apps and apply right away.";
 
 /// "Held at 1.2: no update badge, …".
@@ -1657,6 +1743,13 @@ mod tests {
         saved.insert("minimumUpdateAgeDays".to_string(), 3.into());
         assert_eq!(app_option_value(&saved, fallback).0, false, "upstream saves some switches as text");
         assert_eq!(app_option_value(&saved, days).1, "3");
+        let src: Vec<(&str, &str)> = crate::sources::choices();
+        assert_eq!(&SOURCE_CHOICES[1..], &src[..], "Override source lists every source");
+        let steps = list_option_value("intermediateLink", "a/ → b/$", Some(&json!([{"customLinkFilterRegex": "x", "skipSort": true}]))).unwrap();
+        assert_eq!(steps, json!([{"customLinkFilterRegex": "a/", "skipSort": true}, {"customLinkFilterRegex": "b/$"}]));
+        assert_eq!(list_option_text("intermediateLink", &steps).unwrap(), "a/ → b/$");
+        assert_eq!(list_option_value("requestHeader", " ", None), Some(serde_json::Value::Null));
+        assert!(opt("customLinkFilterRegex").applies_to("HTML") && !opt("customLinkFilterRegex").applies_to("GitHub"));
         let keys: BTreeSet<_> = APP_OPTIONS.iter().map(|o| o.key).collect();
         assert_eq!(keys.len(), APP_OPTIONS.len(), "keys are unique");
         assert!(APP_OPTIONS.iter().all(|o| !o.help.is_empty()), "every option has help");

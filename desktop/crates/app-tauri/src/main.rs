@@ -30,6 +30,10 @@ struct AppView {
     source_author: String,
     /// The app's group when grouping by tag is on, else "".
     group: String,
+    /// The id of the source that checks it (for source-specific options).
+    source_id: &'static str,
+    /// List options as the one line they are edited as.
+    option_text: BTreeMap<&'static str, String>,
 }
 
 #[derive(Serialize)]
@@ -144,7 +148,13 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
             }
             let has_update = has_update(&app);
             let health_report = discoverium_core::health::report_now(&app, &s.ui);
+            let option_text = view::LIST_OPTIONS
+                .iter()
+                .filter_map(|(k, ..)| Some((*k, view::list_option_text(k, app.settings.get(*k)?)?)))
+                .collect();
             AppView {
+                source_id: discoverium_core::service::source_id(&app),
+                option_text,
                 show: view::app_show_keys(&app, has_update, health_report.has_issues()),
                 has_update,
                 icon_url: b.repo_icon_url(&app.url),
@@ -302,6 +312,7 @@ struct ViewInfo {
     setting_help: &'static [(&'static str, &'static str)],
     app_options: &'static [view::AppOption],
     app_options_heading: &'static str,
+    source_choices: &'static [(&'static str, &'static str)],
     min_age_hours: Vec<(i64, String)>,
     sorts: Vec<(&'static str, &'static str)>,
     min_age_hours_label: &'static str,
@@ -354,6 +365,7 @@ fn view_info() -> ViewInfo {
         setting_help: view::SETTING_HELP,
         app_options: view::APP_OPTIONS,
         app_options_heading: view::APP_OPTIONS_HEADING,
+        source_choices: view::SOURCE_CHOICES,
         sorts: discoverium_core::service::order::SORTS.to_vec(),
         min_age_hours: discoverium_core::service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| (*h, view::min_age_hours_label(*h))).collect(),
         min_age_hours_label: view::MIN_AGE_HOURS_LABEL,
@@ -487,8 +499,8 @@ fn add_entry(b: State<'_, Backend>, os: Os, name: String) {
 }
 
 #[tauri::command]
-fn add_url(b: State<'_, Backend>, os: Os, url: String) {
-    b.add_url(&url, os);
+fn add_url(b: State<'_, Backend>, os: Os, url: String, source: Option<String>) {
+    b.add_url_as(&url, os, source.as_deref().filter(|s| !s.is_empty()));
 }
 
 #[tauri::command]

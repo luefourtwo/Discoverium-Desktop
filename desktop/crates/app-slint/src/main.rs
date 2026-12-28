@@ -409,6 +409,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // One running copy per data folder; held until the app exits.
     let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     let ui = MainWindow::new()?;
+    ui.set_add_sources(settings::model(view::SOURCE_CHOICES.iter().map(|(_, l)| SharedString::from(*l)).collect()));
     let backend = Backend::new(Store::default_path());
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(files::file_version_reader());
@@ -1367,8 +1368,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let url = ui.get_add_url().trim().to_string();
             if !url.is_empty() {
-                b.add_url(&url, search_platform(&ui));
+                let src = view::SOURCE_CHOICES.get(ui.get_add_source().max(0) as usize).map(|(id, _)| *id).filter(|id| !id.is_empty());
+                b.add_url_as(&url, search_platform(&ui), src);
                 ui.set_add_url(SharedString::default());
+                ui.set_add_source(0);
             }
         });
     }

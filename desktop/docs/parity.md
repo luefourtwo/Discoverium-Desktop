@@ -29,8 +29,9 @@ read later.
 | Follow repo renames | `checkRepoRename` | Done (Source-specific switch, banner to follow) | 1 |
 | Minimum star count (search) | `minStarCount` | Missing | 7 |
 | Other sources (F-Droid, IzzyOnDroid, APKMirror, APKPure, Aptoide, Uptodown, Huawei, Samsung, Vivo, Tencent, RuStore, CoolApk, Telegram, Farsroid, LiteAPKs, RockMods, APK4Free, NeutronCode) | – | Android only | – |
-| HTML page source, direct file link | `html`, `direct_apk_link` | Missing | 7 |
-| SourceForge, SourceHut, Jenkins, itch.io | – | Partial (SourceForge and SourceHut done; Jenkins and itch.io not yet) | 7 |
+| HTML page source, direct file link | `html`, `direct_apk_link` | Done (fallback for any URL; link filters, intermediate steps, request headers, regex / release date / fingerprint versions; one file per kind of name instead of upstream's single link; tested on sample pages and a local test site) | 7 |
+| Override source | `overrideSource` | Done (add box and per-app options; kept in Obtainium import and export) | 7 |
+| SourceForge, SourceHut, Jenkins, itch.io | – | Done (sample tests; Jenkins only through Override source, as upstream) | 7 |
 | GitHub Stars import | `githubstars` | Missing | 7 |
 
 ## Update health

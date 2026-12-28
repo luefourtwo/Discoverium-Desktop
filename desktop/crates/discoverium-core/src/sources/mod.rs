@@ -15,6 +15,13 @@ pub mod feeds;
 pub mod forgejo;
 pub mod github;
 pub mod gitlab;
+pub mod itchio;
+pub mod jenkins;
+pub mod web;
+
+/// Per-app key naming the source to use instead of the one the URL picks
+/// (upstream's `overrideSource`).
+pub const OVERRIDE_KEY: &str = "overrideSource";
 
 /// What a source says about a project itself (Update health, moved repos).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -49,12 +56,36 @@ pub struct CommonSettings {
     pub stay_one_version_behind: bool,
     /// The release title is the version (upstream `releaseTitleAsVersion`).
     pub release_title_as_version: bool,
+    /// All of the app's settings, for source-specific options (HTML's
+    /// link steps, request headers, …).
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[async_trait]
 pub trait Source: Send + Sync {
     /// Display name, e.g. "GitHub".
     fn name(&self) -> &'static str;
+
+    /// The saved name for Override source (upstream's class name).
+    fn id(&self) -> &'static str {
+        self.name()
+    }
+
+    /// Only used when chosen under Override source (upstream `neverAutoSelect`).
+    fn never_auto_select(&self) -> bool {
+        false
+    }
+
+    /// For sources without hosts: whether this URL is theirs.
+    fn accepts(&self, url: &Url) -> bool {
+        self.standardize_url(url).is_ok()
+    }
+
+    /// The link to fetch a file from, made at download time when the
+    /// source's links expire (itch.io).
+    async fn download_url(&self, _client: &reqwest::Client, _standard_url: &Url, asset_url: &str) -> anyhow::Result<String> {
+        Ok(asset_url.to_string())
+    }
 
     /// Hosts this source handles.
     fn hosts(&self) -> &'static [&'static str];
@@ -175,9 +206,42 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(github::GitHub),
         Box::new(gitlab::GitLab),
         Box::new(forgejo::Codeberg),
-        Box::new(feeds::SourceForge),
         Box::new(feeds::SourceHut),
+        Box::new(itchio::ItchIo),
+        Box::new(feeds::SourceForge),
+        Box::new(jenkins::Jenkins),
+        Box::new(web::DirectLink),
+        // HTML stays last: sources without hosts are tried in order and HTML
+        // takes any page.
+        Box::new(web::Html),
     ]
+}
+
+/// The source for `url`: the overriding one when named, else the one for
+/// its host, else the first host-less source that takes it (upstream
+/// `getSource`).
+pub fn select<'a>(sources: &'a [Box<dyn Source>], url: &Url, override_id: Option<&str>) -> Option<&'a dyn Source> {
+    if let Some(id) = override_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return sources.iter().map(|s| s.as_ref()).find(|s| s.id() == id);
+    }
+    for_url(sources, url).or_else(|| {
+        sources.iter().map(|s| s.as_ref()).filter(|s| s.hosts().is_empty() && !s.never_auto_select()).find(|s| s.accepts(url))
+    })
+}
+
+/// (id, name) of every source, for the Override source picker.
+pub fn choices() -> Vec<(&'static str, &'static str)> {
+    all().iter().map(|s| (s.id(), s.name())).collect()
+}
+
+/// The link to download `asset_url` from, for an app tracked at `page`.
+pub async fn download_url(client: &reqwest::Client, page: &str, override_id: Option<&str>, asset_url: &str) -> anyhow::Result<String> {
+    let Ok(url) = Url::parse(page) else { return Ok(asset_url.to_string()) };
+    let all = all();
+    match select(&all, &url, override_id) {
+        Some(s) => s.download_url(client, &url, asset_url).await,
+        None => Ok(asset_url.to_string()),
+    }
 }
 
 /// The source that handles `url`, if any.

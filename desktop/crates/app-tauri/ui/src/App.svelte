@@ -153,6 +153,9 @@
   let platform = $state("windows");
   let query = $state("");
   let addUrl = $state("");
+  let addSource = $state("");
+  // The options that apply to the app's source.
+  const optsFor = (app) => (VIEW?.app_options ?? []).filter((o) => !o.sources?.length || o.sources.includes(app.source_id));
   let results = $state([]);
   let selected = $state(null); // [url, os]
   let installedQuery = $state("");
@@ -673,9 +676,11 @@
       {#if tab === "apps"}
         <div class="toolbar">
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
-          <input id="addurl" placeholder="A GitHub, GitLab, Codeberg, SourceForge or SourceHut URL" bind:value={addUrl}
+          <input id="addurl" placeholder="A project, download page or file URL" bind:value={addUrl}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.nextElementSibling.click()} />
-          <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim() }); addUrl = ""; } }}>Add</button>
+          <Select label="Source" value={addSource} options={(VIEW?.source_choices ?? [["", "Automatic (from the URL)"]]).map(([value, label]) => ({ value, label }))}
+            onchange={(v) => (addSource = v)} />
+          <button onclick={() => { if (addUrl.trim()) { invoke("add_url", { os: platform, url: addUrl.trim(), source: addSource || null }); addUrl = ""; addSource = ""; } }}>Add</button>
         </div>
         {@render groupsBar()}
         {@render tagFilterBar("apps", appTags, filter, (f) => (filter = f))}
@@ -1310,10 +1315,10 @@
         </div>
         <details class="healthover appopts">
           <summary>{VIEW?.app_options_heading ?? "Options for this app"}</summary>
-          {#each APP_OPTION_SECTIONS as sec (sec)}
+          {#each APP_OPTION_SECTIONS.filter((s) => optsFor(detail).some((o) => o.section === s)) as sec (sec)}
             <h4>{sec}</h4>
-            {#each (VIEW?.app_options ?? []).filter((o) => o.section === sec) as o (o.key)}
-              {@const raw = detail.settings?.[o.key]}
+            {#each optsFor(detail).filter((o) => o.section === sec) as o (o.key)}
+              {@const raw = detail.option_text?.[o.key] ?? detail.settings?.[o.key]}
               <label><span>{o.label} <span class="help" role="img" tabindex="0" aria-label="Help" aria-description={o.help} title={o.help}
                 onclick={(e) => e.preventDefault()} onkeydown={(e) => e.key === " " && e.preventDefault()}>i</span></span>
                 {#if o.kind === "switch"}

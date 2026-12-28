@@ -184,7 +184,24 @@ fn settings_for(app: &App) -> CommonSettings {
         min_age: min_update_age(app),
         stay_one_version_behind: app.setting_bool("stayOneVersionBehind"),
         release_title_as_version: app.setting_bool("releaseTitleAsVersion"),
+        extra: app.settings.clone(),
     }
+}
+
+/// The source that checks `app`: its Override source, if set, else the one
+/// its URL picks.
+pub fn source_of<'a>(all: &'a [Box<dyn sources::Source>], app: &App, url: &Url) -> anyhow::Result<&'a dyn sources::Source> {
+    let over = app.setting_str(sources::OVERRIDE_KEY);
+    sources::select(all, url, over).ok_or_else(|| match over {
+        Some(o) => anyhow!("there is no source called {o}"),
+        None => anyhow!("no source handles {url}"),
+    })
+}
+
+/// The id of the source that checks `app` ("" when none does).
+pub fn source_id(app: &App) -> &'static str {
+    let all = sources::all();
+    Url::parse(&app.url).ok().and_then(|u| source_of(&all, app, &u).ok().map(|s| s.id())).unwrap_or("")
 }
 
 /// Global minimum update age in hours (Settings › Updates,
@@ -231,10 +248,20 @@ pub fn app_from_entry(entry: &CatalogEntry, os: Os) -> anyhow::Result<App> {
 
 /// Builds a tracked app from any supported URL (does not fetch).
 pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
-    let url = Url::parse(raw)?;
+    app_from_url_as(raw, os, None)
+}
+
+/// As [`app_from_url`], checked by the named source (Override source).
+pub fn app_from_url_as(raw: &str, os: Os, override_id: Option<&str>) -> anyhow::Result<App> {
+    let url = Url::parse(raw.trim())?;
     let all = sources::all();
-    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let override_id = override_id.map(str::trim).filter(|s| !s.is_empty());
+    let source = sources::select(&all, &url, override_id).ok_or_else(|| anyhow!("no source handles {url}"))?;
     let std_url = source.standardize_url(&url)?;
+    let mut settings = BTreeMap::new();
+    if let Some(o) = override_id {
+        settings.insert(sources::OVERRIDE_KEY.to_string(), serde_json::Value::String(o.to_string()));
+    }
     let names = source.names(&std_url);
     Ok(App {
         id: std_url.to_string(),
@@ -260,7 +287,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
         pending_repo_rename_url: None,
         disabled: false,
         categories: vec![],
-        settings: Default::default(),
+        settings,
     })
 }
 
@@ -268,7 +295,7 @@ pub fn app_from_url(raw: &str, os: Os) -> anyhow::Result<App> {
 pub async fn check_app(client: &reqwest::Client, app: &mut App, target: Target) -> anyhow::Result<()> {
     let url = Url::parse(&app.url)?;
     let all = sources::all();
-    let source = sources::for_url(&all, &url).ok_or_else(|| anyhow!("no source handles {url}"))?;
+    let source = source_of(&all, app, &url)?;
     let release = source.latest_release(client, &url, &settings_for(app)).await?;
     let pairs = file_candidates(app, &release.assets)?;
     let target = Target { os: app.platform, ..target };
@@ -360,7 +387,7 @@ pub async fn refresh_repo_info(client: &reqwest::Client, app: &mut App, globals:
     }
     let Ok(url) = Url::parse(&app.url) else { return };
     let all = sources::all();
-    let Some(source) = sources::for_url(&all, &url) else { return };
+    let Ok(source) = source_of(&all, app, &url) else { return };
     // A failed lookup leaves the last answer alone.
     let Ok(info) = source.repo_info(client, &url).await else { return };
     if info.archived.is_some() {
@@ -386,7 +413,8 @@ pub async fn download(client: &reqwest::Client, app: &App, dir: &Path) -> anyhow
         .latest_asset
         .as_ref()
         .ok_or_else(|| anyhow!("no download for this platform"))?;
-    let bytes = client.get(&asset.url).send().await?.error_for_status()?.bytes().await.context("download failed")?;
+    let link = sources::download_url(client, &app.url, app.setting_str(sources::OVERRIDE_KEY), &asset.url).await?;
+    let bytes = client.get(&link).send().await?.error_for_status()?.bytes().await.context("download failed")?;
     Ok(save_verified(&bytes, asset, dir)?.0)
 }
 
@@ -1077,6 +1105,9 @@ impl Backend {
         self.update_apps(|apps| {
             for a in apps.iter_mut().filter(|a| ids.iter().any(|(u, o)| &a.url == u && a.platform == *o)) {
                 for (k, v) in values {
+                    // List options arrive as one line of text.
+                    let listed = v.as_str().and_then(|t| crate::view::list_option_value(k, t, a.settings.get(k)));
+                    let v = listed.as_ref().unwrap_or(v);
                     if v.is_null() || v.as_str() == Some("") {
                         a.settings.remove(k);
                     } else {
@@ -1125,7 +1156,12 @@ impl Backend {
     }
 
     pub fn add_url(&self, url: &str, os: Os) {
-        match app_from_url(url, os) {
+        self.add_url_as(url, os, None)
+    }
+
+    /// Adds `url`, checked by the named source when one is given.
+    pub fn add_url_as(&self, url: &str, os: Os, override_id: Option<&str>) {
+        match app_from_url_as(url, os, override_id) {
             Ok(app) => self.add_app(app),
             Err(e) => self.set_status(e.to_string()),
         }
@@ -1299,7 +1335,7 @@ impl Backend {
     /// the OS doesn't report it.
     async fn download_one(&self, app: &App) -> anyhow::Result<PathBuf> {
         let asset = app.latest_asset.as_ref().ok_or_else(|| anyhow!("no download for this platform"))?;
-        let (path, verified) = self.fetch_and_save(asset).await?;
+        let (path, verified) = self.fetch_and_save(app, asset).await?;
         // Only a portable file counts as being on this version once downloaded;
         // an installer has to be run first (see `record_download`).
         let kind = LaunchKind::of(app.latest_asset_info.as_ref().map(|i| i.kind));

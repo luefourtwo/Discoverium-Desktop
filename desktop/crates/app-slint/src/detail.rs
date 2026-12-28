@@ -68,8 +68,10 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, selected: Option<&App>) 
     data.set_has_update(discoverium_core::service::has_update(app));
     data.set_installed_known(app.installed_version.is_some());
     let mut last = "";
+    let src = discoverium_core::service::source_id(app);
     let opts: Vec<AppOpt> = view::APP_OPTIONS
         .iter()
+        .filter(|o| o.applies_to(src))
         .map(|o| {
             let (on, text) = view::app_option_value(&app.settings, o);
             let first = o.section != last;

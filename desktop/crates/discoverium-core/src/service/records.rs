@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{app_from_url, Backend, Store, STORE_SCHEMA};
+use super::{Backend, Store, STORE_SCHEMA};
 use crate::model::App;
 use crate::target::Os;
 
@@ -89,6 +89,9 @@ struct ObtainiumApp {
     latest_version: String,
     #[serde(default)]
     additional_settings: Option<String>,
+    /// The source chosen under Override source, when one was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    override_source: Option<String>,
     #[serde(default)]
     pinned: bool,
     #[serde(default)]
@@ -139,7 +142,7 @@ pub fn parse_import(text: &str) -> anyhow::Result<(Vec<App>, Vec<String>)> {
     let mut out = Vec::new();
     let mut failed = Vec::new();
     for o in export.apps {
-        match app_from_url(&o.url, Os::Android) {
+        match crate::service::app_from_url_as(&o.url, Os::Android, o.override_source.as_deref()) {
             Ok(mut a) => {
                 if !o.name.is_empty() {
                     a.name = o.name;
@@ -153,6 +156,9 @@ pub fn parse_import(text: &str) -> anyhow::Result<(Vec<App>, Vec<String>)> {
                 a.categories = o.categories;
                 if let Some(s) = o.additional_settings.and_then(|s| serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&s).ok()) {
                     a.settings = s;
+                }
+                if let Some(src) = o.override_source.filter(|s| !s.is_empty()) {
+                    a.settings.insert(crate::sources::OVERRIDE_KEY.into(), src.into());
                 }
                 out.push(a);
             }
@@ -175,6 +181,7 @@ pub fn obtainium_json(apps: &[App]) -> anyhow::Result<String> {
                 installed_version: a.installed_version.clone(),
                 latest_version: a.latest_version.clone(),
                 additional_settings: Some(serde_json::to_string(&a.settings).unwrap_or_else(|_| "{}".into())),
+                override_source: a.setting_str(crate::sources::OVERRIDE_KEY).map(String::from),
                 pinned: a.pinned,
                 categories: a.categories.clone(),
             })
@@ -333,11 +340,14 @@ mod tests {
     fn imports_obtainium_and_own_exports() {
         let obt = r#"{"apps":[
             {"id":"com.x","url":"https://github.com/o/x","author":"O","name":"X","installedVersion":"1.0","latestVersion":"1.1","additionalSettings":"{\"includePrereleases\":true}","pinned":true,"categories":["Tools"]},
-            {"id":"y","url":"https://example.com/y","name":"Y"}
+            {"id":"y","url":"ftp://example.com/y","name":"Y"},
+            {"id":"z","url":"https://ci.example.org/job/z","name":"Z","overrideSource":"Jenkins"}
         ],"settings":{}}"#;
         let (apps, failed) = parse_import(obt).unwrap();
-        assert_eq!(apps.len(), 1);
-        assert_eq!(failed, ["https://example.com/y"]);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(failed, ["ftp://example.com/y"]);
+        assert_eq!(crate::service::source_id(&apps[1]), "Jenkins", "Override source comes along");
+        assert!(obtainium_json(&apps[1..]).unwrap().contains(r#""overrideSource": "Jenkins""#));
         let a = &apps[0];
         assert_eq!((a.name.as_str(), a.platform, a.installed_version.as_deref(), a.pinned), ("X", Os::Android, Some("1.0"), true));
         assert_eq!(a.settings["includePrereleases"], true);
@@ -346,7 +356,7 @@ mod tests {
         assert_eq!(parse_import(&back).unwrap().0[0].url, a.url);
         // Discoverium's own file keeps the platform.
         let mut own = Store::default();
-        let mut w = app_from_url("https://github.com/o/w", Os::Windows).unwrap();
+        let mut w = crate::service::app_from_url("https://github.com/o/w", Os::Windows).unwrap();
         w.name = "W".into();
         own.apps.push(w);
         let (apps, _) = parse_import(&serde_json::to_string(&own).unwrap()).unwrap();
