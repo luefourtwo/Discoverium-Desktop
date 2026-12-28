@@ -10,6 +10,7 @@ pub mod secrets;
 
 pub mod instance;
 pub mod schedule;
+pub mod notify;
 
 /// "sha, date" of the build, plus "(with local changes)" (see build.rs).
 pub const BUILD: &str = env!("DISCOVERIUM_BUILD");

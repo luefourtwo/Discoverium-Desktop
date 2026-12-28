@@ -1387,6 +1387,10 @@ pub const SETTING_HELP: &[(&str, &str)] = &[
     (crate::service::order::BURY_KEY, "Apps Discoverium has not seen installed go to the end of the list."),
     (crate::service::order::GROUP_KEY, "The list is split under headings, one per tag (an app's first tag); apps with no tags go under Untagged at the end."),
     (crate::service::records::CHECK_ON_START, "Checks all apps and Misc items when Discoverium opens."),
+    (crate::service::alerts::NOTIFY_UPDATES, "A Windows notification when a check finds new versions. Windows holds notifications back during Focus Assist."),
+    (crate::service::alerts::NOTIFY_ERRORS, "A notification when update checks fail, with the apps' names."),
+    (crate::service::alerts::NOTIFY_MISC, "A notification when a Misc item has a new version."),
+    (crate::service::alerts::NOTIFY_DOWNLOADS, "A notification when a download is saved."),
     (crate::service::records::SCHEDULED_TASK, "Adds a Windows scheduled task, \"Discoverium update check\", that runs a quiet check on the same schedule (every 6 hours when the in-app schedule is off), even when Discoverium is closed. Turning this off removes the task."),
     (crate::service::records::CHECK_INTERVAL, "Checks again on this schedule while Discoverium is open (or in the tray). Nothing runs when it is closed."),
     (MIN_AGE_HOURS_KEY, "Releases younger than this are not offered yet, so a broken release has time to be replaced. Each app can set its own under Options for this app."),
@@ -1707,7 +1711,7 @@ pub fn rate_limit_text(r: &crate::sources::config::RateLimit, typed: bool) -> St
 pub const ROLLBACK_INSTALLER: &str = "Some installers refuse to install an older version over a newer one, so you may need to uninstall first (Discoverium never uninstalls anything).";
 pub const ROLLBACK_SETTINGS: &str = "Settings saved by the newer version may not work in the older one.";
 pub const RUN_INSTALLER_TIP: &str = "Opens the installer. Discoverium doesn't install or uninstall anything by itself.";
-pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
+pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
 pub const ABOUT_CREDITS: &str = "Part of the built-in app list comes from Chris Titus Tech's WinUtil (MIT licence); see THIRD-PARTY-NOTICES.md.";
 pub const ABOUT_NOTE: &str = "Settings are saved with your apps and apply right away.";
 

@@ -414,6 +414,8 @@ fn main() -> Result<(), slint::PlatformError> {
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(files::file_version_reader());
     backend.set_launcher(files::launcher());
+    backend.set_alerter(discoverium_platform::notify::alerter());
+    backend.set_alert_forget(std::sync::Arc::new(discoverium_platform::notify::forget));
     backend.set_secret_store(discoverium_platform::secrets::store());
     backend.start_scheduler();
     if let Some(lock) = &instance {

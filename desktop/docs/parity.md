@@ -94,10 +94,11 @@ commands for most Batch 1 rows; the UI isn't started.
 
 | Item | Status | Batch |
 |---|---|---|
-| Updates available (one per check, with count) | Missing | 6 |
+| Updates available (one per check, with count) | Done (Windows toast, opt-in switch; also from the scheduled check) | 6 |
 | Track-only updates | Missing | 6 |
-| Errors while checking | Missing | 6 |
-| Download progress and "downloaded" | Missing (shown in the window only) | 6 |
+| Errors while checking | Done (opt-in switch) | 6 |
+| Download progress and "downloaded" | Partial ("downloaded" toast, opt-in; progress shown in the window only) | 6 |
+| Misc item changed (desktop extra) | Done (opt-in switch) | 6 |
 | Silent update attempts | Android only | – |
 
 ## Sources (adding apps)

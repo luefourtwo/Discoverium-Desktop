@@ -315,6 +315,7 @@ struct ViewInfo {
     source_choices: &'static [(&'static str, &'static str)],
     about_text: &'static str,
     about_credits: &'static str,
+    alert_switches: &'static [(&'static str, &'static str)],
     min_age_hours: Vec<(i64, String)>,
     sorts: Vec<(&'static str, &'static str)>,
     min_age_hours_label: &'static str,
@@ -370,6 +371,7 @@ fn view_info() -> ViewInfo {
         source_choices: view::SOURCE_CHOICES,
         about_text: view::ABOUT_TEXT,
         about_credits: view::ABOUT_CREDITS,
+        alert_switches: discoverium_core::service::alerts::SWITCHES,
         sorts: discoverium_core::service::order::SORTS.to_vec(),
         min_age_hours: discoverium_core::service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| (*h, view::min_age_hours_label(*h))).collect(),
         min_age_hours_label: view::MIN_AGE_HOURS_LABEL,
@@ -750,6 +752,8 @@ fn main() {
     backend.set_installed_provider(discoverium_platform::installed::provider());
     backend.set_file_version_reader(discoverium_platform::files::file_version_reader());
     backend.set_launcher(discoverium_platform::files::launcher());
+    backend.set_alerter(discoverium_platform::notify::alerter());
+    backend.set_alert_forget(std::sync::Arc::new(discoverium_platform::notify::forget));
     backend.set_secret_store(discoverium_platform::secrets::store());
     backend.start_scheduler();
     tauri::Builder::default()

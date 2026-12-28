@@ -263,6 +263,7 @@ impl Backend {
             let kind = LaunchKind::of(choice.asset_info.as_ref().map(|i| i.kind));
             match me.fetch_and_save(&app, &asset).await {
                 Ok((path, verified)) => {
+                    me.alert(super::alerts::NOTIFY_DOWNLOADS, Some((format!("Downloaded {} {}", app.name, choice.version), path.display().to_string())));
                     me.record_download(&app, &choice.version, path.clone(), kind, verified);
                     me.set_status(saved_text(&path, verified));
                 }

@@ -40,6 +40,7 @@ pub fn check_only_if_asked() {
         let backend = Backend::new(path);
         backend.set_secret_store(crate::secrets::store());
         backend.set_installed_provider(crate::installed::provider());
+        backend.set_alerter(crate::notify::alerter());
         backend.check_all_and_wait(std::time::Duration::from_secs(600));
     }
     std::process::exit(0);

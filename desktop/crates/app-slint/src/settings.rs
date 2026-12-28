@@ -1,6 +1,6 @@
 use super::*;
 use slint::{Color, ComponentHandle};
-use discoverium_core::service::{self, order, records};
+use discoverium_core::service::{self, alerts, order, records};
 
 pub(super) fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows))
@@ -435,6 +435,10 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
     },
     toggle(records::CHECK_ON_START, "Check for updates when Discoverium opens"),
     toggle(records::SCHEDULED_TASK, "Check even when Discoverium is closed (Windows scheduled task)"),
+    toggle(alerts::NOTIFY_UPDATES, alerts::SWITCHES[0].1),
+    toggle(alerts::NOTIFY_ERRORS, alerts::SWITCHES[1].1),
+    toggle(alerts::NOTIFY_MISC, alerts::SWITCHES[2].1),
+    toggle(alerts::NOTIFY_DOWNLOADS, alerts::SWITCHES[3].1),
     ];
     // The activity log, newest first.
     let only_errors = data.get_log_errors_only();

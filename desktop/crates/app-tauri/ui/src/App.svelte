@@ -984,6 +984,10 @@
             onchange={async (e) => { const on = e.currentTarget.checked; taskNote = ""; try { await invoke("set_scheduled_task", { on }); } catch (err) { taskNote = String(err); e.currentTarget.checked = !on; } }} />
             <span>Check even when Discoverium is closed (Windows scheduled task) {@render help("scheduledTask")}</span></label>
           {#if taskNote}<p class="err small">{taskNote}</p>{/if}
+          {#each (VIEW?.alert_switches ?? []) as [key, label] (key)}
+            <label class="check"><input type="checkbox" checked={!!ui[key]} onchange={(e) => setUi({ [key]: e.currentTarget.checked || null })} />
+              <span>{label} {@render help(key)}</span></label>
+          {/each}
           <h4>Window</h4>
           <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>

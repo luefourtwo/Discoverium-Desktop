@@ -46,6 +46,7 @@ mod source_settings;
 mod versions;
 mod app_options;
 pub mod misc;
+pub mod alerts;
 pub mod records;
 pub mod order;
 pub use app_options::AppAction;
@@ -554,6 +555,10 @@ pub struct Backend {
     launcher: Arc<Mutex<Option<Launcher>>>,
     /// Where tokens are kept (from `discoverium-platform`).
     secrets: Arc<Mutex<Option<Secrets>>>,
+    /// Shows notifications (from `discoverium-platform`).
+    alerter: Arc<Mutex<Option<alerts::Alerter>>>,
+    /// Undoes what showing notifications set up, once all are off.
+    alert_forget: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
 }
 
 impl Backend {
@@ -603,6 +608,8 @@ impl Backend {
             stop_finding: Arc::new(AtomicBool::new(false)),
             file_version: Arc::new(Mutex::new(None)),
             launcher: Arc::new(Mutex::new(None)),
+            alerter: Arc::new(Mutex::new(None)),
+            alert_forget: Arc::new(Mutex::new(None)),
             secrets: Arc::new(Mutex::new(None)),
         }
     }
@@ -1008,6 +1015,7 @@ impl Backend {
     /// Saves front-end preferences (merged into what is stored; a `null`
     /// value removes the key).
     pub fn set_ui(&self, values: BTreeMap<String, serde_json::Value>) {
+        let touched_alerts = values.keys().any(|k| alerts::SWITCHES.iter().any(|(s, _)| s == k));
         {
             let mut s = self.state.lock().unwrap();
             for (k, v) in values {
@@ -1018,6 +1026,9 @@ impl Backend {
                 }
             }
             apply_globals(&s.ui);
+        }
+        if touched_alerts {
+            self.alerts_changed();
         }
         self.persist();
         self.notify();
@@ -1233,13 +1244,20 @@ impl Backend {
                 })
                 .collect();
             let mut errors = Vec::new();
+            let mut failed = Vec::new();
+            let mut found = Vec::new();
             let globals = me.state.lock().unwrap().ui.clone();
             for mut app in apps {
+                let before = (has_update(&app), app.latest_version.clone());
                 match check_app(&me.client, &mut app, me.target).await {
                     Ok(()) => {
                         refresh_repo_info(&me.client, &mut app, &globals).await;
                         app.consecutive_failed_checks = 0;
                         app.last_check_error = None;
+                        // A newly offered version (not one already shown).
+                        if has_update(&app) && (!before.0 || before.1 != app.latest_version) {
+                            found.push(app.setting_str("appName").unwrap_or(&app.name).to_string());
+                        }
                         let mut s = me.state.lock().unwrap();
                         if let Some(slot) = s.apps.iter_mut().find(|a| a.url == app.url && a.platform == app.platform) {
                             *slot = app;
@@ -1255,12 +1273,15 @@ impl Backend {
                         }
                         me.log(true, &format!("{}: {e}", app.name));
                         errors.push(format!("{}: {e}", app.name));
+                        failed.push(app.name.clone());
                     }
                 }
                 me.notify();
             }
             me.persist();
             me.refresh_installed();
+            me.alert(alerts::NOTIFY_UPDATES, alerts::updates_alert(&found));
+            me.alert(alerts::NOTIFY_ERRORS, alerts::errors_alert(&failed));
             me.set_status(if errors.is_empty() {
                 "Up to date".into()
             } else {
@@ -1278,7 +1299,10 @@ impl Backend {
         self.job(async move {
             me.set_status(format!("Downloading {}…", app.name));
             match me.download_one(&app).await {
-                Ok(path) => me.set_status(format!("Saved to {}", path.display())),
+                Ok(path) => {
+                    me.alert(alerts::NOTIFY_DOWNLOADS, Some((format!("Downloaded {}", app.name), path.display().to_string())));
+                    me.set_status(format!("Saved to {}", path.display()))
+                }
                 Err(e) => me.set_status(format!("{}: {e}", app.name)),
             }
         });

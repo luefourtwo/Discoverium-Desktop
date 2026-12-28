@@ -310,13 +310,21 @@ impl Backend {
         self.job(async move {
             let items: Vec<(usize, MiscItem)> = me.misc_items().into_iter().enumerate().filter(|(_, m)| only.as_ref().is_none_or(|o| o.contains(&m.url))).collect();
             let mut updates = 0;
+            let mut changed = Vec::new();
+            let mut failed = Vec::new();
             for (i, item) in items {
                 let res = latest_revision(&me.client, &item).await;
                 let mut s = me.state.lock().unwrap();
                 let Some(m) = s.misc.get_mut(i).filter(|m| m.url == item.url && m.what == item.what) else { continue };
                 match res {
-                    Ok((rev, _)) => updates += m.found(rev) as usize,
+                    Ok((rev, _)) => {
+                        if m.found(rev) {
+                            updates += 1;
+                            changed.push(m.name.clone());
+                        }
+                    }
                     Err(e) => {
+                        failed.push(m.name.clone());
                         m.checked_at = Some(Utc::now());
                         m.error = Some(e.to_string());
                         let line = format!("Misc {}: {e}", m.name);
@@ -330,6 +338,8 @@ impl Backend {
                 me.notify();
             }
             me.persist();
+            me.alert(super::alerts::NOTIFY_MISC, (!changed.is_empty()).then(|| ("Misc: new version".to_string(), super::alerts::list_text(&changed))));
+            me.alert(super::alerts::NOTIFY_ERRORS, super::alerts::errors_alert(&failed));
             if updates > 0 {
                 me.set_status(format!("Misc: {updates} update{} found", if updates == 1 { "" } else { "s" }));
             }
