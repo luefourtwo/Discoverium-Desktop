@@ -74,3 +74,6 @@ packages/*/pubspec.lock
 test/goldens/failures/
 
 changelog_override.txt
+
+# Discoverium desktop: the built-in app list (WinUtil) is source data, not app data.
+!desktop/crates/discoverium-core/data/

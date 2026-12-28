@@ -1173,7 +1173,8 @@
           {#if settingsSection === "about"}
           <section class="setsec" id="set-about">
             <h3>About</h3>
-            <p>Discoverium for desktop: tracks apps' releases on GitHub, GitLab and Codeberg, from Discoverium and Obtainium.</p>
+            <p>{VIEW?.about_text ?? ""}</p>
+            <p class="muted small">{VIEW?.about_credits ?? ""}</p>
             <p class="muted">Settings are saved with your apps and apply right away.</p>
             {#if BUILD}<p class="build">Build {BUILD}</p>{/if}
             <p class="muted small">{VIEW?.icon_licence ?? ""}</p>

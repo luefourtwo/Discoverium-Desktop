@@ -1708,6 +1708,7 @@ pub const ROLLBACK_INSTALLER: &str = "Some installers refuse to install an older
 pub const ROLLBACK_SETTINGS: &str = "Settings saved by the newer version may not work in the older one.";
 pub const RUN_INSTALLER_TIP: &str = "Opens the installer. Discoverium doesn't install or uninstall anything by itself.";
 pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
+pub const ABOUT_CREDITS: &str = "Part of the built-in app list comes from Chris Titus Tech's WinUtil (MIT licence); see THIRD-PARTY-NOTICES.md.";
 pub const ABOUT_NOTE: &str = "Settings are saved with your apps and apply right away.";
 
 /// "Held at 1.2: no update badge, …".

@@ -309,6 +309,8 @@ mod winutil_tests {
 
     #[test]
     fn shipped_copy_parses() {
-        assert!(parse_winutil(crate::service::WINUTIL_CATALOG).is_ok());
+        let e = parse_winutil(crate::service::WINUTIL_CATALOG).unwrap();
+        assert!(e.len() >= 10, "the real list, not a placeholder");
+        assert!(e.iter().all(|e| e.releases_url.is_some() && !e.categories.is_empty()));
     }
 }

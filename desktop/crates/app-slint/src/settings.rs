@@ -601,7 +601,7 @@ pub(super) fn wire(
     data.set_health_intro(view::HEALTH_INTRO.into());
     data.set_sources_intro(view::SOURCES_INTRO.into());
     data.set_proxy_note(view::PROXY_NOTE.into());
-    data.set_about(view::ABOUT_TEXT.into());
+    data.set_about(format!("{}\n\n{}", view::ABOUT_TEXT, view::ABOUT_CREDITS).into());
     data.set_about_note(view::ABOUT_NOTE.into());
     data.set_build(format!("Build {}", discoverium_platform::BUILD).into());
     data.set_licence(view::ICON_LICENCE.into());
