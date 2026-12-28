@@ -61,6 +61,19 @@ pub fn acquire(data_path: &Path) -> anyhow::Result<Instance> {
     }
 }
 
+/// Takes the lock without disturbing a running copy: `None` when one holds
+/// it (for the headless `--check-only` run, which then has nothing to do).
+pub fn acquire_quiet(data_path: &Path) -> anyhow::Result<Option<InstanceLock>> {
+    let dir = data_path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    std::fs::create_dir_all(&dir).with_context(|| format!("couldn't create {}", dir.display()))?;
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(LOCK_FILE)).context("couldn't open the instance lock")?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(InstanceLock { _file: file, dir })),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e).context("couldn't lock the data folder"),
+    }
+}
+
 /// Asks the running copy (if it listens) to show its window.
 fn ask_to_show(dir: &Path) -> bool {
     let Some(port) = std::fs::read_to_string(dir.join(PORT_FILE)).ok().and_then(|s| s.trim().parse::<u16>().ok()) else {

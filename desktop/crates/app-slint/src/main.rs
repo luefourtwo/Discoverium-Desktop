@@ -405,6 +405,7 @@ struct State {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    discoverium_platform::schedule::check_only_if_asked();
     // One running copy per data folder; held until the app exits.
     let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
     let ui = MainWindow::new()?;

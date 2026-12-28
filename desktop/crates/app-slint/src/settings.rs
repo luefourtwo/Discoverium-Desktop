@@ -434,6 +434,7 @@ pub(super) fn refresh(ui: &MainWindow, snap: &Snapshot, backend: &Backend, icons
         )
     },
     toggle(records::CHECK_ON_START, "Check for updates when Discoverium opens"),
+    toggle(records::SCHEDULED_TASK, "Check even when Discoverium is closed (Windows scheduled task)"),
     ];
     // The activity log, newest first.
     let only_errors = data.get_log_errors_only();
@@ -660,6 +661,20 @@ pub(super) fn wire(
             order::ORDER_KEY => if i == 1 { "descending".into() } else { Default::default() },
             _ => if i != 0 { true.into() } else { Default::default() },
         };
+        // The scheduled task follows its switch and the schedule.
+        let snap = b.snapshot();
+        let task_on = snap.ui.get(records::SCHEDULED_TASK).and_then(|v| v.as_bool()).unwrap_or(false);
+        let mut next = snap.ui.clone();
+        next.insert(key.to_string(), value.clone());
+        let want = next.get(records::SCHEDULED_TASK).and_then(|v| v.as_bool()).unwrap_or(false);
+        if key.as_str() == records::SCHEDULED_TASK || (task_on && key.as_str() == records::CHECK_INTERVAL) {
+            if let Err(e) = discoverium_platform::schedule::set_task(want, records::task_hours(&next)) {
+                b.log(true, &format!("Scheduled task: {e}"));
+                b.poke();
+                return;
+            }
+            b.log(false, if want { "Scheduled task set" } else { "Scheduled task removed" });
+        }
         b.set_ui([(key.to_string(), value)].into());
     });
     data.set_tokens(model(Vec::new()));

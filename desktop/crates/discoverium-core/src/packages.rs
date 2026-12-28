@@ -76,6 +76,78 @@ fn from_winget(r: crate::winget::Row) -> Package {
     Package { id: r.id, name: r.name, version: r.version, available: r.available, pinned: !r.pin.is_empty(), homepage: String::new() }
 }
 
+/// Scoop (Windows), from `scoop export` (JSON) and `scoop status`.
+pub struct Scoop;
+
+#[derive(Deserialize, Default)]
+struct ScoopExport {
+    #[serde(default, alias = "Apps")]
+    apps: Vec<ScoopApp>,
+}
+
+#[derive(Deserialize)]
+struct ScoopApp {
+    #[serde(alias = "name")]
+    #[serde(rename = "Name")]
+    name: String,
+    #[serde(default, rename = "Version", alias = "version")]
+    version: String,
+    #[serde(default, rename = "Info", alias = "info")]
+    info: String,
+}
+
+impl PackageManager for Scoop {
+    fn name(&self) -> &'static str {
+        "Scoop"
+    }
+    fn os(&self) -> Os {
+        Os::Windows
+    }
+    fn list_command(&self) -> &'static [&'static str] {
+        &["scoop", "export"]
+    }
+    fn outdated_command(&self) -> &'static [&'static str] {
+        // Compares with the local buckets; `scoop update` would refresh them.
+        &["scoop", "status", "--local"]
+    }
+    fn parse_list(&self, output: &str) -> Vec<Package> {
+        let e: ScoopExport = serde_json::from_str(output).unwrap_or_default();
+        e.apps
+            .into_iter()
+            .map(|a| Package { pinned: a.info.to_lowercase().contains("held"), name: a.name.clone(), id: a.name, version: a.version, ..Default::default() })
+            .collect()
+    }
+    /// `scoop status` prints a table: Name, Installed Version, Latest
+    /// Version, Missing Dependencies, Info ("Held package").
+    fn parse_outdated(&self, output: &str) -> Vec<Package> {
+        let lines: Vec<&str> = output.lines().collect();
+        let Some(dash) = lines.iter().position(|l| l.trim_start().starts_with("----")) else { return Vec::new() };
+        lines[dash + 1..]
+            .iter()
+            .filter_map(|l| match ws(l)[..] {
+                [n, v, a, ..] if !a.is_empty() => Some(Package { id: n.into(), name: n.into(), version: v.into(), available: a.into(), pinned: l.to_lowercase().contains("held"), ..Default::default() }),
+                _ => None,
+            })
+            .collect()
+    }
+    fn repos_command(&self) -> &'static [&'static str] {
+        &["scoop", "bucket", "list"]
+    }
+    /// `Name  Source  Updated  Manifests` table; main and extras are Scoop's own.
+    fn parse_repos(&self, output: &str) -> Vec<Repo> {
+        let lines: Vec<&str> = output.lines().collect();
+        let Some(dash) = lines.iter().position(|l| l.trim_start().starts_with("----")) else { return Vec::new() };
+        lines[dash + 1..]
+            .iter()
+            .filter_map(|l| {
+                let w = ws(l);
+                let id = *w.first()?;
+                Some(Repo { id: id.into(), name: w.get(1).copied().unwrap_or(id).into(), official: ["main", "extras", "versions", "java", "nerd-fonts", "nonportable", "php", "games"].contains(&id) })
+            })
+            .collect()
+    }
+}
+
 /// Homebrew, read from its JSON (`--json=v2`) output. Not yet tried on a Mac.
 pub struct Homebrew;
 
@@ -491,6 +563,25 @@ pub fn for_linux(os_release: &str) -> Vec<&'static dyn PackageManager> {
     }
     out.push(&Flatpak);
     out
+}
+
+#[cfg(test)]
+mod scoop_tests {
+    use super::*;
+
+    #[test]
+    fn scoop_reads_export_status_and_buckets() {
+        let export = r#"{"buckets":[{"Name":"main"}],"apps":[{"Name":"7zip","Version":"24.09","Source":"main","Info":""},{"Name":"nodejs","Version":"22.1.0","Source":"main","Info":"Held package"}]}"#;
+        let list = Scoop.parse_list(export);
+        assert_eq!((list[0].id.as_str(), list[0].version.as_str(), list[0].pinned), ("7zip", "24.09", false));
+        assert!(list[1].pinned);
+        let status = "Name    Installed Version Latest Version Missing Dependencies Info\n----    ----------------- -------------- -------------------- ----\ngit     2.46.0            2.47.1\nnodejs  22.1.0            23.3.0                              Held package\n";
+        let up = Scoop.parse_outdated(status);
+        assert_eq!((up[0].id.as_str(), up[0].available.as_str()), ("git", "2.47.1"));
+        assert!(up[1].pinned);
+        let buckets = "Name   Source                                   Updated            Manifests\n----   ------                                   -------            ---------\nmain   https://github.com/ScoopInstaller/Main   2026-12-20 10:00   1400\nmine   https://github.com/me/bucket             2026-12-01 09:00   3\n";
+        assert_eq!(Scoop.parse_repos(buckets).iter().map(|r| r.official).collect::<Vec<_>>(), [true, false]);
+    }
 }
 
 #[cfg(test)]

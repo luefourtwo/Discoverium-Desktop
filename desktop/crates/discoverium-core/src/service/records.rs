@@ -30,6 +30,39 @@ pub const CHECK_INTERVAL: &str = "updateInterval";
 /// (minutes, label) for the interval choice.
 pub const INTERVALS: [(i64, &str); 6] = [(0, "Off"), (60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Every 12 hours"), (1440, "Once a day")];
 
+/// Settings key: also check from a Windows scheduled task when closed.
+pub const SCHEDULED_TASK: &str = "scheduledTask";
+/// The scheduled task's name in Task Scheduler.
+pub const TASK_NAME: &str = "Discoverium update check";
+/// The command-line flag for a headless check.
+pub const CHECK_ONLY_FLAG: &str = "--check-only";
+
+/// Hours between scheduled-task runs: the in-app interval, else every 6 hours.
+pub fn task_hours(ui: &BTreeMap<String, serde_json::Value>) -> i64 {
+    match interval_minutes(ui) {
+        0 => 6,
+        m => (m / 60).max(1),
+    }
+}
+
+/// `schtasks` arguments that create (or replace) the task running
+/// `exe --check-only` every `hours` hours, as the signed-in user, without
+/// raised rights.
+pub fn task_create_args(exe: &std::path::Path, hours: i64) -> Vec<String> {
+    let mut a: Vec<String> = ["/Create", "/F", "/TN", TASK_NAME].map(String::from).to_vec();
+    if hours >= 24 {
+        a.extend(["/SC", "DAILY", "/MO", "1"].map(String::from));
+    } else {
+        a.extend(["/SC".into(), "HOURLY".into(), "/MO".into(), hours.clamp(1, 23).to_string()]);
+    }
+    a.extend(["/RL".into(), "LIMITED".into(), "/TR".into(), format!("\"{}\" {CHECK_ONLY_FLAG}", exe.display())]);
+    a
+}
+
+pub fn task_delete_args() -> Vec<String> {
+    ["/Delete", "/F", "/TN", TASK_NAME].map(String::from).to_vec()
+}
+
 /// The formats Export can write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -247,6 +280,20 @@ impl Backend {
         Ok(res)
     }
 
+    /// The headless `--check-only` run: checks apps and Misc items, saves,
+    /// and returns once every check has finished (or after `limit`).
+    pub fn check_all_and_wait(&self, limit: std::time::Duration) {
+        self.log(false, "Checking for updates (scheduled task)");
+        self.check_many(None);
+        self.check_misc(None);
+        let start = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        while self.snapshot().busy > 0 && start.elapsed() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        self.persist();
+    }
+
     /// Checks on start when asked to, then every interval while running.
     /// Call once, after the window is up.
     pub fn start_scheduler(&self) {
@@ -305,6 +352,21 @@ mod tests {
         let (apps, _) = parse_import(&serde_json::to_string(&own).unwrap()).unwrap();
         assert_eq!(apps[0].platform, Os::Windows);
         assert!(parse_import("[]").is_err());
+    }
+
+    #[test]
+    fn scheduled_task_command_line() {
+        let exe = std::path::Path::new(r"C:\Apps\Discoverium\discoverium-slint.exe");
+        assert_eq!(
+            task_create_args(exe, 3),
+            ["/Create", "/F", "/TN", "Discoverium update check", "/SC", "HOURLY", "/MO", "3", "/RL", "LIMITED", "/TR", r#""C:\Apps\Discoverium\discoverium-slint.exe" --check-only"#]
+        );
+        assert_eq!(&task_create_args(exe, 24)[4..8], ["/SC", "DAILY", "/MO", "1"]);
+        assert_eq!(task_delete_args(), ["/Delete", "/F", "/TN", "Discoverium update check"]);
+        let mut ui = BTreeMap::new();
+        assert_eq!(task_hours(&ui), 6, "off in the app: every 6 hours");
+        ui.insert(CHECK_INTERVAL.into(), 720.into());
+        assert_eq!(task_hours(&ui), 12);
     }
 
     #[test]

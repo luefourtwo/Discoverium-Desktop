@@ -119,6 +119,7 @@
 
   let tab = $state("apps");
   let recordsNote = $state("");
+  let taskNote = $state("");
   let logErrorsOnly = $state(false);
   // Misc: the add form, its error, and which item's options are open.
   const miscBlank = () => ({ url: "", what: "release", branch: "", path: "", prereleases: false, on_update: "notify", folder: "", current: "" });
@@ -971,9 +972,13 @@
             <label><span>Check for updates {@render help("updateInterval")}</span>
               <Select label="Check for updates" value={String(ui.updateInterval ?? 0)}
                 options={(VIEW?.intervals ?? []).map(([m, l]) => ({ value: String(m), label: l }))}
-                onchange={(v) => setUi({ updateInterval: Number(v) || null })} /></label>
+                onchange={async (v) => { setUi({ updateInterval: Number(v) || null }); await tick(); setTimeout(() => invoke("set_scheduled_task", { on: null }).catch((e) => (taskNote = String(e))), 300); }} /></label>
           </div>
           <label class="check"><input type="checkbox" checked={!!ui.checkOnStart} onchange={(e) => setUi({ checkOnStart: e.currentTarget.checked || null })} /> <span>Check for updates when Discoverium opens {@render help("checkOnStart")}</span></label>
+          <label class="check"><input type="checkbox" checked={!!ui.scheduledTask}
+            onchange={async (e) => { const on = e.currentTarget.checked; taskNote = ""; try { await invoke("set_scheduled_task", { on }); } catch (err) { taskNote = String(err); e.currentTarget.checked = !on; } }} />
+            <span>Check even when Discoverium is closed (Windows scheduled task) {@render help("scheduledTask")}</span></label>
+          {#if taskNote}<p class="err small">{taskNote}</p>{/if}
           <h4>Window</h4>
           <label class="check"><input type="checkbox" checked={!!ui.close_to_tray} onchange={(e) => setUi({ close_to_tray: e.currentTarget.checked })} /> <span>Keep running in the tray when the window is closed {@render help("close_to_tray")}</span></label>
           <p class="muted small">Off: closing the window quits Discoverium. On: it stays in the tray, where you can open it again, check for updates or quit.</p>

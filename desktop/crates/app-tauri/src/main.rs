@@ -239,6 +239,28 @@ async fn import_apps(b: State<'_, Backend>) -> Result<Option<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Turns the scheduled task on or off (and saves the switch), or re-creates
+/// it for a new schedule (`on` = None). Errors leave the switch as it was.
+#[tauri::command]
+fn set_scheduled_task(b: State<'_, Backend>, on: Option<bool>) -> Result<(), String> {
+    use discoverium_core::service::records::{task_hours, SCHEDULED_TASK};
+    let ui = b.snapshot().ui;
+    let was = ui.get(SCHEDULED_TASK).and_then(|v| v.as_bool()).unwrap_or(false);
+    let want = on.unwrap_or(was);
+    if on.is_none() && !was {
+        return Ok(());
+    }
+    discoverium_platform::schedule::set_task(want, task_hours(&ui)).map_err(|e| {
+        b.log(true, &format!("Scheduled task: {e}"));
+        e.to_string()
+    })?;
+    b.log(false, if want { "Scheduled task set" } else { "Scheduled task removed" });
+    if on.is_some() {
+        b.set_ui([(SCHEDULED_TASK.to_string(), if want { true.into() } else { serde_json::Value::Null })].into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn clear_log(b: State<'_, Backend>) {
     b.clear_log();
@@ -704,6 +726,7 @@ async fn pick_program(folder: bool) -> Option<Picked> {
 }
 
 fn main() {
+    discoverium_platform::schedule::check_only_if_asked();
     // One running copy per data folder. A second launch asks this one to
     // show its window (see the listener in setup) and exits.
     let instance = discoverium_platform::instance::single_instance_or_exit(&Store::default_path());
@@ -747,6 +770,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            set_scheduled_task,
             export_apps,
             import_apps,
             clear_log,
