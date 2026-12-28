@@ -118,6 +118,34 @@
   const label = (os) => PLATFORMS.find((p) => p[0] === os)?.[1] ?? os;
 
   let tab = $state("apps");
+  // Misc: the add form, its error, and which item's options are open.
+  const miscBlank = () => ({ url: "", what: "release", branch: "", path: "", prereleases: false, on_update: "notify", folder: "", current: "" });
+  let miscForm = $state(miscBlank());
+  let miscAdding = $state(false);
+  let miscErr = $state("");
+  let miscOpen = $state(-1);
+  let miscEdit = $state(miscBlank());
+  async function miscAdd() {
+    miscErr = "";
+    try {
+      await invoke("misc_add", { ...miscForm, onUpdate: miscForm.on_update, folder: miscForm.folder || null, current: miscForm.current || null });
+      miscForm = miscBlank();
+      miscAdding = false;
+    } catch (e) {
+      miscErr = String(e);
+    }
+  }
+  function miscOptions(i, m) {
+    if (miscOpen === i) return (miscOpen = -1);
+    miscOpen = i;
+    miscEdit = { what: m.what_key, branch: m.what.branch ?? "", path: m.what.path ?? "", prereleases: !!m.what.prereleases, on_update: m.on_update, folder: m.folder ?? "" };
+  }
+  const miscSave = (i) => invoke("misc_edit", { index: i, ...miscEdit, onUpdate: miscEdit.on_update, folder: miscEdit.folder || null });
+  async function miscFolder(f) {
+    const p = await invoke("pick_folder", { title: f.on_update === "replace" ? "Pick the folder to keep up to date" : "Pick where to save the files" });
+    if (p) f.folder = p;
+  }
+  const miscApplyLabel = (m) => (m.on_update === "replace" ? "Update the folder" : "Download");
   let snap = $state({ apps: [], busy: 0, status: "" });
   let platform = $state("windows");
   let query = $state("");
@@ -545,6 +573,26 @@
 
 <!-- Material Icons by Google (Apache License 2.0), the ones upstream's
      settings use; inline so nothing loads from the network. -->
+{#snippet miscFields(f, adding)}
+  <div class="miscform">
+    {#if adding}<label><span>Project URL</span><input placeholder="A GitHub, GitLab or Codeberg project URL" bind:value={f.url} /></label>{/if}
+    <label><span>What counts as an update</span>
+      <Select label="What counts as an update" value={f.what} options={(VIEW?.misc_what ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => (f.what = v)} /></label>
+    {#if f.what === "commit" || f.what === "file"}<label><span>Branch</span><input placeholder="The default branch" bind:value={f.branch} /></label>{/if}
+    {#if f.what === "file"}<label><span>File in the repo</span><input placeholder="e.g. scripts/tool.ps1" bind:value={f.path} /></label>{/if}
+    {#if f.what === "release"}<label class="check"><input type="checkbox" bind:checked={f.prereleases} /> <span>Include pre-releases</span></label>{/if}
+    <label><span>On an update</span>
+      <Select label="On an update" value={f.on_update} options={(VIEW?.misc_on_update ?? []).map(([v, l]) => ({ value: v, label: l }))} onchange={(v) => (f.on_update = v)} /></label>
+    {#if f.on_update !== "notify"}
+      <label><span>{f.on_update === "replace" ? "Linked folder" : "Save to"}</span>
+        <span class="row"><input placeholder={f.on_update === "replace" ? "The folder to keep up to date" : "Downloads"} bind:value={f.folder} /><button onclick={() => miscFolder(f)}>Choose…</button></span></label>
+      {#if f.on_update === "replace"}<p class="muted small">Before each update the folder is copied next to itself with the date and time in its name; you can restore it from this item's options.</p>{/if}
+    {/if}
+    {#if adding}<label><span>Version you have</span><input placeholder="Unknown" bind:value={f.current} title={VIEW?.misc_current_help} /></label>
+      <p class="muted small">{VIEW?.misc_current_help}</p>{/if}
+  </div>
+{/snippet}
+
 {#snippet matIcon(name)}
   <svg class="matic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor">
     {#each VIEW?.icons[name] ?? [] as d}<path {d} />{/each}
@@ -611,6 +659,7 @@
       <button class="tab" class:active={tab === "apps"} aria-current={tab === "apps" ? "page" : undefined} onclick={() => (tab = "apps")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.apps ?? 0}">{@render matIcon("apps")}</span><span class="tablabel">Apps</span><span class="tabcount">&nbsp;({snap.apps.length})</span></button>
       <button class="tab" class:active={tab === "search"} aria-current={tab === "search" ? "page" : undefined} onclick={() => (tab = "search")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.search ?? 0}">{@render matIcon("search")}</span><span class="tablabel">Search</span></button>
       <button class="tab" class:active={tab === "installed"} aria-current={tab === "installed" ? "page" : undefined} onclick={() => (tab = "installed")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.installed ?? 0}">{@render matIcon("installed")}</span><span class="tablabel">Installed</span></button>
+      <button class="tab" class:active={tab === "misc"} aria-current={tab === "misc" ? "page" : undefined} onclick={() => (tab = "misc")}><span class="tabicon" style="--hue:{VIEW?.category_hues?.misc ?? 0}">{@render matIcon("misc")}</span><span class="tablabel">Misc</span></button>
       <span class="tabgap"></span>
       <button class="tab gear" class:active={tab === "settings"} title="Settings" aria-label="Settings" aria-current={tab === "settings" ? "page" : undefined} onclick={() => { if (tab !== "settings") pickSection("updates"); tab = "settings"; }}><span class="tabicon" style="--hue:{VIEW?.category_hues?.settings ?? 0}">{@render matIcon("settings")}</span><span class="gearglyph">⚙</span><span class="tablabel">Settings</span></button>
     </nav>
@@ -834,6 +883,57 @@
             {/each}
           </tbody>
         </table>
+      {:else if tab === "misc"}
+        <div class="toolbar">
+          <button onclick={() => invoke("misc_check", { urls: null })} disabled={!snap.misc?.length}>⟳ Check all</button>
+          <span class="grow"></span>
+          <button class:primary={!miscAdding} onclick={() => { miscAdding = !miscAdding; miscErr = ""; }}>{miscAdding ? "Cancel" : "Add a script, mod or file"}</button>
+        </div>
+        <p class="muted">{VIEW?.misc_intro}</p>
+        {#if miscAdding}
+          {@render miscFields(miscForm, true)}
+          {#if miscErr}<p class="err">{miscErr}</p>{/if}
+          <div class="row"><button class="primary" disabled={!miscForm.url.trim()} onclick={miscAdd}>Add</button></div>
+        {/if}
+        {#if !snap.misc?.length && !miscAdding}<p class="muted">Nothing in Misc yet.</p>{/if}
+        {#if snap.misc?.length}
+          <table>
+            <thead><tr><th>Item</th><th>Watching</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              {#each snap.misc as m, i (m.url + m.what_label)}
+                <tr>
+                  <td><b>{m.name}</b><br /><a class="small" href={m.url} target="_blank" rel="noreferrer">{m.url.replace(/^https:\/\//, "")}</a></td>
+                  <td>{m.what_label}</td>
+                  <td class:accenttext={m.has_update} class:err={!!m.error}>{m.status}</td>
+                  <td class="actions">
+                    {#if m.has_update && m.on_update !== "notify"}<button class="primary" onclick={() => invoke("misc_action", { index: i, action: { action: "apply" } })}>{miscApplyLabel(m)}</button>{/if}
+                    {#if m.has_update}<button onclick={() => invoke("misc_action", { index: i, action: { action: "mark_seen" } })} title="Count this version as the one you have">Mark as seen</button>{/if}
+                    <button onclick={() => invoke("misc_check", { urls: [m.url] })}>Check</button>
+                    <button aria-expanded={miscOpen === i} onclick={() => miscOptions(i, m)}>Options</button>
+                  </td>
+                </tr>
+                {#if miscOpen === i}
+                  <tr class="miscopts"><td colspan="4">
+                    {@render miscFields(miscEdit, false)}
+                    <div class="row">
+                      <button class="primary" onclick={() => miscSave(i)}>Save</button>
+                      <span class="muted small">Changing what counts as an update starts again from the current version.</span>
+                      <span class="grow"></span>
+                      <button class="danger" onclick={() => { invoke("misc_action", { index: i, action: { action: "remove" } }); miscOpen = -1; }}>Remove from Misc</button>
+                    </div>
+                    {#if m.backups?.length}
+                      <h4>Backups</h4>
+                      {#each m.backups as bk, bi}
+                        <div class="row"><span>{new Date(bk.at).toLocaleString()} · {bk.version?.label ?? "unknown version"} · <span class="muted small">{bk.path}</span></span>
+                          <button class="mini" onclick={() => invoke("misc_action", { index: i, action: { action: "restore", index: bi } })} title="Put these files back; what is in the folder now is backed up first">Restore</button></div>
+                      {/each}
+                    {/if}
+                  </td></tr>
+                {/if}
+              {/each}
+            </tbody>
+          </table>
+        {/if}
       {:else if tab === "settings"}
         <div class="setlayout">
           <nav class="setpane" class:collapsed={paneCollapsed} aria-label="Settings categories" onkeydown={paneKeys}>
@@ -1347,6 +1447,13 @@
   .healthrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .healthrow ul, .warn ul { margin: 4px 0; padding-left: 18px; }
   .healthover { margin: 8px 0; }
+  .miscform { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; align-items: center; max-width: 720px; margin: 8px 0; }
+  .miscform > label { display: contents; }
+  .miscform > label.check, .miscform > p { grid-column: 1 / -1; display: flex; }
+  .miscform input:not([type="checkbox"]) { width: 100%; }
+  .miscform .row { display: flex; gap: 8px; }
+  tr.miscopts td { background: transparent; }
+  .accenttext { color: var(--accent-text, var(--accent)); }
   tr.grouphead th { text-align: left; padding: 14px 8px 6px; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); background: transparent; }
   .appopts h4 { margin: 10px 0 2px; }
   .appopts input.optext { width: 13em; min-width: 0; }

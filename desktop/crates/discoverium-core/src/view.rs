@@ -406,6 +406,7 @@ pub fn category_hue(id: &str) -> Option<f64> {
         "sources" => 285.0,
         "appearance" => 330.0,
         "about" => 180.0,
+        "misc" => 95.0,
         _ => return None,
     })
 }
@@ -1222,6 +1223,7 @@ pub fn icon_svg_paths(name: &str) -> &'static [&'static str] {
         "search" => &["M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"],
         "installed" => &["M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"],
         "settings" => &["M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"],
+        "misc" => &["M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"],
         "add" => &["M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"],
         "check" => &["M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"],
         "chevron" => &["M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"],
@@ -1233,6 +1235,56 @@ pub fn icon_svg_paths(name: &str) -> &'static [&'static str] {
 pub fn icon_svg(name: &str, color: &str) -> String {
     let paths: String = icon_svg_paths(name).iter().map(|d| format!(r#"<path d="{d}"/>"#)).collect();
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color}">{paths}</svg>"#)
+}
+
+// -------------------------------------------------------------- Misc ---
+
+pub const MISC_INTRO: &str = "Scripts, mods and other files from GitHub, GitLab or Codeberg that aren't installed like a program. Discoverium watches each one and, on an update, does what you chose for it.";
+/// What counts as an update: (key, label). Keys match `misc_what`.
+pub const MISC_WHAT_CHOICES: [(&str, &str); 4] = [
+    ("release", "New release"),
+    ("tag", "New tag"),
+    ("commit", "New commit on a branch"),
+    ("file", "A file changed"),
+];
+pub const MISC_CURRENT_HELP: &str = "Leave it empty if you don't know: the first check then records the current version without calling it an update.";
+
+/// Builds what counts as an update from the add dialog's fields.
+pub fn misc_what(key: &str, branch: &str, path: &str, prereleases: bool) -> crate::service::misc::What {
+    use crate::service::misc::What;
+    let branch = Some(branch.trim().to_string()).filter(|b| !b.is_empty());
+    match key {
+        "tag" => What::Tag,
+        "commit" => What::Commit { branch },
+        "file" => What::File { branch, path: path.trim().to_string() },
+        _ => What::Release { prereleases },
+    }
+}
+
+/// The dialog's key for `what` (the reverse of [`misc_what`]).
+pub fn misc_what_key(what: &crate::service::misc::What) -> &'static str {
+    use crate::service::misc::What;
+    match what {
+        What::Release { .. } => "release",
+        What::Tag => "tag",
+        What::Commit { .. } => "commit",
+        What::File { .. } => "file",
+    }
+}
+
+/// A Misc row's status line.
+pub fn misc_status(m: &crate::service::misc::MiscItem) -> String {
+    if let Some(e) = &m.error {
+        return format!("Check failed: {e}");
+    }
+    match (&m.current, &m.latest) {
+        (_, None) => "Not checked yet".into(),
+        (Some(c), Some(l)) if c.id != l.id => {
+            let note = if l.note.is_empty() { String::new() } else { format!(": {}", l.note) };
+            format!("Update: {} → {}{note}", c.label, l.label)
+        }
+        (_, Some(l)) => format!("Up to date ({})", l.label),
+    }
 }
 
 // ---------------------------------------------------------- row texts ---

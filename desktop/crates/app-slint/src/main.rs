@@ -19,6 +19,7 @@ use slint::{
 };
 
 mod detail;
+mod misc;
 mod filters;
 mod settings;
 mod ui;
@@ -523,6 +524,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             settings::appearance(&ui, &snap, appearance.get(), &backdrop);
             settings::refresh(&ui, &snap, &st.backend, &icons);
+            misc::refresh(&ui, &snap);
             let filter = &st.library_filter;
             let reports = snap
                 .apps
@@ -759,6 +761,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     settings::wire(&ui, &backend, &state, refresh.clone());
+    misc::wire(&ui, &backend);
     do_search();
     refresh();
 

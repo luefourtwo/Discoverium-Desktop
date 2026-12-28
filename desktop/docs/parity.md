@@ -162,7 +162,7 @@ commands for most Batch 1 rows; the UI isn't started.
 | winget with the WinUtil catalogue seed, per-app runs, pin check, agreements in the app | Partial (catalogue reader, winget list/upgrade/pin parser; no runs yet) | 2 |
 | Homebrew (provider trait, tests on canned `brew` JSON) | Placeholder done | 3 |
 | Linux distro repos plus third-party repos | Partial (readers done; no UI or runs yet) | 4 |
-| Misc section (see misc-section-plan.md) | Missing | 5 |
+| Misc section (see misc-section-plan.md) | Done (Slint and Tauri; not click-tested yet) | 5 |
 | Scoop | Missing | 7 |
 | Installer for Discoverium itself | Missing | 7 |
 | arm64 builds | Missing | 7 |

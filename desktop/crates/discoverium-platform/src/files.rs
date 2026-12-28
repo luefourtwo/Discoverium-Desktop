@@ -28,6 +28,11 @@ pub fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new().set_title("Pick the program's folder").pick_folder()
 }
 
+/// Asks for a folder, with `title` on the dialog.
+pub fn pick_folder_titled(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
 /// For [`discoverium_core::service::Backend::set_file_version_reader`].
 pub fn file_version_reader() -> Arc<dyn Fn(&Path) -> Option<String> + Send + Sync> {
     Arc::new(|p: &Path| exe_info(p).version)

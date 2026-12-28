@@ -58,6 +58,17 @@ struct SnapshotView {
     downloads: BTreeMap<String, DownloadedFile>,
     /// Which tokens are set (never the tokens) and the request proxy.
     sources: discoverium_core::sources::config::SourceConfigView,
+    misc: Vec<MiscView>,
+}
+
+#[derive(Serialize)]
+struct MiscView {
+    #[serde(flatten)]
+    item: discoverium_core::service::misc::MiscItem,
+    has_update: bool,
+    what_key: &'static str,
+    what_label: String,
+    status: String,
 }
 
 #[derive(Serialize)]
@@ -156,7 +167,57 @@ fn snapshot(b: State<'_, Backend>) -> SnapshotView {
         versions: s.versions,
         downloads: s.downloads,
         sources: s.sources,
+        misc: s
+            .misc
+            .into_iter()
+            .map(|m| MiscView {
+                has_update: m.has_update(),
+                what_key: view::misc_what_key(&m.what),
+                what_label: m.what.label(),
+                status: view::misc_status(&m),
+                item: m,
+            })
+            .collect(),
     }
+}
+
+/// Adds a Misc item; the error is shown in the add form.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn misc_add(b: State<'_, Backend>, url: String, what: String, branch: String, path: String, prereleases: bool, on_update: discoverium_core::service::misc::OnUpdate, folder: Option<String>, current: Option<String>) -> Result<(), String> {
+    b.add_misc(&url, view::misc_what(&what, &branch, &path, prereleases), on_update, folder.filter(|f| !f.is_empty()).map(Into::into), current)
+        .map_err(|e| e.to_string())
+}
+
+/// Changes what counts as an update, what to do and the folder.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn misc_edit(b: State<'_, Backend>, index: usize, what: String, branch: String, path: String, prereleases: bool, on_update: discoverium_core::service::misc::OnUpdate, folder: Option<String>) {
+    let what = view::misc_what(&what, &branch, &path, prereleases);
+    b.edit_misc(index, |m| {
+        m.what = what;
+        m.on_update = on_update;
+        m.folder = folder.filter(|f| !f.is_empty()).map(Into::into);
+    });
+}
+
+#[tauri::command]
+fn misc_action(b: State<'_, Backend>, index: usize, action: discoverium_core::service::misc::MiscAction) {
+    b.misc_action(index, action);
+}
+
+#[tauri::command]
+fn misc_check(b: State<'_, Backend>, urls: Option<Vec<String>>) {
+    b.check_misc(urls);
+}
+
+/// A folder picker with its own title (on a worker thread).
+#[tauri::command]
+async fn pick_folder(title: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || discoverium_platform::files::pick_folder_titled(&title).map(|p| p.display().to_string()))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// "<short commit>, <commit date>" of this build (plus "with local changes").
@@ -185,6 +246,10 @@ struct ViewInfo {
     sorts: Vec<(&'static str, &'static str)>,
     min_age_hours_label: &'static str,
     repo_rename_label: &'static str,
+    misc_intro: &'static str,
+    misc_what: &'static [(&'static str, &'static str)],
+    misc_on_update: Vec<(discoverium_core::service::misc::OnUpdate, &'static str)>,
+    misc_current_help: &'static str,
     /// Hue per navigation and Settings category (Vibrant).
     category_hues: std::collections::BTreeMap<&'static str, f64>,
     /// Each theme's swatch: background, surface, text, accent.
@@ -212,7 +277,7 @@ fn view_info() -> ViewInfo {
         [p.bg, p.btn, p.text, p.accent]
     };
     let mut icons: BTreeMap<&'static str, &'static [&'static str]> = BTreeMap::new();
-    for n in ["update", "health", "source", "palette", "info", "collapse", "expand", "apps", "search", "installed", "settings", "add", "check", "chevron"] {
+    for n in ["update", "health", "source", "palette", "info", "collapse", "expand", "apps", "search", "installed", "misc", "settings", "add", "check", "chevron"] {
         icons.insert(n, view::icon_svg_paths(n));
     }
     ViewInfo {
@@ -232,7 +297,11 @@ fn view_info() -> ViewInfo {
         min_age_hours: discoverium_core::service::MIN_AGE_HOUR_OPTIONS.iter().map(|h| (*h, view::min_age_hours_label(*h))).collect(),
         min_age_hours_label: view::MIN_AGE_HOURS_LABEL,
         repo_rename_label: view::REPO_RENAME_LABEL,
-        category_hues: ["apps", "search", "installed", "settings", "updates", "health", "sources", "appearance", "about"]
+        misc_intro: view::MISC_INTRO,
+        misc_what: &view::MISC_WHAT_CHOICES,
+        misc_on_update: discoverium_core::service::misc::ON_UPDATE_CHOICES.to_vec(),
+        misc_current_help: view::MISC_CURRENT_HELP,
+        category_hues: ["apps", "search", "installed", "misc", "settings", "updates", "health", "sources", "appearance", "about"]
             .into_iter()
             .filter_map(|c| view::category_hue(c).map(|h| (c, h)))
             .collect(),
@@ -637,6 +706,11 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            misc_add,
+            misc_edit,
+            misc_action,
+            misc_check,
+            pick_folder,
             log_ui_error,
             layout_check_on,
             layout_check_write,

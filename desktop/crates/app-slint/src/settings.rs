@@ -538,7 +538,7 @@ pub(super) fn wire(
             .collect(),
     ));
     style.set_nav_icons(model(
-        ["apps", "search", "installed", "settings"]
+        ["apps", "search", "installed", "settings", "misc"]
             .into_iter()
             .map(|name| icon(name, "#ffffff"))
             .collect(),

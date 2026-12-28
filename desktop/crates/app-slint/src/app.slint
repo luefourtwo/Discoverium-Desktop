@@ -843,6 +843,61 @@ export struct AppOpt {
     on: bool, text: string, choices: [string], index: int, first: bool,
 }
 
+export struct MiscRow {
+    name: string, url: string, what-label: string, status: string,
+    has-update: bool, error: bool, on-index: int, apply-label: string,
+    what-index: int, branch: string, path: string, pre: bool, folder: string,
+    backups: [string],
+}
+
+export global MiscData {
+    in property <[MiscRow]> rows;
+    in property <[string]> what-choices;
+    in property <[string]> on-update-choices;
+    in property <string> intro;
+    in property <string> current-help;
+    // Returns the error to show ("" when added).
+    callback add(string, int, string, string, bool, int, string, string) -> string;
+    callback edit(int, int, string, string, bool, int, string);
+    // (row, "apply" / "mark_seen" / "remove" / "restore", backup index)
+    callback action(int, string, int);
+    callback check(int);
+    callback pick-folder(bool) -> string;
+}
+
+// The fields of a Misc item: what counts as an update and what to do.
+component MiscFields inherits VerticalBox {
+    in property <bool> adding;
+    in-out property <string> url;
+    in-out property <int> what-index;
+    in-out property <string> branch;
+    in-out property <string> path;
+    in-out property <bool> pre;
+    in-out property <int> on-index;
+    in-out property <string> folder;
+    in-out property <string> current;
+    private property <string> picked;
+    if root.adding: LineEdit { placeholder-text: "A GitHub, GitLab or Codeberg project URL"; text <=> root.url; }
+    HorizontalBox {
+        Text { text: "What counts as an update"; vertical-alignment: center; color: Style.body-ink; }
+        SelectBox { label: "What counts as an update"; model: MiscData.what-choices; current-index <=> root.what-index; }
+    }
+    if root.what-index == 2 || root.what-index == 3: LineEdit { placeholder-text: "Branch (empty: the default branch)"; text <=> root.branch; }
+    if root.what-index == 3: LineEdit { placeholder-text: "File in the repo, e.g. scripts/tool.ps1"; text <=> root.path; }
+    if root.what-index == 0: CheckBox { text: "Include pre-releases"; checked <=> root.pre; }
+    HorizontalBox {
+        Text { text: "On an update"; vertical-alignment: center; color: Style.body-ink; }
+        SelectBox { label: "On an update"; model: MiscData.on-update-choices; current-index <=> root.on-index; }
+    }
+    if root.on-index != 0: HorizontalBox {
+        LineEdit { placeholder-text: root.on-index == 2 ? "The folder to keep up to date" : "Save to (empty: Downloads)"; text <=> root.folder; }
+        Button { text: "Choose…"; clicked => { root.picked = MiscData.pick-folder(root.on-index == 2); if root.picked != "" { root.folder = root.picked; } } }
+    }
+    if root.on-index == 2: Copy { text: "Before each update the folder is copied next to itself with the date and time in its name; you can restore it from this item's options."; color: Style.muted; font-size: Style.font-small; }
+    if root.adding: LineEdit { placeholder-text: "Version you have (empty: unknown)"; text <=> root.current; }
+    if root.adding: Copy { text: MiscData.current-help; color: Style.muted; font-size: Style.font-small; }
+}
+
 export global DetailData {
     in property <string> identity;
     in property <[AppOpt]> options;
@@ -1808,6 +1863,9 @@ export component MainWindow inherits Window {
     changed width => { root.narrow = root.width < root.narrow-width; }
     changed narrow-width => { root.narrow = root.width < root.narrow-width; }
     private property <bool> detail-overrides;
+    property <bool> misc-adding;
+    property <string> misc-error;
+    property <int> misc-open: -1;
     in-out property <bool> detail-options;
     private property <string> rollback;
     private property <string> release-notes;
@@ -1881,6 +1939,10 @@ export component MainWindow inherits Window {
             for label[i] in ["Apps", "Search", "Installed"]: RailItem {
                 label: label; category-id: ["apps", "search", "installed"][i]; icon: Style.nav-icons[i]; active: root.page == i;
                 clicked => { root.page = i; }
+            }
+            RailItem {
+                label: "Misc"; category-id: "misc"; icon: Style.nav-icons[4]; active: root.page == 4;
+                clicked => { root.page = 4; }
             }
             Rectangle { vertical-stretch: 1; }
             RailItem {
@@ -2197,6 +2259,70 @@ export component MainWindow inherits Window {
                                         }
                                     }
                                 }
+                                }
+                            }
+                        }
+                        if root.page == 4: VerticalLayout {
+                            VerticalBox {
+                                HorizontalBox {
+                                    Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Check all"; enabled: MiscData.rows.length > 0; clicked => { MiscData.check(-1); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Button {
+                                        text: root.misc-adding ? "Cancel" : "Add a script, mod or file"; primary: !root.misc-adding;
+                                        clicked => { root.misc-adding = !root.misc-adding; root.misc-error = ""; }
+                                    }
+                                }
+                                Copy { text: MiscData.intro; color: Style.muted; }
+                                if root.misc-adding: Panel {
+                                    add-form := MiscFields { adding: true; }
+                                    if root.misc-error != "": Copy { text: root.misc-error; color: Style.danger; }
+                                    HorizontalBox {
+                                        alignment: start;
+                                        Button {
+                                            text: "Add"; primary: true; enabled: add-form.url != "";
+                                            clicked => {
+                                                root.misc-error = MiscData.add(add-form.url, add-form.what-index, add-form.branch, add-form.path, add-form.pre, add-form.on-index, add-form.folder, add-form.current);
+                                                if root.misc-error == "" { root.misc-adding = false; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if MiscData.rows.length == 0 && !root.misc-adding: Copy { text: "Nothing in Misc yet."; color: Style.muted; }
+                                for m[i] in MiscData.rows: Panel {
+                                    HorizontalBox {
+                                        VerticalBox {
+                                            horizontal-stretch: 1;
+                                            Text { text: m.name; color: Style.body-ink; font-size: Style.font-title; font-weight: Style.heading-weight; }
+                                            Text { text: m.url; color: Style.muted; font-size: Style.font-small; overflow: elide; }
+                                            Text { text: m.what-label; color: Style.body-ink; }
+                                            Copy { text: m.status; color: m.error ? Style.danger : m.has-update ? Style.accent-text : Style.muted; }
+                                        }
+                                        ChipStrip {
+                                            alignment: end; cross-axis-self-alignment: center;
+                                            if m.has-update && m.on-index != 0: Button { text: m.apply-label; primary: true; clicked => { MiscData.action(i, "apply", 0); } }
+                                            if m.has-update: Button { text: "Mark as seen"; tip: "Count this version as the one you have"; clicked => { MiscData.action(i, "mark_seen", 0); } }
+                                            Button { text: "Check"; clicked => { MiscData.check(i); } }
+                                            Button {
+                                                text: "Options"; accessible-expanded: root.misc-open == i;
+                                                clicked => { root.misc-open = root.misc-open == i ? -1 : i; }
+                                            }
+                                        }
+                                    }
+                                    if root.misc-open == i: VerticalBox {
+                                        edit-form := MiscFields {
+                                            what-index: m.what-index; branch: m.branch; path: m.path; pre: m.pre; on-index: m.on-index; folder: m.folder;
+                                        }
+                                        HorizontalBox {
+                                            Button { text: "Save"; primary: true; clicked => { MiscData.edit(i, edit-form.what-index, edit-form.branch, edit-form.path, edit-form.pre, edit-form.on-index, edit-form.folder); } }
+                                            Copy { text: "Changing what counts as an update starts again from the current version."; color: Style.muted; font-size: Style.font-small; }
+                                            Button { text: "Remove from Misc"; danger: true; clicked => { MiscData.action(i, "remove", 0); root.misc-open = -1; } }
+                                        }
+                                        if m.backups.length > 0: Heading { text: "Backups"; }
+                                        for bk[bi] in m.backups: HorizontalBox {
+                                            Copy { text: bk; horizontal-stretch: 1; }
+                                            Button { text: "Restore"; mini: true; tip: "Put these files back; what is in the folder now is backed up first"; clicked => { MiscData.action(i, "restore", bi); } }
+                                        }
+                                    }
                                 }
                             }
                         }
