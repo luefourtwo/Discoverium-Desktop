@@ -9,32 +9,27 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <!-- Our own title bar: the app name, and the style switcher for comparing. -->
-        <Grid x:Name="TitleBar" Height="48" Padding="16,0,140,0" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <!-- Title bar: drag area only. Nothing clickable sits in it, because the
+             drag area takes the clicks (the pickers that were here missed some). -->
+        <StackPanel x:Name="TitleBar" Height="48" Padding="16,0,0,0" Orientation="Horizontal" Spacing="12">
             <TextBlock Text="Discoverium" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
-            <TextBlock Grid.Column="1" Text="WinUI 3 prototype" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <ComboBox x:Name="StylePicker" Grid.Column="2" VerticalAlignment="Center" MinWidth="140"
-                      DisplayMemberPath="Name" SelectionChanged="OnStylePicked" ToolTipService.ToolTip="Style" />
-            <ComboBox x:Name="ThemePicker" Grid.Column="3" VerticalAlignment="Center" MinWidth="120"
-                      SelectionChanged="OnThemePicked" ToolTipService.ToolTip="Theme">
-                <x:String>dark</x:String>
-                <x:String>light</x:String>
-            </ComboBox>
-        </Grid>
+            <TextBlock Text="WinUI 3 prototype" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+        <!-- Auto: a full pane from 1008 px, icons only from 641 px, a ☰ button below. -->
         <NavigationView x:Name="Nav" Grid.Row="1"
-                        PaneDisplayMode="LeftCompact" IsBackButtonVisible="Collapsed"
-                        IsSettingsVisible="False" SelectionChanged="OnNavigate">
+                        PaneDisplayMode="Auto" CompactModeThresholdWidth="641" ExpandedModeThresholdWidth="1008"
+                        IsBackButtonVisible="Collapsed" IsSettingsVisible="False" SelectionChanged="OnNavigate"
+                        DisplayModeChanged="OnDisplayModeChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Apps" Tag="apps" Icon="AllApps" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem Content="Settings › Updates" Tag="updates" Icon="Setting" />
+                <NavigationViewItem Content="Settings" Icon="Setting" SelectsOnInvoked="False" IsExpanded="True">
+                    <NavigationViewItem.MenuItems>
+                        <NavigationViewItem Content="Updates" Tag="updates_page" Icon="Sync" />
+                        <NavigationViewItem Content="Appearance" Tag="appearance_page" Icon="FontColor" />
+                    </NavigationViewItem.MenuItems>
+                </NavigationViewItem>
             </NavigationView.FooterMenuItems>
             <Frame x:Name="PageFrame" />
         </NavigationView>

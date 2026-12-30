@@ -61,6 +61,7 @@ impl Core {
             "version" => Ok(json!({ "build": discoverium_platform::BUILD, "api": 1 })),
             "apps" => Ok(pages::apps(b)),
             "updates_page" => Ok(pages::updates_page(&b.snapshot().ui)),
+            "appearance_page" => Ok(pages::appearance_page(&b.snapshot().ui)),
             "styles" => Ok(pages::styles()),
             // The look for a style and theme, as the shared tokens (colors,
             // radii, spacing scale). `dark` is what Windows is set to.
@@ -85,7 +86,16 @@ impl Core {
                 let key = s("key").ok_or("key is missing")?;
                 let index = args.get("index").and_then(Value::as_u64).ok_or("index is missing")? as usize;
                 pages::settable(key)?;
-                b.set_ui([(key.to_string(), discoverium_core::service::pref_value(key, index))].into());
+                b.set_ui([(key.to_string(), pages::choice_value(key, index)?)].into());
+                Ok(Value::Null)
+            }
+            // One of the accent presets, or any "#rrggbb".
+            "set_accent" => {
+                let hex = s("hex").ok_or("hex is missing")?;
+                if discoverium_core::view::parse_hex(hex).is_none() {
+                    return Err(format!("{hex} isn't a color"));
+                }
+                b.set_ui([("accent".to_string(), json!(hex))].into());
                 Ok(Value::Null)
             }
             // `url` and `os` together: one app; neither: every app.

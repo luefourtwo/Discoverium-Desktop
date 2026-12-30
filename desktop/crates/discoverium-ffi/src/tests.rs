@@ -67,7 +67,7 @@ fn updates_page_toggles_and_choices_round_trip() {
 fn the_scheduled_task_and_other_keys_cannot_be_set() {
     let core = offline_handle("refuse");
     assert!(c_call(core, "set_toggle", r#"{"key":"scheduledTask","on":true}"#)["error"].as_str().unwrap().contains("can't be changed"));
-    assert!(c_call(core, "set_toggle", r#"{"key":"style","on":true}"#)["error"].as_str().unwrap().contains("isn't a setting"));
+    assert!(c_call(core, "set_toggle", r#"{"key":"appName","on":true}"#)["error"].as_str().unwrap().contains("isn't a setting"));
     dsc_close(core);
 }
 
@@ -100,5 +100,24 @@ fn change_callback_fires_with_its_context() {
     }
     assert!(CHANGES.load(Ordering::SeqCst) > 0);
     dsc_set_on_change(core, None, std::ptr::null_mut());
+    dsc_close(core);
+}
+
+#[test]
+fn appearance_sets_style_theme_and_accent() {
+    let core = offline_handle("appearance");
+    assert_eq!(c_call(core, "set_choice", r#"{"key":"style","index":3}"#)["ok"], Value::Null);
+    assert_eq!(c_call(core, "set_choice", r#"{"key":"theme","index":2}"#)["ok"], Value::Null);
+    assert_eq!(c_call(core, "set_accent", r##"{"hex":"#3b82f6"}"##)["ok"], Value::Null);
+    assert!(c_call(core, "set_accent", r#"{"hex":"blue"}"#)["error"].is_string());
+    let page = c_call(core, "appearance_page", "")["ok"].clone();
+    assert_eq!(page["groups"][0]["rows"][0]["index"], 3);
+    assert_eq!(page["groups"][0]["rows"][1]["index"], 2);
+    assert_eq!(page["groups"][1]["rows"][0]["value"], "#3b82f6");
+    // The saved look follows.
+    let look = c_call(core, "look", r#"{"dark":true}"#)["ok"].clone();
+    assert_eq!(look["style"]["key"], "redmond");
+    assert_eq!(look["theme"], "light");
+    assert!(c_call(core, "set_choice", r#"{"key":"style","index":9}"#)["error"].is_string());
     dsc_close(core);
 }

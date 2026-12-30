@@ -29,11 +29,12 @@ public static class ThemeManager
     public static string Style { get; private set; } = "default";
     public static JsonNode? Look { get; private set; }
 
-    public static void Apply(CoreClient core, string style, string theme, bool windowsDark)
+    /// <summary>The saved look (Settings › Appearance). `windowsDark`: how Windows is set, for "Follow Windows".</summary>
+    public static void Apply(CoreClient core, bool windowsDark)
     {
-        Style = style;
-        Look = core.Call("look", new { style, theme, dark = windowsDark });
+        Look = core.Call("look", new { dark = windowsDark });
         if (Look is null) return;
+        Style = Look["style"]?["key"]?.GetValue<string>() ?? "default";
 
         // The order matters: Shared.xaml and the style read the tokens when they
         // load, so both are loaded again after the tokens change.
@@ -44,12 +45,19 @@ public static class ThemeManager
         if (!res.Contains(Tokens))
             res.Add(Tokens);
         _sharedDictionary = new ResourceDictionary { Source = new Uri("ms-appx:///Themes/Shared.xaml") };
-        _styleDictionary = new ResourceDictionary { Source = new Uri($"ms-appx:///Themes/{Pascal(style)}.xaml") };
+        _styleDictionary = new ResourceDictionary { Source = new Uri($"ms-appx:///Themes/{Pascal(Style)}.xaml") };
         res.Add(_sharedDictionary);
         res.Add(_styleDictionary);
     }
 
     public static bool IsDark => Look?["palette"]?["dark"]?.GetValue<bool>() ?? true;
+
+    /// <summary>What decides the look: when it changes, the window reloads its page.</summary>
+    public static string Fingerprint(CoreClient core, bool windowsDark)
+    {
+        var l = core.Call("look", new { dark = windowsDark });
+        return $"{l?["style"]?["key"]}|{l?["theme"]}|{l?["accent"]}|{l?["compact"]}";
+    }
 
     private static void WriteTokens(JsonNode look)
     {

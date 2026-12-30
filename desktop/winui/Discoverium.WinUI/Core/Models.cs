@@ -27,6 +27,7 @@ public sealed class AppRow
     public Visibility UpdateBadge => Update ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FailureLine => Failure.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
+    public string VersionLine => Installed.Length == 0 ? Latest : Latest.Length == 0 ? Installed : $"{Installed} → {Latest}";
 }
 
 public sealed class ShowChip
@@ -56,6 +57,8 @@ public sealed class SettingRow
     public int Index { get; set; }
     public bool Enabled { get; set; } = true;
     public string Note { get; set; } = "";
+    /// <summary>For "swatches": the saved value.</summary>
+    public string Value { get; set; } = "";
 }
 
 public sealed class SettingGroup

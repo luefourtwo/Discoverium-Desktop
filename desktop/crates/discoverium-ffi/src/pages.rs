@@ -121,16 +121,47 @@ pub fn updates_page(ui: &Ui) -> Value {
 /// Only the keys this page shows can be set through the library, and not the
 /// scheduled task (it creates a real Windows task).
 pub fn settable(key: &str) -> Result<(), String> {
-    let page = updates_page(&Ui::new());
-    let row = page["groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pages = [updates_page(&Ui::new()), appearance_page(&Ui::new())];
+    let row = pages
+        .iter()
+        .flat_map(|p| p["groups"].as_array().into_iter().flatten())
         .flat_map(|g| g["rows"].as_array().into_iter().flatten())
         .find(|r| r["key"] == key);
     match row {
         Some(r) if r["enabled"] == true => Ok(()),
         Some(_) => Err(format!("{key} can't be changed here")),
         None => Err(format!("{key} isn't a setting on this page")),
+    }
+}
+
+/// Settings › Appearance: the style, the theme and the accent.
+pub fn appearance_page(ui: &Ui) -> Value {
+    let saved = |k: &str| ui.get(k).and_then(Value::as_str).unwrap_or("");
+    let style = view::STYLES.iter().position(|s| s.key == saved("style")).unwrap_or(0);
+    let theme = view::THEMES.iter().position(|t| t.key == saved("theme")).unwrap_or(0);
+    let mut style_row = choice("style", view::STYLE_HEADING, view::STYLES.iter().map(|s| s.name.to_string()).collect(), style);
+    style_row["help"] = json!(view::STYLE_NOTE);
+    let theme_row = choice("theme", "Theme", view::THEMES.iter().map(|t| t.name.to_string()).collect(), theme);
+    json!({
+        "title": "Appearance",
+        "groups": [
+            { "heading": "Look", "rows": [style_row, theme_row] },
+            { "heading": "Accent color", "rows": [{
+                "key": "accent", "kind": "swatches", "label": "Accent",
+                "help": view::setting_help("accent"),
+                "choices": view::ACCENT_PRESETS,
+                "value": saved("accent"),
+                "enabled": true,
+            }]},
+        ],
+    })
+}
+
+/// The value saved for choice `index` of a drop-down on these pages.
+pub fn choice_value(key: &str, index: usize) -> Result<Value, String> {
+    match key {
+        "style" => view::STYLES.get(index).map(|s| json!(s.key)).ok_or_else(|| format!("no style {index}")),
+        "theme" => view::THEMES.get(index).map(|t| json!(t.key)).ok_or_else(|| format!("no theme {index}")),
+        _ => Ok(service::pref_value(key, index)),
     }
 }

@@ -28,6 +28,13 @@ public partial class App : Application
             _ = _window.RenderShots(argv[at + 1]);
             return;
         }
+        // --offscreen: open where no monitor is, without taking focus (UI Automation tests).
+        if (argv.Contains("--offscreen"))
+        {
+            _window.AppWindow.Move(new Windows.Graphics.PointInt32(-32000, -32000));
+            _window.AppWindow.Show(false);
+            return;
+        }
         _window.Activate();
     }
 }
