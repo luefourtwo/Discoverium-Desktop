@@ -1,0 +1,74 @@
+# Desktop entries for the Search catalog. Same schema as repo/apps.yml, plus
+# `platforms:`. Curated entries win over winget/Scoop entries.
+- name: KeePassXC
+  author: KeePassXC Team
+  category: security
+  description: Cross-platform password manager compatible with KeePass databases.
+  icon: https://raw.githubusercontent.com/keepassxreboot/keepassxc/develop/share/icons/application/256x256/apps/keepassxc.png
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/keepassxreboot/keepassxc/releases
+- name: LocalSend
+  author: LocalSend
+  category: tools
+  description: Share files to nearby devices over your local network, no internet needed.
+  platforms: [windows, macos, linux, android]
+  releases:
+    url: https://github.com/localsend/localsend/releases
+- name: OBS Studio
+  author: OBS Project
+  category: multimedia
+  description: Free and open source software for video recording and live streaming.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/obsproject/obs-studio/releases
+- name: PowerToys
+  author: Microsoft
+  category: tools
+  description: Windows system utilities to maximize productivity.
+  platforms: [windows]
+  releases:
+    url: https://github.com/microsoft/PowerToys/releases
+- name: ShareX
+  author: ShareX Team
+  category: tools
+  description: Screen capture, file sharing and productivity tool.
+  platforms: [windows]
+  releases:
+    url: https://github.com/ShareX/ShareX/releases
+- name: Syncthing
+  author: Syncthing Foundation
+  category: tools
+  description: Continuous peer-to-peer file synchronization.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/syncthing/syncthing/releases
+- name: VSCodium
+  author: VSCodium
+  category: development
+  description: Free/Libre Open Source binaries of VS Code without Microsoft telemetry.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/VSCodium/vscodium/releases
+- name: Neovim
+  author: Neovim
+  category: development
+  description: Vim-fork focused on extensibility and usability.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/neovim/neovim/releases
+- name: Flameshot
+  author: Flameshot
+  category: tools
+  description: Powerful yet simple to use screenshot software.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/flameshot-org/flameshot/releases
+- name: Obsidian
+  author: Obsidian
+  category: productivity
+  commercial: true
+  description: Private and flexible note-taking app.
+  platforms: [windows, macos, linux]
+  releases:
+    url: https://github.com/obsidianmd/obsidian-releases/releases

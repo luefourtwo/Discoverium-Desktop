@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Discoverium.WinUI.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+    <!-- One Settings page (Updates, Appearance, …) in the PowerToys layout: a 28 px
+         title, 14 px group headings and SettingsCards. The rows come from the core.
+         It scrolls up and down; below 320 px wide it scrolls sideways too, and
+         SettingsCards move the control under the title by themselves when narrow. -->
+    <ScrollViewer x:Name="Scroller" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto" SizeChanged="OnScrollerSized">
+        <StackPanel x:Name="Body" Padding="{StaticResource DscPagePadding}" HorizontalAlignment="Left">
+            <TextBlock x:Name="Title" Style="{StaticResource DscPageTitle}" />
+            <InfoBar x:Name="Problem" Severity="Error" IsClosable="True" IsOpen="False" />
+            <StackPanel x:Name="Groups" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

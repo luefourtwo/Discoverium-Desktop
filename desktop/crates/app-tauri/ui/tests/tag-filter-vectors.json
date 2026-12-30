@@ -1,0 +1,12 @@
+[
+  { "filter": { "tags": [], "match_all": false, "untagged": false }, "tags": ["a"], "matches": true },
+  { "filter": { "tags": [], "match_all": false, "untagged": false }, "tags": [], "matches": true },
+  { "filter": { "tags": [], "match_all": false, "untagged": true }, "tags": [], "matches": true },
+  { "filter": { "tags": [], "match_all": false, "untagged": true }, "tags": ["a"], "matches": false },
+  { "filter": { "tags": ["a", "b"], "match_all": false, "untagged": false }, "tags": ["b"], "matches": true },
+  { "filter": { "tags": ["a", "b"], "match_all": true, "untagged": false }, "tags": ["b"], "matches": false },
+  { "filter": { "tags": ["a", "b"], "match_all": true, "untagged": false }, "tags": ["a", "b", "c"], "matches": true },
+  { "filter": { "tags": ["a", "b"], "match_all": true, "untagged": true }, "tags": [], "matches": true },
+  { "filter": { "tags": ["a"], "match_all": false, "untagged": false }, "tags": [], "matches": false },
+  { "filter": { "tags": ["a"], "match_all": false, "untagged": true }, "tags": ["c"], "matches": false }
+]

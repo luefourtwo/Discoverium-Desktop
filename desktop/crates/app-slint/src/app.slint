@@ -1,0 +1,2983 @@
+import { ListView, ScrollView, Spinner, Slider, Palette } from "std-widgets.slint";
+
+export global Style {
+    in property <bool> dark;
+    in property <color> bg;
+    in property <color> surface;
+    in property <color> raised;
+    in property <color> btn;
+    in property <color> hover;
+    in property <color> input;
+    in property <color> border;
+    in property <color> line;
+    in property <color> line-strong;
+    in property <color> text;
+    in property <color> muted;
+    in property <color> heading;
+    in property <color> danger;
+    in property <color> warn-bg;
+    in property <color> warn-text;
+    in property <color> accent;
+    in property <color> on-accent;
+    in property <color> accent-text;
+    in property <length> gap;
+    in property <length> pad;
+    in property <length> section-gap;
+    in property <length> font;
+    in property <length> font-small;
+    in property <length> font-title;
+    in property <length> font-page;
+    in property <length> font-page-title;
+    // The spacing scale: space-xs 4, gap 8, space-m 12, pad 16, section-gap 24, space-xl 32.
+    in property <length> space-xs;
+    in property <length> space-m;
+    in property <length> space-xl;
+    in property <length> row-setting;
+    in property <length> row-setting-desc;
+    in property <length> icon-small;
+    in property <length> icon;
+    in property <length> icon-large;
+    in property <length> control-height;
+    in property <length> control-small;
+    in property <length> row;
+    in property <length> rail;
+    in property <length> indicator-width;
+    in property <length> indicator-height;
+    in property <length> bar;
+    in property <length> pane;
+    in property <length> pane-collapsed;
+    in property <length> pane-item;
+    in property <length> switch-width;
+    in property <length> switch-height;
+    in property <length> swatch;
+    out property <length> cell: gap;
+    out property <length> pad-x: space-m;
+    in property <bool> standard: true;
+    in property <bool> material;
+    in property <bool> liquid;
+    in property <bool> redmond;
+    in property <color> primary-container;
+    in property <color> on-primary-container;
+    in property <color> on-secondary;
+    in property <color> surface-highest;
+    in property <[image]> nav-icons;
+    in property <image> add-icon;
+    in property <image> check-icon;
+    in property <image> chevron-icon;
+    out property <color> form-fill: raised;
+    out property <brush> body-ink: text;
+    in property <length> radius: 6px;
+    in property <length> radius-card: 8px;
+    in property <length> radius-chip: 10px;
+    in property <bool> pill-buttons;
+    in property <bool> button-border: true;
+    in property <bool> contrast;
+    in property <color> danger-border;
+    in property <bool> color-switch-off;
+    in property <bool> color-icons;
+    in property <bool> color-badges;
+    in property <bool> color-tags;
+    in property <bool> color-danger;
+    in property <bool> color-header;
+    in property <[image]> preview-icons;
+    pure callback category-color(string, bool) -> color;
+    pure callback tag-color(string, bool) -> color;
+    pure callback tag-fill(string, bool) -> color;
+    out property <color> neutral-badge: text.transparentize(0.88);
+    out property <color> bad-badge: color-badges ? #d13438 : neutral-badge;
+    out property <color> bad-badge-ink: color-badges ? white : muted;
+    in property <bool> nav-pill;
+    out property <int> heading-weight: 600;
+    in property <length> shadow;
+    in property <float> chrome-alpha: 1;
+    in property <float> hover-layer;
+    in property <bool> glass;
+    out property <color> chrome: glass && liquid ? surface.transparentize(1 - chrome-alpha)
+        : glass && redmond ? surface.transparentize(0.18) : surface;
+    out property <color> focus: redmond ? text : accent;
+    out property <color> nav-fill: material ? btn : redmond ? text.transparentize(0.93)
+        : liquid ? accent.transparentize(0.72) : accent.transparentize(0.78);
+    out property <length> nav-radius: liquid ? 10px : redmond ? 4px : 8px;
+}
+
+component HorizontalBox inherits HorizontalLayout { spacing: Style.gap; }
+component VerticalBox inherits VerticalLayout { spacing: Style.gap; }
+
+component Hint inherits Rectangle {
+    in property <string> text;
+    width: body.preferred-width;
+    height: body.preferred-height;
+    background: Style.material ? Style.surface-highest : Style.raised;
+    border-radius: Style.liquid ? 8px : Style.material || Style.redmond ? 4px : Style.radius;
+    border-width: Style.material || Style.liquid ? 0px : 1px;
+    border-color: Style.line-strong;
+    drop-shadow-blur: Style.liquid || Style.redmond ? Style.space-xs : 0px;
+    drop-shadow-color: #0005;
+    body := HorizontalLayout {
+        padding: Style.gap;
+        Text {
+            text: root.text; color: Style.text; font-size: Style.font-small;
+            wrap: word-wrap;
+            width: min(self.preferred-width, Style.pane * 1.5);
+        }
+    }
+}
+
+component LineEdit inherits Rectangle {
+    in-out property <string> text <=> entry.text;
+    in property <InputType> input-type <=> entry.input-type;
+    in property <string> placeholder-text;
+    accessible-label: placeholder-text;
+    in property <bool> enabled: true;
+    callback edited <=> entry.edited;
+    callback accepted <=> entry.accepted;
+    forward-focus: entry;
+    accessible-role: text-input;
+    accessible-enabled: enabled && !preview;
+    accessible-value: input-type == InputType.password ? "" : text;
+    accessible-placeholder-text: placeholder-text;
+    in property <length> styled-height: Style.control-height;
+    in property <bool> preview;
+    in property <bool> search;
+    private property <image> leading-icon: Style.nav-icons[1];
+    private property <length> inset: search ? Style.pad + Style.icon-small : Style.pad-x;
+    background: search && Style.liquid ? Style.text.transparentize(0.91)
+        : Style.material && !search ? transparent : Style.input;
+    border-color: entry.has-focus && !Style.redmond ? Style.accent : Style.border;
+    border-width: entry.has-focus && !Style.redmond ? 2px
+        : (Style.material && search) || Style.liquid ? 0px : 1px;
+    border-radius: Style.material ? (search ? self.height / 2 : 4px)
+        : Style.redmond ? 4px : Style.liquid && search ? 8px : Style.radius;
+    min-width: Style.control-height * 3;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-height: styled-height;
+    max-height: styled-height; // one line: never stretched by a tall page
+    opacity: enabled ? 1 : 0.6;
+    clip: true;
+    if root.search: Image {
+        x: Style.gap; width: Style.icon-small; height: self.width;
+        source: root.leading-icon; colorize: Style.muted;
+    }
+    Text {
+        x: root.inset; width: entry.width; height: root.height;
+        text: root.placeholder-text; visible: root.text == "";
+        color: Style.muted; overflow: elide; vertical-alignment: center;
+    }
+    entry := TextInput {
+        accessible-role: none;
+        x: root.inset; width: max(0px, root.width - root.inset - Style.gap); height: root.height;
+        enabled: root.enabled && !root.preview;
+        single-line: true; vertical-alignment: center;
+        color: Style.text;
+        selection-background-color: Style.accent; selection-foreground-color: Style.on-accent;
+    }
+    if Style.redmond: Rectangle {
+        x: 2px; y: parent.height - self.height;
+        width: parent.width - 4px; height: entry.has-focus ? 2px : 1px;
+        background: entry.has-focus ? Style.accent : Style.muted;
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> primary;
+    in property <bool> pane-active;
+    in property <bool> flat;
+    in property <bool> fill;
+    in property <bool> mini;
+    in property <bool> pill;
+    in property <bool> chip: pill;
+    in property <bool> choice-card;
+    in property <bool> preview;
+    in property <bool> segment;
+    in property <bool> first-segment;
+    in property <bool> last-segment;
+    in property <string> category-id;
+    in property <string> tag-name;
+    in property <bool> health-badge;
+    private property <bool> danger-filled: danger && Style.color-danger;
+    private property <bool> tag-tinted: tag-name != "" && Style.color-tags && !selected;
+    out property <bool> hovered: pointer.has-hover && enabled;
+    out property <bool> pressed: pointer.pressed && enabled;
+    in property <bool> custom-layer;
+    in property <bool> floating;
+    in property <bool> accent-dot;
+    in property <color> swatch-mark: Style.on-accent;
+    in property <bool> selected: primary || pane-active;
+    out property <bool> focused: keys.has-focus;
+    private property <length> styled-height: accent-dot ? Style.swatch : navigation ? Style.pane-item
+        : floating ? Style.row : chip || mini ? Style.control-small : Style.control-height;
+    private property <color> label-color: danger-filled ? white : danger ? Style.danger
+        : health-badge ? Style.bad-badge-ink
+        : tag-tinted ? Style.tag-color(tag-name, Style.dark)
+        : floating ? Style.on-primary-container
+        : navigation ? (pane-active && Style.liquid ? Style.on-accent
+            : pane-active && Style.material ? Style.on-secondary : Style.text)
+        : Style.material && selected && chip ? Style.on-secondary
+        : selected ? Style.on-accent
+        : Style.material && !flat && !chip ? Style.on-secondary : Style.text;
+    private property <color> base-fill: danger-filled ? #d13438
+        : health-badge ? Style.bad-badge
+        : tag-tinted ? Style.tag-fill(tag-name, Style.dark)
+        : swatch != transparent ? swatch
+        : floating ? Style.primary-container
+        : navigation && pane-active ? (Style.liquid ? Style.accent : Style.nav-fill)
+        : Style.material && chip ? (selected ? Style.btn : transparent)
+        : primary ? Style.accent
+        : Style.material && danger ? transparent
+        : segment && Style.liquid ? transparent
+        : Style.liquid && chip ? Style.text.transparentize(0.91)
+        : flat ? transparent : Style.btn;
+    in property <bool> italic;
+    in property <string> count;
+    in property <length> icon-size: Style.icon-small;
+    in property <angle> icon-angle;
+    in property <bool> danger;
+    in property <bool> marked;
+    in property <bool> navigation;
+    in property <bool> center-content;
+    in property <length> padding-x: accent-dot ? 0px : chip ? Style.pad-x : mini ? Style.gap : Style.pad-x;
+    in property <bool> enabled: true;
+    in property <image> icon;
+    in property <int> badge;
+    in property <color> swatch: transparent;
+    callback clicked();
+    callback navigate(int);
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled && !preview;
+    accessible-action-default => { if root.enabled && !root.preview { root.clicked(); } }
+    border-radius: floating ? 16px : accent-dot ? self.width / 2
+        : choice-card ? Style.radius-card
+        : navigation ? (Style.nav-pill ? self.height / 2 : Style.radius)
+        : segment && Style.liquid ? 7px
+        : chip ? (Style.liquid ? self.height / 2 : Style.radius-chip)
+        : Style.pill-buttons ? self.height / 2 : Style.radius;
+    border-top-left-radius: segment && Style.material ? (first-segment ? self.height / 2 : 0px) : self.border-radius;
+    border-bottom-left-radius: self.border-top-left-radius;
+    border-top-right-radius: segment && Style.material ? (last-segment ? self.height / 2 : 0px) : self.border-radius;
+    border-bottom-right-radius: self.border-top-right-radius;
+    border-width: custom-layer || accent-dot ? 0px
+        : keys.has-focus || marked ? 2px
+        : choice-card ? (Style.standard || Style.redmond ? 1px : 0px)
+        : danger-filled ? 1px
+        : flat || tag-tinted || health-badge || (segment && Style.liquid) ? 0px
+        : Style.button-border || Style.redmond || (Style.material && (danger || (chip && !selected))) ? 1px : 0px;
+    border-color: keys.has-focus ? Style.focus : marked ? Style.accent
+        : choice-card ? Style.line : danger-filled ? #d13438 : Style.redmond ? Style.line-strong : Style.border;
+    background: choice-card || custom-layer ? transparent
+        : hovered && !Style.material && !selected && !accent-dot && !danger-filled && !tag-tinted && !health-badge
+            ? (flat ? Style.text.transparentize(0.92) : Style.hover) : base-fill;
+    drop-shadow-blur: floating ? 8px : 0px;
+    drop-shadow-color: floating ? #0004 : transparent;
+    drop-shadow-offset-y: floating ? 2px : 0px;
+    if Style.redmond && !root.flat && !root.custom-layer && !root.choice-card && !root.accent-dot && !root.health-badge: Rectangle {
+        x: 3px; y: parent.height - 1px;
+        width: parent.width - 6px; height: 1px;
+        background: #0005;
+    }
+    if (root.hovered || root.pressed) && !root.custom-layer &&
+        Style.material: Rectangle {
+        border-radius: root.border-radius;
+        background: root.label-color.transparentize(1 - Style.hover-layer * (root.pressed ? 1.5 : 1));
+    }
+    opacity: enabled ? 1 : 0.6;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    preferred-height: max(styled-height, body.preferred-height);
+    preferred-width: body.preferred-width;
+    min-width: body.min-width;
+    min-height: max(styled-height, body.min-height);
+    max-width: fill ? 10000px : body.preferred-width;
+    max-height: fill ? 10000px : self.preferred-height;
+    body := HorizontalLayout {
+        padding-left: root.padding-x; padding-right: root.padding-x;
+        spacing: Style.gap;
+        alignment: root.center-content ? center : start;
+        cross-axis-alignment: center;
+        if root.icon.width > 0: Rectangle {
+            width: root.icon-size; height: root.icon-size;
+            Image {
+                source: root.icon; width: parent.width; height: parent.height;
+                colorize: root.navigation
+                    ? (Style.color-icons && root.category-id != "" ? Style.category-color(root.category-id, Style.dark) : Style.muted)
+                    : root.label-color;
+                transform-rotation: root.icon-angle;
+            }
+            if root.badge > 0: Rectangle {
+                x: Style.icon-small - Style.space-xs; y: -Style.space-xs; height: Style.icon-small; width: max(Style.icon-small, count.preferred-width + Style.space-xs);
+                border-radius: min(Style.radius-chip, self.height / 2); background: Style.bad-badge;
+                count := Text { text: root.badge; color: Style.bad-badge-ink; font-size: Style.font-small; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        if root.text != "": Text {
+            text: root.text; font-size: root.mini || root.chip ? Style.font-small : Style.font;
+            font-weight: root.pane-active ? 600 : 400;
+            font-italic: root.italic;
+            color: root.label-color;
+            vertical-alignment: center;
+        }
+        if root.count != "": Text {
+            text: root.count; font-size: Style.font-small;
+            color: root.primary ? Style.on-accent.transparentize(0.22) : Style.muted;
+            vertical-alignment: center;
+        }
+    }
+    // Material's ✓ on a selected chip sits inside the left padding, so the
+    // chip is the same width in every style and needs no reserved slot.
+    if root.chip && !root.flat && Style.material && root.selected: Image {
+        source: Style.check-icon; x: Style.space-xs; y: (parent.height - self.height) / 2; width: Style.gap; height: self.width;
+        colorize: root.label-color;
+    }
+    if root.navigation && root.pane-active && Style.redmond: Rectangle {
+        x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
+    }
+    if root.choice-card && root.marked && keys.has-focus: Rectangle {
+        x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+        border-radius: parent.border-radius + 3px;
+        border-width: 2px; border-color: Style.focus;
+    }
+    if root.accent-dot && (root.marked || keys.has-focus): Rectangle {
+        x: -2px; y: -2px; width: parent.width + 4px; height: self.width;
+        border-radius: self.width / 2; border-width: 2px;
+        border-color: keys.has-focus && !root.marked ? Style.focus : Style.text;
+    }
+    if root.accent-dot && root.marked: Image {
+        source: Style.check-icon; width: Style.icon-small; height: self.width; colorize: root.swatch-mark;
+    }
+    if root.accent-dot && root.marked && keys.has-focus: Rectangle {
+        x: -5px; y: -5px; width: parent.width + 10px; height: self.width;
+        border-radius: self.width / 2; border-width: 2px; border-color: Style.focus;
+    }
+    // The FocusScope only handles keys: with focus-on-click it took the
+    // first press for itself, so a button needed two clicks.
+    keys := FocusScope {
+        enabled: root.enabled && !root.preview;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+                if root.navigation {
+                    if event.text == Key.UpArrow { root.navigate(-1); return accept; }
+                    if event.text == Key.DownArrow { root.navigate(1); return accept; }
+                    if event.text == Key.Home { root.navigate(-2); return accept; }
+                    if event.text == Key.End { root.navigate(2); return accept; }
+                }
+            return reject;
+        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled && !root.preview;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    if !root.preview && root.tip != "": Tooltip { Hint { text: root.tip; } }
+}
+
+component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    in property <bool> as-switch;
+    in property <bool> preview;
+    opacity: enabled ? 1 : 0.6;
+    out property <bool> has-focus: keys.has-focus;
+    callback toggled();
+    forward-focus: keys;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-enabled: enabled && !preview;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggle(); }
+    function toggle() {
+        if root.enabled && !root.preview { root.checked = !root.checked; root.toggled(); }
+    }
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: body.preferred-width;
+    max-width: body.preferred-width;
+    height: body.preferred-height;
+    body := HorizontalLayout {
+        alignment: start;
+        cross-axis-alignment: center;
+        spacing: Style.gap;
+        if root.as-switch: Rectangle {
+            width: Style.switch-width; height: Style.switch-height;
+            border-radius: self.height / 2;
+            private property <color> red-outline: Style.material ? (Style.dark ? #f2b8b5 : #b3261e) : Style.danger;
+            background: root.checked ? (Style.liquid && !Style.contrast ? (Style.dark ? #30d158 : #34c759) : Style.accent)
+                : Style.liquid ? (Style.color-switch-off ? (Style.dark ? #ff453a : #ff3b30) : (Style.dark ? #39393d : #e3e3e6))
+                : Style.material ? (Style.color-switch-off ? (Style.dark ? #8c1d18 : #f9dedc) : Style.surface-highest)
+                : Style.redmond ? transparent
+                : Style.color-switch-off ? Style.danger.mix(Style.btn, 0.35) : Style.btn;
+            border-width: Style.liquid ? 0px : Style.material && !root.checked ? 2px : 1px;
+            border-color: root.checked ? Style.accent
+                : Style.color-switch-off ? (Style.standard ? Style.danger-border : self.red-outline)
+                : Style.redmond ? Style.muted : Style.border;
+            if keys.has-focus: Rectangle {
+                x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+                border-radius: self.height / 2; border-width: 2px; border-color: Style.focus;
+            }
+            Rectangle {
+                private property <length> inset: Style.liquid || (Style.material && root.checked) ? 2px
+                    : Style.material || Style.redmond ? 4px : 3px;
+                x: root.checked ? parent.width - self.width - inset : inset;
+                y: (parent.height - self.height) / 2;
+                width: Style.switch-height - (Style.liquid || (Style.material && root.checked) ? 4px
+                    : Style.material ? 12px : Style.redmond && !root.checked ? 10px : 8px);
+                height: self.width; border-radius: self.width / 2;
+                background: Style.liquid && !Style.contrast ? white
+                    : root.checked ? Style.on-accent : Style.color-switch-off ? parent.red-outline
+                    : Style.material ? Style.border : Style.muted;
+                if Style.material && root.checked: Image {
+                    source: Style.check-icon; width: parent.width * 0.75; height: self.width;
+                    colorize: Style.accent;
+                }
+                drop-shadow-blur: Style.liquid ? 3px : 0px;
+                drop-shadow-color: Style.liquid ? #0004 : transparent;
+                drop-shadow-offset-y: 1px;
+            }
+        }
+        if !root.as-switch: Rectangle {
+            width: 18px; height: self.width;
+            border-radius: Style.material ? 2px : Style.liquid ? 5px : 4px;
+            border-width: Style.material ? 2px : Style.liquid ? 0px : 1px;
+            border-color: root.enabled && root.checked ? Style.accent : Style.muted;
+            background: root.checked ? Style.accent
+                : Style.material ? transparent : Style.liquid ? Style.text.transparentize(0.86)
+                : Style.redmond ? Style.text.transparentize(0.96) : Style.input;
+            if keys.has-focus: Rectangle {
+                x: -3px; y: -3px; width: parent.width + 6px; height: self.width;
+                border-radius: parent.border-radius + 3px;
+                border-width: 2px; border-color: Style.focus;
+            }
+            if root.checked: Image {
+                source: Style.check-icon;
+                width: parent.width; height: parent.height; colorize: root.enabled ? Style.on-accent : Style.bg;
+            }
+        }
+        if root.text != "": Text { text: root.text; color: root.enabled ? Style.text : Style.muted; vertical-alignment: center; }
+    }
+    keys := FocusScope {
+        enabled: root.enabled && !root.preview;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.toggle(); return accept; }
+            return reject;
+        }
+    }
+    TouchArea { enabled: root.enabled && !root.preview; clicked => { keys.focus(); root.toggle(); } }
+    if !root.preview && root.tip != "": Tooltip { Hint { text: root.tip; } }
+}
+
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <bool> warning;
+    in property <bool> success;
+    background: !Style.color-badges ? Style.neutral-badge
+        : warning ? Style.bad-badge : success ? #2e9d4f : Style.accent;
+    border-radius: Style.radius-chip;
+    width: label.preferred-width + Style.space-m;
+    height: label.preferred-height + Style.gap / 4;
+    label := Text {
+        text: root.text; color: !Style.color-badges ? Style.muted : root.warning || root.success ? white : Style.on-accent;
+        font-size: Style.font-small; horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+component Heading inherits Text {
+    color: Style.heading; font-size: Style.font-title; font-weight: Style.heading-weight;
+}
+
+component Copy inherits Text { wrap: word-wrap; color: Style.body-ink; }
+
+component SourceTitle inherits Text {
+    color: Style.text; font-size: Style.font; font-weight: Style.heading-weight; vertical-alignment: center;
+}
+
+component SourceNote inherits StyledText {
+    default-color: Style.muted; default-font-size: Style.font-small; link-color: Style.accent-text;
+}
+
+component CardSurface inherits Rectangle {
+    border-radius: Style.radius-card;
+    drop-shadow-blur: Style.shadow;
+    drop-shadow-color: Style.shadow > 0px ? #0004 : transparent;
+    drop-shadow-offset-y: Style.shadow / 3;
+}
+
+component Panel inherits CardSurface {
+    in property <bool> warning;
+    in property <bool> highlighted;
+    in property <bool> card;
+    in property <bool> divided;
+    background: highlighted ? (Style.material ? Style.btn : Style.accent.transparentize(0.8))
+        : warning ? Style.warn-bg : card || !Style.standard ? Style.raised : Style.surface;
+    border-width: Style.standard || Style.redmond ? 1px : 0px; border-color: Style.line;
+    row-pointer := TouchArea { enabled: root.divided && !Style.standard; }
+    if root.divided && (row-pointer.has-hover || row-pointer.pressed): Rectangle {
+        background: (Style.material && root.highlighted ? Style.on-secondary : Style.text)
+            .transparentize(Style.material ? (row-pointer.pressed ? 0.88 : 0.92) : 0.96);
+    }
+    VerticalLayout { padding: root.card ? Style.pad : Style.cell; spacing: Style.gap; @children }
+    if root.divided: Rectangle {
+        x: 0px; y: parent.height - 1px;
+        width: parent.width - self.x; height: 1px; background: Style.line;
+    }
+}
+
+export struct Choice {
+    key: string, label: string, note: string, checked: bool, enabled: bool, choices: [string], index: int, help: string,
+}
+
+// (i) behind a Settings row: its help as a tooltip and as the accessible
+// description. One 16 px box in every style; only colors and corners change.
+component HelpIcon inherits Rectangle {
+    in property <string> text;
+    width: 16px; height: 16px;
+    border-radius: Style.redmond ? 3px : self.height / 2;
+    border-width: Style.material || Style.liquid ? 0px : 1px;
+    border-color: area.has-hover || keys.has-focus ? Style.text : Style.muted;
+    background: Style.material ? Style.btn : Style.liquid ? Style.text.transparentize(0.86) : transparent;
+    accessible-role: image;
+    accessible-label: "Help";
+    accessible-description: root.text;
+    Text {
+        text: "i"; font-size: 11px; font-weight: 600;
+        font-italic: !Style.material && !Style.liquid && !Style.redmond;
+        color: area.has-hover || keys.has-focus || Style.liquid ? Style.text : Style.muted;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    area := TouchArea { mouse-cursor: help; }
+    keys := FocusScope { }
+    if keys.has-focus: Rectangle {
+        x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px;
+        border-radius: parent.border-radius + 2px; border-width: 2px; border-color: Style.focus;
+    }
+    if area.has-hover || keys.has-focus: Tooltip { Hint { text: root.text; } }
+}
+
+// A row's label with its (i) right after the text.
+component RowLabel inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> help;
+    spacing: Style.space-xs;
+    cross-axis-alignment: center;
+    Copy { text: root.text; vertical-alignment: center; horizontal-stretch: 0; }
+    if root.help != "": HelpIcon { text: root.help; }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+component FormBox inherits CardSurface {
+    in property <string> title;
+    background: Style.form-fill;
+    border-width: Style.redmond ? 1px : 0px;
+    border-color: Style.line;
+    VerticalLayout {
+        padding: Style.pad; spacing: Style.gap;
+        if root.title != "": Heading { text: root.title; }
+        @children
+    }
+}
+
+component SwitchToggle inherits CheckBox {
+    accessible-role: switch;
+    as-switch: true;
+}
+
+component SettingGroup inherits CardSurface {
+    background: Style.raised;
+    border-width: Style.redmond ? 1px : 0px;
+    border-color: Style.line;
+    VerticalLayout { spacing: 0px; @children }
+}
+
+component SettingDivider inherits Rectangle {
+    height: 1px;
+    background: Style.line;
+}
+
+component SettingHeading inherits Heading {
+    font-size: Style.font;
+    color: Style.material ? Style.accent : Style.heading;
+}
+
+component SettingToggle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> help;
+    in property <string> label: text;
+    in property <string> note;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+    alignment: stretch;
+    // WinUI settings rows: 48 for one line, 64 with a description.
+    min-height: root.text == "" ? 0px : root.note == "" ? Style.row-setting : Style.row-setting-desc;
+    padding-left: root.text == "" ? 0px : Style.pad;
+    padding-right: self.padding-left;
+    spacing: Style.gap;
+    cross-axis-alignment: center;
+    if root.text != "" && root.note == "": RowLabel {
+        text: root.text; help: root.help;
+        horizontal-stretch: 1;
+        opacity: root.enabled ? 1 : 0.55;
+    }
+    if root.note != "": VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        padding-top: Style.gap; padding-bottom: Style.gap;
+        spacing: 2px;
+        opacity: root.enabled ? 1 : 0.55;
+        Copy { text: root.text; }
+        Copy { text: root.note; color: Style.muted; font-size: Style.font-small; }
+    }
+    Rectangle {
+        width: Style.switch-width; height: Style.switch-height;
+        HorizontalLayout {
+            alignment: end; cross-axis-alignment: center;
+            SwitchToggle {
+                accessible-label: root.label;
+                enabled: root.enabled;
+                checked <=> root.checked;
+                toggled => { root.toggled(); }
+            }
+        }
+    }
+}
+
+component SelectBox inherits Rectangle {
+    in property <bool> preview;
+    in property <[string]> model;
+    in-out property <int> current-index;
+    in property <string> label;
+    callback selected();
+    forward-focus: trigger;
+    min-width: Style.control-height * 3;
+    min-height: Style.control-height;
+    preferred-height: Style.control-height;
+    vertical-stretch: 0;
+    horizontal-stretch: 1;
+    private property <string> value: current-index >= 0 && current-index < model.length ? model[current-index] : "";
+    private property <int> pending-index;
+
+    function pick(index: int) {
+        if index >= 0 && index < root.model.length {
+            root.current-index = index;
+            popup.close();
+            trigger.focus();
+            root.selected();
+        }
+    }
+
+    trigger := Button {
+        width: parent.width; height: parent.height;
+        fill: true; custom-layer: true;
+        enabled: root.model.length > 0; preview: root.preview;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        accessible-value: root.value;
+        accessible-expandable: !root.preview;
+        accessible-expanded: popup.is-open;
+        accessible-action-expand => { self.clicked(); }
+        clicked => {
+            if !root.preview && root.model.length > 0 {
+                root.pending-index = max(0, root.current-index);
+                popup.show();
+            }
+        }
+    }
+    Rectangle {
+        border-radius: Style.material || Style.redmond ? 4px : Style.radius;
+        background: trigger.hovered ? Style.hover : Style.material ? transparent
+            : Style.liquid || Style.redmond ? Style.btn : Style.input;
+        border-width: trigger.focused || popup.is-open ? 2px : Style.liquid ? 0px : 1px;
+        border-color: trigger.focused || popup.is-open ? Style.focus : Style.border;
+        drop-shadow-blur: Style.liquid ? 2px : 0px;
+        drop-shadow-color: #0005;
+        HorizontalLayout {
+            padding-left: Style.space-m; padding-right: Style.space-m; // the same in every style
+            spacing: Style.gap; cross-axis-alignment: center;
+            Text {
+                text: root.value; horizontal-stretch: 1; overflow: elide;
+                color: Style.text; vertical-alignment: center;
+            }
+            Image {
+                source: Style.material ? @image-url("icons/drop-triangle.svg")
+                    : Style.liquid ? @image-url("icons/drop-double.svg")
+                    : @image-url("icons/drop-winui.svg");
+                colorize: Style.muted;
+                width: Style.icon-small; height: self.width;
+            }
+        }
+    }
+
+    if Style.redmond: Rectangle {
+        x: 2px; y: parent.height - self.height;
+        width: parent.width - 4px; height: 1px; background: Style.muted;
+    }
+
+    popup := PopupWindow {
+        x: 0px; y: root.height;
+        width: max(root.width, Style.pane);
+        height: min(6, root.model.length) * Style.control-height + Style.pad;
+        close-policy: close-on-click-outside;
+        forward-focus: popup-keys;
+        popup-keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape { popup.close(); trigger.focus(); return accept; }
+                if event.text == Key.UpArrow { root.pending-index = max(0, root.pending-index - 1); return accept; }
+                if event.text == Key.DownArrow { root.pending-index = min(root.model.length - 1, root.pending-index + 1); return accept; }
+                if event.text == Key.Home { root.pending-index = 0; return accept; }
+                if event.text == Key.End { root.pending-index = root.model.length - 1; return accept; }
+                if event.text == Key.Return || event.text == " " { root.pick(root.pending-index); return accept; }
+                return reject;
+            }
+            CardSurface {
+                background: Style.material ? Style.input : Style.raised;
+                border-width: Style.liquid || Style.material ? 0px : 1px;
+                border-color: Style.line-strong;
+                menu := ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    content-height: options.preferred-height;
+                    content-y: -max(0, root.pending-index - 5) * Style.control-height;
+                    options := VerticalLayout {
+                        width: menu.visible-width; height: self.preferred-height;
+                        padding: Style.gap;
+                        for value[index] in root.model: Button {
+                            text: value; fill: true; flat: index != root.pending-index;
+                            primary: index == root.pending-index;
+                            clicked => { root.pick(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Preference inherits HorizontalLayout {
+    in property <Choice> choice;
+    callback changed-value(int);
+    spacing: Style.gap; cross-axis-alignment: center;
+    min-height: Style.row-setting;
+    padding-left: Style.pad;
+    padding-right: self.padding-left;
+    RowLabel { text: root.choice.label; help: root.choice.help; horizontal-stretch: 1; }
+    if root.choice.choices.length == 0: SettingToggle {
+        label: root.choice.label; checked: root.choice.checked;
+        toggled => { root.changed-value(self.checked ? 1 : 0); }
+    }
+    if root.choice.choices.length > 0: SelectBox {
+        min-width: Style.control-height * 3.25; max-width: Style.control-height * 3.6; horizontal-stretch: 0;
+        label: root.choice.label;
+        model: root.choice.choices; current-index: root.choice.index;
+        selected => { root.changed-value(self.current-index); }
+    }
+}
+
+export enum AppSelection { all, none, with-updates }
+export enum AppAction { check, update, download, remove, pin, unpin, mark-updated, enable, disable }
+export enum ProgramSelection { all, none, with-repo, untracked }
+export enum ProgramAction { find, track }
+export enum TagAction { add, remove, guess }
+export enum FilterAction { toggle-tag, toggle-mode, all, none, untagged, expand, noop }
+
+export struct TagChip {
+    name: string,
+    guessed: bool,
+}
+
+export struct FilterChip {
+    tag: string,
+    label: string,
+    count: string,
+    tip: string,
+    selected: bool,
+    enabled: bool,
+    action: FilterAction,
+}
+
+export struct GroupChip {
+    name: string,
+    active: bool,
+    tip: string,
+}
+
+export struct AppRow {
+    key: int,
+    identity: string,
+    tags: [TagChip],
+    selected: bool,
+    name: string,
+    author: string,
+    platform: string,
+    installed: string,
+    latest: string,
+    update: bool,
+    held: bool,
+    health-tip: string,
+    check-failure: string,
+    current: bool,
+    focused: bool,
+    can-download: bool,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    group: string,
+}
+
+export struct EntryRow {
+    key: int,
+    selected: bool,
+    name: string,
+    author: string,
+    description: string,
+    categories: string,
+    verified: bool,
+    tracked: bool,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+}
+
+export struct VersionItem {
+    version: string, summary: string, no-file: string, notes: string, tip: string,
+    can-download: bool, older: bool, installed: bool, latest: bool, pre: bool,
+}
+
+export struct AppOpt {
+    key: string, section: string, label: string, kind: string, help: string, placeholder: string,
+    on: bool, text: string, choices: [string], index: int, first: bool,
+}
+
+export struct LogLine { text: string, error: bool }
+
+export struct MiscRow {
+    name: string, url: string, what-label: string, status: string,
+    has-update: bool, error: bool, on-index: int, apply-label: string,
+    what-index: int, branch: string, path: string, pre: bool, folder: string,
+    backups: [string],
+}
+
+export global MiscData {
+    in property <[MiscRow]> rows;
+    in property <[string]> what-choices;
+    in property <[string]> on-update-choices;
+    in property <string> intro;
+    in property <string> current-help;
+    // Returns the error to show ("" when added).
+    callback add(string, int, string, string, bool, int, string, string) -> string;
+    callback edit(int, int, string, string, bool, int, string);
+    // (row, "apply" / "mark_seen" / "remove" / "restore", backup index)
+    callback action(int, string, int);
+    callback check(int);
+    callback pick-folder(bool) -> string;
+}
+
+// The fields of a Misc item: what counts as an update and what to do.
+component MiscFields inherits VerticalBox {
+    in property <bool> adding;
+    in-out property <string> url;
+    in-out property <int> what-index;
+    in-out property <string> branch;
+    in-out property <string> path;
+    in-out property <bool> pre;
+    in-out property <int> on-index;
+    in-out property <string> folder;
+    in-out property <string> current;
+    private property <string> picked;
+    if root.adding: LineEdit { placeholder-text: "A GitHub, GitLab or Codeberg project URL"; text <=> root.url; }
+    HorizontalBox {
+        Text { text: "What counts as an update"; vertical-alignment: center; color: Style.body-ink; }
+        SelectBox { label: "What counts as an update"; model: MiscData.what-choices; current-index <=> root.what-index; }
+    }
+    if root.what-index == 2 || root.what-index == 3: LineEdit { placeholder-text: "Branch (empty: the default branch)"; text <=> root.branch; }
+    if root.what-index == 3: LineEdit { placeholder-text: "File in the repo, e.g. scripts/tool.ps1"; text <=> root.path; }
+    if root.what-index == 0: CheckBox { text: "Include pre-releases"; checked <=> root.pre; }
+    HorizontalBox {
+        Text { text: "On an update"; vertical-alignment: center; color: Style.body-ink; }
+        SelectBox { label: "On an update"; model: MiscData.on-update-choices; current-index <=> root.on-index; }
+    }
+    if root.on-index != 0: HorizontalBox {
+        LineEdit { placeholder-text: root.on-index == 2 ? "The folder to keep up to date" : "Save to (empty: Downloads)"; text <=> root.folder; }
+        Button { text: "Choose…"; clicked => { root.picked = MiscData.pick-folder(root.on-index == 2); if root.picked != "" { root.folder = root.picked; } } }
+    }
+    if root.on-index == 2: Copy { text: "Before each update the folder is copied next to itself with the date and time in its name; you can restore it from this item's options."; color: Style.muted; font-size: Style.font-small; }
+    if root.adding: LineEdit { placeholder-text: "Version you have (empty: unknown)"; text <=> root.current; }
+    if root.adding: Copy { text: MiscData.current-help; color: Style.muted; font-size: Style.font-small; }
+}
+
+export global DetailData {
+    in property <string> identity;
+    in property <[AppOpt]> options;
+    in property <string> options-heading;
+    in property <string> moved-to;
+    in property <bool> disabled;
+    in property <string> skipped;
+    in property <bool> pinned;
+    in property <bool> has-update;
+    in property <bool> installed-known;
+    callback set-option(string, bool, string);
+    callback app-action(string);
+    in property <string> health;
+    in property <string> ignored;
+    in property <[Choice]> overrides;
+    in property <string> hold;
+    in property <string> file;
+    in property <string> checksum;
+    in property <bool> installer;
+    in property <bool> archive;
+    in property <bool> can-hold;
+    in property <string> installer-tip;
+    in property <[VersionItem]> releases;
+    in property <bool> loading;
+    in property <string> release-info;
+    in property <bool> load-more;
+    in property <bool> hidden-pre;
+    in property <string> rollback-installer;
+    in property <string> rollback-settings;
+    in-out property <string> error;
+    in-out property <bool> show-versions;
+    callback action(string, string);
+    callback set-override(string, int);
+}
+
+export struct Detail {
+    visible: bool,
+    name: string,
+    author: string,
+    url: string,
+    platform: string,
+    installed: string,
+    latest: string,
+    released: string,
+    asset: string,
+    changelog: string,
+    can-download: bool,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+}
+
+export struct LinkedRepo {
+    url: string,
+    picked: bool,
+}
+
+export struct CandidateRepo {
+    url: string,
+    metadata: string,
+    description: string,
+    likely-official: bool,
+    tracked: bool,
+}
+
+export struct ProgramRow {
+    key: string,
+    tags: [TagChip],
+    manual: bool,
+    selected: bool,
+    name: string,
+    publisher: string,
+    version: string,
+    searched: bool,
+    tracked: [LinkedRepo],
+    candidates: [CandidateRepo],
+    best-url: string,
+    best-origin: string,
+    can-track-official: bool,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+}
+
+component RowCheckBox inherits CheckBox {
+    in property <bool> selected;
+    checked: selected;
+    // CheckBox assigns to checked when toggled, so sync it on model changes.
+    changed selected => { self.checked = self.selected; }
+}
+
+component ProgramIcon inherits Rectangle {
+    in property <length> size: Style.icon;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> initial;
+    width: size;
+    height: size;
+    border-radius: size / 5;
+    background: has-icon ? transparent : Style.raised;
+    clip: true;
+
+    if has-icon: Image { source: root.icon; width: root.width; height: root.height; image-fit: contain; }
+    if !has-icon: Text {
+        text: root.initial;
+        color: Style.accent-text;
+        font-size: root.size / 2;
+        font-weight: Style.heading-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: root.width;
+        height: root.height;
+    }
+}
+
+component ChipStrip inherits FlexboxLayout {
+    min-width: 0px;
+    vertical-stretch: 0;
+    cross-axis-alignment: center;
+    spacing: Style.gap;
+}
+
+component TagFilterBar inherits ChipStrip {
+    in property <[FilterChip]> chips;
+    spacing: Style.space-xs;
+    callback action(FilterAction, string);
+    Text { text: "Tags"; vertical-alignment: center; color: Style.muted; }
+    for chip in root.chips: Button {
+        text: chip.label; count: chip.count;
+        chip: true; pill: chip.count != ""; mini: true;
+        flat: chip.action == FilterAction.noop;
+        italic: chip.action == FilterAction.untagged;
+        tip: chip.tip;
+        primary: chip.selected;
+        tag-name: chip.action == FilterAction.toggle-tag ? chip.tag : "";
+        enabled: chip.enabled;
+        clicked => { root.action(chip.action, chip.tag); }
+    }
+}
+
+component ShowBar inherits ChipStrip {
+    spacing: Style.space-xs;
+    in property <[FilterChip]> chips;
+    in property <bool> filtered;
+    callback pick(string);
+    callback clear();
+    in property <bool> preview;
+    // Narrow (the details pane is open, or a small window): the chips wrap as
+    // separate pills instead of one segmented row that widens the page.
+    in property <bool> wrap;
+    Text { text: "Show"; vertical-alignment: center; color: Style.muted; }
+    if !root.wrap: Rectangle {
+        background: Style.liquid ? Style.text.transparentize(0.92) : transparent;
+        border-radius: 9px;
+        HorizontalLayout {
+            padding: Style.gap / 4;
+            spacing: Style.gap / 4; // the same in every style
+            for chip[i] in root.chips: Button {
+                text: chip.label; count: chip.count; pill: true; tip: chip.tip; primary: chip.selected;
+                preview: root.preview; segment: true;
+                first-segment: i == 0; last-segment: i == root.chips.length - 1;
+                clicked => { root.pick(chip.tag); }
+            }
+        }
+    }
+    for chip in root.wrap ? root.chips : []: Button {
+        text: chip.label; count: chip.count; pill: true; tip: chip.tip; primary: chip.selected;
+        preview: root.preview;
+        clicked => { root.pick(chip.tag); }
+    }
+    if root.filtered: Button { text: "Clear filters"; tip: "Show everything: clears Show, tag and text filters"; clicked => { root.clear(); } }
+}
+
+component GroupsBar inherits VerticalLayout {
+    in property <[GroupChip]> groups;
+    in property <bool> has-tags;
+    in property <bool> active;
+    callback activate(string);
+    callback save(string) -> bool;
+    callback rename(string, string) -> bool;
+    callback remove(string);
+    private property <bool> saving;
+    private property <string> new-name;
+    private property <string> renaming;
+    private property <string> new-title;
+    spacing: Style.space-xs;
+
+    function save-new() {
+        if root.has-tags && root.save(root.new-name) {
+            root.saving = false;
+        }
+    }
+
+    function save-rename() {
+        if root.rename(root.renaming, root.new-title) { root.renaming = ""; }
+    }
+
+    // Only when there is a group, or a tag filter to save as one.
+    if root.groups.length > 0 || root.has-tags: ChipStrip {
+        Text { text: "Groups"; color: Style.muted; vertical-alignment: center; }
+        ChipStrip {
+            for group in root.groups: HorizontalLayout {
+                spacing: Style.space-xs;
+                if root.renaming == group.name: HorizontalLayout {
+                    spacing: Style.space-xs;
+                    LineEdit {
+                        width: Style.pad * 9;
+                        accessible-label: "Rename " + group.name;
+                        text <=> root.new-title;
+                        accepted => { root.save-rename(); }
+                    }
+                    Button { text: "Save"; clicked => { root.save-rename(); } }
+                    Button { text: "Cancel"; clicked => { root.renaming = ""; } }
+                }
+                if root.renaming != group.name: HorizontalLayout {
+                    spacing: Style.space-xs;
+                    Button { text: "★ " + group.name; pill: true; tip: group.tip; primary: group.active; clicked => { root.activate(group.name); } }
+                    Button {
+                        text: "✎"; mini: true;
+                        accessible-label: "Rename " + group.name; tip: "Rename";
+                        clicked => { root.new-title = group.name; root.renaming = group.name; }
+                    }
+                    Button {
+                        icon: @image-url("icons/close.svg"); icon-size: Style.icon-small; mini: true; danger: true;
+                        accessible-label: "Delete " + group.name; tip: "Delete group";
+                        clicked => { root.remove(group.name); }
+                    }
+                }
+            }
+        }
+        if root.has-tags && !root.saving && !root.active: Button {
+            text: "+ Save filter as group";
+            clicked => { root.new-name = ""; root.saving = true; }
+        }
+    }
+    if root.has-tags && root.saving: HorizontalLayout {
+        spacing: Style.space-xs;
+        LineEdit { placeholder-text: "Group name"; text <=> root.new-name; accepted => { root.save-new(); } }
+        Button { text: "Save"; enabled: root.new-name != ""; clicked => { root.save-new(); } }
+        Button { text: "Cancel"; clicked => { root.saving = false; } }
+    }
+    changed has-tags => { if !root.has-tags { root.saving = false; } }
+}
+
+component RowTags inherits ChipStrip {
+    in property <[TagChip]> tags;
+    in property <string> identity;
+    // + and Guess tags show while the row is hovered, focused or selected
+    // (their space stays, so rows never change height).
+    in property <bool> reveal: true;
+    private property <bool> hover-add;
+    private property <bool> hover-guess;
+    out property <bool> busy: root.editing || root.hover-add || root.hover-guess;
+    callback action(TagAction, string);
+    private property <bool> editing;
+    private property <string> new-tag;
+    changed identity => { root.editing = false; }
+    spacing: Style.space-xs;
+
+    for tag in root.tags: Rectangle {
+        background: Style.color-tags ? Style.tag-fill(tag.name, Style.dark)
+            : Style.standard ? Style.raised : Style.liquid ? Style.text.transparentize(0.91) : transparent;
+        border-radius: Style.liquid ? self.height / 2 : Style.radius-chip;
+        border-width: Style.liquid || Style.color-tags ? 0px : 1px; border-color: Style.material ? Style.border : Style.line;
+        min-height: Style.control-small;
+        Tooltip { Hint { text: tag.guessed ? "guessed" : "added by you"; } }
+        HorizontalLayout {
+            padding-left: Style.gap;
+            spacing: Style.space-xs;
+            Text { text: tag.name; font-italic: tag.guessed; color: Style.color-tags ? Style.tag-color(tag.name, Style.dark) : tag.guessed || Style.liquid ? Style.muted : Style.text; font-size: Style.font-small; vertical-alignment: center; }
+            Button {
+                text: "×"; flat: true; mini: true; chip: true;
+                accessible-label: "Remove tag " + tag.name;
+                tip: "Remove tag"; padding-x: Style.space-xs;
+                clicked => { root.action(TagAction.remove, tag.name); }
+            }
+        }
+    }
+    if !root.editing: Button {
+        text: "+"; mini: true;
+        opacity: root.reveal || root.busy ? 1 : 0;
+        changed hovered => { root.hover-add = self.hovered; }
+        accessible-label: "Add tag"; tip: "Add a tag";
+        clicked => { root.new-tag = ""; root.editing = true; }
+    }
+    if root.editing: ChipStrip {
+        LineEdit {
+            width: Style.pad * 7.5;
+            placeholder-text: "New tag";
+            text <=> root.new-tag;
+            init => { self.focus(); }
+            accepted => {
+                if root.new-tag != "" {
+                    root.action(TagAction.add, root.new-tag);
+                    root.editing = false;
+                }
+            }
+        }
+        Button { text: "Add"; primary: true; enabled: root.new-tag != ""; clicked => { root.action(TagAction.add, root.new-tag); root.editing = false; } }
+        Button { text: "Cancel"; clicked => { root.editing = false; } }
+    }
+    Button {
+        text: "Guess tags"; mini: true;
+        opacity: root.reveal || root.busy ? 1 : 0;
+        changed hovered => { root.hover-guess = self.hovered; }
+        tip: "Guess again from the catalog, the name and (for apps) the repo's GitHub topics; tags you removed stay removed";
+        clicked => { root.action(TagAction.guess, ""); }
+    }
+}
+
+component BulkTags inherits ChipStrip {
+    in property <bool> selected;
+    callback action(TagAction, string);
+    private property <string> tag;
+    Text { text: "Tags"; color: Style.muted; vertical-alignment: center; }
+    LineEdit { width: Style.pad * 10; placeholder-text: "tag"; text <=> root.tag; enabled: root.selected; }
+    Button {
+        text: "Add tag to selected"; mini: true;
+        enabled: root.selected && root.tag != "";
+        clicked => { root.action(TagAction.add, root.tag); }
+    }
+    Button {
+        text: "Remove tag from selected"; mini: true; danger: true;
+        enabled: root.selected && root.tag != "";
+        clicked => { root.action(TagAction.remove, root.tag); }
+    }
+    Button {
+        text: "Guess tags for selected"; mini: true;
+        tip: "Guess again from the catalog and GitHub topics (one GitHub call per app); tags you removed stay removed";
+        enabled: root.selected;
+        clicked => { root.action(TagAction.guess, ""); }
+    }
+}
+
+export struct SectionItem { key: string, name: string, group: string, icon: image, count: int }
+export struct StyleItem { key: string, name: string, note: string }
+export struct ThemeItem { key: string, name: string, note: string, swatches: [color] }
+export struct AccentItem { value: string, paint: color, mark: color }
+export struct TokenItem { key: string, name: string, note: string, set: bool, testable: bool }
+export struct HealthItem { key: int, name: string, notes: string, icon: image, initial: string, ignored: bool }
+export global SettingsData {
+    in property <[SectionItem]> sections;
+    in property <int> section;
+    in property <bool> collapsed;
+    in property <image> collapse-icon;
+    in property <image> expand-icon;
+    in property <[Choice]> checks;
+    in property <[Choice]> update-prefs;
+    in property <[Choice]> check-prefs;
+    in property <[Choice]> notify-prefs;
+    in property <[Choice]> source-prefs;
+    in property <[Choice]> list-prefs;
+    callback pref(string, int);
+    in property <[LogLine]> log;
+    in-out property <bool> log-errors-only;
+    in-out property <string> records-note;
+    // "export", "export-obtainium", "import", "show-log", "clear-log": returns a note.
+    callback records(string, string) -> string;
+    in property <[HealthItem]> flagged;
+    in property <[HealthItem]> ignored;
+    in property <string> health-intro;
+    in property <bool> pre;
+    in property <bool> tray;
+    in property <string> tray-heading;
+    in property <string> tray-label;
+    in property <string> help-prereleases;
+    in property <string> help-tray;
+    in property <string> help-compact;
+    in property <string> tray-note;
+    in property <bool> compact;
+    in property <string> style-key;
+    in property <string> style-heading;
+    in property <string> style-note;
+    in property <[StyleItem]> styles;
+    in property <string> color-mode;
+    in property <string> color-heading;
+    in property <string> color-use-heading;
+    in property <[StyleItem]> colors;
+    in property <[Choice]> color-elements;
+    in property <string> theme;
+    in property <[ThemeItem]> themes;
+    in property <[AccentItem]> accents;
+    in property <string> accent;
+    in property <int> red;
+    in property <int> green;
+    in property <int> blue;
+    in property <bool> custom-accent;
+    in property <[TokenItem]> tokens;
+    in property <string> sources-intro;
+    in property <string> secrets-error;
+    in property <string> proxy;
+    in property <string> proxy-note;
+    in property <string> about;
+    in property <string> about-note;
+    in property <string> build;
+    in property <string> licence;
+    in-out property <[string]> token-messages;
+    in-out property <bool> testing;
+    in-out property <string> proxy-message;
+    pure callback category-matches(string, string) -> bool;
+    callback category-target(string, int, int, bool) -> int;
+    callback choose-section(int);
+    callback collapse();
+    callback toggle(string, bool);
+    callback health-setting(string, int);
+    callback health-action(int, string);
+    callback appearance(string, string);
+    callback color-preset(string);
+    callback color-toggle(string, bool);
+    callback pick-accent(int, int, int);
+    callback token(string, string, string) -> bool;
+    callback save-proxy(string);
+}
+
+component TokenForm inherits VerticalLayout {
+    in property <TokenItem> source;
+    in property <string> message;
+    private property <bool> showing;
+    private property <string> draft;
+    spacing: Style.space-xs;
+    function save() {
+        if root.draft != "" && SettingsData.token(root.source.key, "save", root.draft) {
+            root.draft = ""; root.showing = false;
+        }
+    }
+    HorizontalBox {
+        alignment: start;
+        cross-axis-alignment: center;
+        SourceTitle { text: root.source.name; }
+        Badge { text: root.source.set ? "set" : "not set"; warning: !root.source.set; }
+    }
+    HorizontalBox {
+        LineEdit {
+            text <=> root.draft;
+            input-type: root.showing ? InputType.text : InputType.password;
+            placeholder-text: root.source.set ? "Saved. Type a new one to replace it" : "Paste a token";
+            accepted => { root.save(); }
+        }
+        Button { text: root.showing ? "Hide" : "Show"; tip: root.showing ? "Hide what you typed" : "Show what you typed"; clicked => { root.showing = !root.showing; } }
+        Button { text: "Save"; primary: true; enabled: root.draft != ""; clicked => { root.save(); } }
+        if root.source.testable: Button {
+            text: SettingsData.testing ? "Testing…" : "Test"; enabled: !SettingsData.testing;
+            tip: "Ask GitHub how many requests are left with this token (the typed one, or the saved one)";
+            clicked => { SettingsData.token(root.source.key, "test", root.draft); }
+        }
+        Button { text: "Remove"; danger: true; enabled: root.source.set; clicked => { SettingsData.token(root.source.key, "remove", ""); } }
+    }
+    SourceNote {
+        text: @markdown("\{root.source.note} [How to create one](help)");
+        link-clicked(_) => { SettingsData.token(root.source.key, "help", ""); }
+    }
+    if root.message != "": Copy { text: root.message; }
+}
+
+component HealthCard inherits Panel {
+    in property <HealthItem> app;
+    HorizontalBox {
+        ProgramIcon { icon: root.app.icon; has-icon: root.app.icon.width > 0; initial: root.app.initial; }
+        VerticalBox {
+            Heading { text: root.app.name; font-size: Style.font; }
+            Copy { text: root.app.notes; color: Style.muted; }
+        }
+        if root.app.ignored: Button { text: "Restore"; clicked => { SettingsData.health-action(root.app.key, "restore"); } }
+        if !root.app.ignored: VerticalLayout {
+            alignment: center; spacing: Style.gap;
+            Button { text: "Details"; clicked => { SettingsData.health-action(root.app.key, "details"); } }
+            Button { text: "Ignore for this version"; tip: "Hide these warnings until the latest version changes"; clicked => { SettingsData.health-action(root.app.key, "version"); } }
+            Button { text: "Ignore permanently"; danger: true; clicked => { SettingsData.health-action(root.app.key, "always"); } }
+        }
+    }
+}
+
+component ControlsPreview inherits CardSurface {
+    background: Style.raised;
+    border-width: 1px; border-color: Style.line;
+    VerticalLayout {
+        padding: Style.pad; spacing: Style.gap;
+        SettingHeading { text: "Preview"; }
+        ChipStrip {
+            Button { text: "Primary"; primary: true; preview: true; }
+            Button { text: "Secondary"; preview: true; }
+            Button { text: "Remove"; danger: true; preview: true; }
+            Button { text: "Small"; mini: true; preview: true; }
+            Button { text: "Disabled"; enabled: false; preview: true; }
+        }
+        ChipStrip {
+            SwitchToggle { text: "On"; checked: true; preview: true; }
+            SwitchToggle { text: "Off"; preview: true; }
+            CheckBox { text: "Selected"; checked: true; preview: true; }
+            CheckBox { text: "Not selected"; preview: true; }
+            SelectBox { label: "Dropdown"; model: ["Dropdown", "Second"]; preview: true; }
+        }
+        HorizontalBox {
+            LineEdit { placeholder-text: "Text field"; preview: true; }
+            LineEdit { placeholder-text: "Search"; search: true; preview: true; }
+        }
+        ChipStrip {
+            for tag in ["games", "media", "utilities"]: Button {
+                text: tag; tag-name: tag; pill: true; preview: true;
+            }
+            Badge { text: "update"; }
+            Badge { text: "up to date"; success: true; }
+            Badge { text: "check failed"; warning: true; }
+            for key[i] in ["updates", "health", "appearance"]: Image {
+                source: Style.preview-icons[i]; width: Style.icon; height: self.width;
+                colorize: Style.color-icons ? Style.category-color(key, Style.dark) : Style.muted;
+            }
+        }
+        ShowBar {
+            preview: true;
+            chips: [
+                { label: "All", count: "3", selected: true },
+                { label: "Updates", count: "1" },
+                { label: "Held", count: "0" },
+            ];
+        }
+    }
+}
+
+component SettingsPane inherits HorizontalLayout {
+    in property <bool> narrow;
+    private property <bool> icons-only: narrow || SettingsData.collapsed;
+    private property <bool> can-collapse: !narrow;
+    private property <string> category-query;
+    private property <string> proxy-draft: SettingsData.proxy;
+    private property <bool> picking-accent;
+    private property <string> accent-draft;
+    private property <float> red;
+    private property <float> green;
+    private property <float> blue;
+    private property <int> nav-target: -1;
+    private property <int> nav-request;
+    function focus-category(from: int, step: int) {
+        root.nav-target = SettingsData.category-target(root.icons-only ? "" : root.category-query, from, step, root.can-collapse);
+        root.nav-request += 1;
+    }
+    Rectangle {
+        width: root.icons-only ? Style.pane-collapsed : Style.pane;
+        background: Style.liquid || Style.redmond ? Style.chrome : transparent;
+        VerticalLayout {
+            padding: Style.gap;
+            spacing: Style.gap;
+            if !root.icons-only: LineEdit {
+                placeholder-text: "Search settings";
+                text <=> root.category-query;
+                accessible-label: "Search settings categories";
+                search: true;
+                styled-height: Style.control-small;
+            }
+            settings-links := ScrollView {
+                horizontal-scrollbar-policy: always-off;
+                content-height: categories.preferred-height;
+                categories := VerticalLayout {
+                    width: settings-links.visible-width;
+                    height: self.preferred-height;
+                    alignment: start;
+                    for item[i] in SettingsData.sections: VerticalLayout {
+                        if SettingsData.category-matches(item.name, root.icons-only ? "" : root.category-query): VerticalLayout {
+                            if !root.icons-only &&
+                                (item.group != "" || (i == 1 && !SettingsData.category-matches("Updates", root.category-query))): Rectangle {
+                                height: Style.control-small;
+                                Text {
+                                    text: item.group == "" ? "Updates" : item.group;
+                                    color: Style.muted; font-size: Style.font-small; font-weight: 600;
+                                    x: Style.gap; width: parent.width - self.x; vertical-alignment: center;
+                                }
+                            }
+                            Button {
+                                private property <int> focus-request: root.nav-request;
+                                changed focus-request => { if root.nav-target == i { self.focus(); } }
+                                text: root.icons-only ? "" : item.name;
+                                icon: item.icon; category-id: item.key; badge: item.count; pane-active: SettingsData.section == i;
+                                accessible-label: item.count > 0 ? item.name + ", " + item.count + " flagged" : item.name;
+                                tip: root.icons-only ? item.name : "";
+                                flat: true; fill: true; navigation: true;
+                                icon-size: Style.icon;
+                                padding-x: Style.gap; center-content: root.icons-only;
+                                clicked => { SettingsData.choose-section(i); }
+                                navigate(step) => { root.focus-category(i, step); }
+                            }
+                        }
+                    }
+
+                }
+            }
+            Button {
+                private property <int> focus-request: root.nav-request;
+                changed focus-request => { if root.nav-target == SettingsData.sections.length { self.focus(); } }
+                icon: root.icons-only ? SettingsData.expand-icon : SettingsData.collapse-icon;
+                icon-size: Style.icon;
+                padding-x: Style.gap; center-content: root.icons-only;
+                flat: true; fill: true; navigation: true;
+                text: root.icons-only ? "" : "Icons only";
+                accessible-label: root.icons-only ? "Show category names" : "Show icons only";
+                accessible-expanded: !root.icons-only;
+                enabled: root.can-collapse;
+                tip: root.narrow ? "The window is too narrow for names" : root.icons-only ? "Show names" : "Icons only";
+                clicked => { root.category-query = ""; SettingsData.collapse(); }
+                navigate(step) => { root.focus-category(SettingsData.sections.length, step); }
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        background: Style.glass ? Style.bg.transparentize(0.08) : transparent;
+        ScrollView {
+            horizontal-scrollbar-policy: as-needed;
+            content-width: max(self.visible-width, content.min-width);
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                width: min(parent.width, max(Style.pane * 3.2, self.min-width));
+                height: self.preferred-height;
+                padding: Style.pad;
+                padding-top: 0px;
+                spacing: Style.gap; alignment: start;
+                // The page title: 28 semibold with 24 below it (the layout's gap plus this padding).
+                VerticalLayout {
+                    padding-bottom: Style.section-gap - Style.gap;
+                    Text {
+                        text: SettingsData.sections.length > 0 ? SettingsData.sections[SettingsData.section].name : "";
+                        color: Style.text; font-size: Style.font-page-title;
+                        font-weight: 600;
+                    }
+                }
+                if SettingsData.section == 0: VerticalBox {
+                    SettingHeading { text: "Versions"; }
+                    SettingGroup {
+                        SettingToggle {
+                            text: "Show pre-releases (betas, release candidates) in version lists";
+                            help: SettingsData.help-prereleases;
+                            checked: SettingsData.pre;
+                            toggled => { SettingsData.toggle("show_prereleases", self.checked); }
+                        }
+                        for c in SettingsData.update-prefs: VerticalLayout {
+                            SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: "Checking"; min-height: Style.section-gap; vertical-alignment: bottom; }
+                    SettingGroup {
+                        for c[i] in SettingsData.check-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: "Notifications"; min-height: Style.section-gap; vertical-alignment: bottom; }
+                    SettingGroup {
+                        for c[i] in SettingsData.notify-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: SettingsData.tray-heading; min-height: Style.section-gap; vertical-alignment: bottom; }
+                    SettingGroup {
+                        SettingToggle {
+                            text: SettingsData.tray-label;
+                            help: SettingsData.help-tray;
+                            checked: SettingsData.tray;
+                            toggled => { SettingsData.toggle("close_to_tray", self.checked); }
+                        }
+                    }
+                    Copy { text: SettingsData.tray-note; color: Style.muted; }
+                }
+                if SettingsData.section == 1: VerticalBox {
+                    Copy { text: SettingsData.health-intro; color: Style.muted; }
+                    SettingHeading { text: "Health checks"; }
+                    SettingGroup {
+                        for c[i] in SettingsData.checks: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.health-setting(c.key, index); } }
+                        }
+                    }
+                    if SettingsData.flagged.length == 0 && SettingsData.ignored.length == 0: Copy { text: "No update health issues detected."; color: Style.muted; }
+                    if SettingsData.flagged.length > 0: HorizontalBox {
+                        Heading { text: "Detected apps (" + SettingsData.flagged.length + ")"; }
+                        Button { text: "Ignore all for this version"; tip: "Hide these warnings until each app's latest version changes"; clicked => { SettingsData.health-action(-1, "version"); } }
+                    }
+                    for app in SettingsData.flagged: HealthCard { app: app; }
+                    if SettingsData.ignored.length > 0: Heading { text: "Ignored apps (" + SettingsData.ignored.length + ")"; }
+                    for app in SettingsData.ignored: HealthCard { app: app; }
+                }
+                if SettingsData.section == 2: VerticalBox {
+                    Copy { text: SettingsData.sources-intro; color: Style.muted; }
+                    SettingGroup {
+                        for c[i] in SettingsData.source-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    if SettingsData.secrets-error != "": Copy { text: SettingsData.secrets-error; color: Style.danger; }
+                    for source[i] in SettingsData.tokens: SettingGroup {
+                        VerticalLayout {
+                            padding: Style.pad;
+                            TokenForm {
+                                source: source; message: SettingsData.token-messages.length > i ? SettingsData.token-messages[i] : "";
+                            }
+                        }
+                    }
+                    SettingGroup {
+                        VerticalLayout {
+                            padding: Style.pad;
+                            spacing: Style.space-xs;
+                            SourceTitle { text: "GitHub request proxy"; }
+                            HorizontalBox {
+                                LineEdit { text <=> root.proxy-draft; placeholder-text: "gh-proxy.com (leave empty for none)"; accepted => { SettingsData.save-proxy(root.proxy-draft); } }
+                                Button { text: "Save"; primary: true; clicked => { SettingsData.save-proxy(root.proxy-draft); } }
+                            }
+                            SourceNote { text: @markdown("\{SettingsData.proxy-note}"); }
+                            if SettingsData.proxy-message != "": Copy { text: SettingsData.proxy-message; }
+                        }
+                    }
+                }
+                if SettingsData.section == 3: appearance := VerticalBox {
+                    SettingHeading { text: "App list"; }
+                    SettingGroup {
+                        for c[i] in SettingsData.list-prefs: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                        }
+                    }
+                    SettingHeading { text: SettingsData.style-heading; }
+                    ChipStrip {
+                        for option in SettingsData.styles: CardSurface {
+                            width: Style.pane * 0.72; height: Style.control-height + Style.row;
+                            border-radius: Style.radius-card;
+                            background: Style.standard ? Style.btn : Style.material && pick-style.marked ? Style.btn : Style.raised;
+                            VerticalLayout {
+                                padding: Style.gap; spacing: Style.space-xs; alignment: start;
+                                Text { text: option.name; font-weight: Style.heading-weight; color: Style.text; }
+                                Copy { text: option.note; color: Style.muted; font-size: Style.font-small; }
+                            }
+                            pick-style := Button {
+                                choice-card: true; flat: true; fill: true;
+                                marked: SettingsData.style-key == option.key;
+                                width: parent.width; height: parent.height;
+                                accessible-label: option.name;
+                                accessible-description: option.note;
+                                clicked => { SettingsData.appearance("style", option.key); }
+                            }
+                        }
+                    }
+                    Copy { text: SettingsData.style-note; color: Style.muted; }
+                    SettingHeading { text: SettingsData.color-heading; }
+                    ChipStrip {
+                        for option in SettingsData.colors: CardSurface {
+                            width: Style.pane * 0.72; height: Style.control-height + Style.row;
+                            background: Style.standard || (Style.material && pick-color.marked) ? Style.btn : Style.raised;
+                            VerticalLayout {
+                                padding: Style.gap; spacing: Style.space-xs; alignment: start;
+                                Text { text: option.name; font-weight: Style.heading-weight; color: Style.text; }
+                                Copy { text: option.note; color: Style.muted; font-size: Style.font-small; }
+                            }
+                            pick-color := Button {
+                                choice-card: true; flat: true; fill: true;
+                                marked: SettingsData.color-mode == option.key;
+                                width: parent.width; height: parent.height;
+                                accessible-label: option.name;
+                                accessible-description: option.note;
+                                clicked => { SettingsData.color-preset(option.key); }
+                            }
+                        }
+                    }
+                    SettingHeading { text: SettingsData.color-use-heading; }
+                    Copy { text: SettingsData.color-mode == "custom" ? "Each switch is saved as you change it." : "Pick Custom to choose each one."; color: Style.muted; font-size: Style.font-small; }
+                    SettingGroup {
+                        for item[i] in SettingsData.color-elements: VerticalLayout {
+                            if i > 0: SettingDivider {}
+                            SettingToggle {
+                                text: item.label; note: item.note; enabled: item.enabled; checked: item.checked;
+                                toggled => { SettingsData.color-toggle(item.key, self.checked); }
+                            }
+                        }
+                    }
+                    ControlsPreview {}
+                    SettingHeading { text: "Theme"; }
+                    ChipStrip {
+                        for theme in SettingsData.themes: CardSurface {
+                            width: Style.pane * 0.72; height: Style.row * 2;
+                            border-radius: Style.radius-card;
+                            background: Style.standard ? Style.btn : Style.material && pick-theme.marked ? Style.btn : Style.raised;
+                            VerticalLayout {
+                                padding: Style.gap; spacing: Style.space-xs; alignment: start;
+                                Rectangle {
+                                    height: Style.control-height; border-radius: Style.radius-card / 2; clip: true;
+                                    HorizontalLayout {
+                                        for swatch in theme.swatches: Rectangle { background: swatch; horizontal-stretch: 1; }
+                                    }
+                                }
+                                Text { text: theme.name; font-weight: Style.heading-weight; color: Style.text; }
+                                if theme.note != "": Copy { text: theme.note; color: Style.muted; font-size: Style.font-small; }
+                            }
+                            pick-theme := Button {
+                                choice-card: true; flat: true; fill: true; marked: SettingsData.theme == theme.key;
+                                width: parent.width; height: parent.height;
+                                accessible-label: theme.name;
+                                clicked => { SettingsData.appearance("theme", theme.key); }
+                            }
+                        }
+                    }
+                    SettingHeading { text: "Accent color"; }
+                    ChipStrip {
+                        for accent in SettingsData.accents: Button {
+                            swatch: accent.paint; fill: true;
+                            width: Style.swatch; height: Style.swatch;
+                            accent-dot: true; swatch-mark: accent.mark;
+                            tip: accent.value; accessible-label: "Accent " + accent.value;
+                            marked: SettingsData.accent == accent.value;
+                            clicked => { SettingsData.appearance("accent", accent.value); }
+                        }
+                        Button {
+                            accessible-label: "Pick any color"; tip: "Pick any color";
+                            text: "Pick color";
+                            clicked => {
+                                root.accent-draft = SettingsData.accent;
+                                root.red = SettingsData.red; root.green = SettingsData.green; root.blue = SettingsData.blue;
+                                root.picking-accent = !root.picking-accent;
+                            }
+                        }
+                        Button { text: "Reset to the theme's color"; enabled: SettingsData.custom-accent; clicked => { SettingsData.appearance("accent", ""); } }
+                    }
+                    if root.picking-accent: Panel {
+                        Rectangle { height: Style.control-small; border-radius: Style.standard ? 4px : Style.radius / 2; background: rgb(root.red, root.green, root.blue); }
+                        HorizontalBox {
+                            Text { text: "Red"; width: Style.indicator-width; color: Style.text; }
+                            Slider { accessible-label: "Red"; maximum: 255; step: 1; value <=> root.red; }
+                        }
+                        HorizontalBox {
+                            Text { text: "Green"; width: Style.indicator-width; color: Style.text; }
+                            Slider { accessible-label: "Green"; maximum: 255; step: 1; value <=> root.green; }
+                        }
+                        HorizontalBox {
+                            Text { text: "Blue"; width: Style.indicator-width; color: Style.text; }
+                            Slider { accessible-label: "Blue"; maximum: 255; step: 1; value <=> root.blue; }
+                        }
+                        HorizontalBox {
+                            Button { text: "Apply color"; primary: true; clicked => { SettingsData.pick-accent(root.red, root.green, root.blue); root.picking-accent = false; } }
+                            LineEdit { text <=> root.accent-draft; placeholder-text: "#RRGGBB"; accepted => { SettingsData.appearance("accent", root.accent-draft); } }
+                            Button { text: "Apply hex"; clicked => { SettingsData.appearance("accent", root.accent-draft); } }
+                            Button { text: "Cancel"; clicked => { root.picking-accent = false; } }
+                        }
+                    }
+                    Copy { text: "Text on accent-colored buttons switches between black and white, whichever is easier to read."; color: Style.muted; }
+                    SettingHeading { text: "Layout"; }
+                    SettingGroup {
+                        Preference {
+                            choice: { label: "Compact: smaller spacing and icons, more rows on screen", checked: SettingsData.compact, help: SettingsData.help-compact };
+                            changed-value(value) => { SettingsData.toggle("compact", value != 0); }
+                        }
+                    }
+                }
+                if SettingsData.section == 4: SettingGroup {
+                    VerticalBox {
+                        padding: Style.pad;
+                        Copy { text: SettingsData.about; }
+                        Copy { text: SettingsData.about-note; color: Style.muted; }
+                        Copy { text: SettingsData.build; font-family: "monospace"; }
+                        Copy { text: SettingsData.licence; color: Style.muted; }
+                    }
+                }
+                if SettingsData.section == 4: SettingHeading { text: "Export and import"; }
+                if SettingsData.section == 4: SettingGroup {
+                    VerticalBox {
+                        padding: Style.pad;
+                        Copy { text: "An export holds your apps, tags, groups, Misc items and settings; tokens are never in it. Import adds the apps you don't track yet. Obtainium's format is for Discoverium or Obtainium on Android."; color: Style.muted; font-size: Style.font-small; }
+                        ChipStrip {
+                            Button { text: "Export…"; clicked => { SettingsData.records-note = SettingsData.records("export", ""); } }
+                            Button { text: "Export for Obtainium…"; clicked => { SettingsData.records-note = SettingsData.records("export-obtainium", ""); } }
+                            Button { text: "Import…"; clicked => { SettingsData.records-note = SettingsData.records("import", ""); } }
+                        }
+                        if SettingsData.records-note != "": Copy { text: SettingsData.records-note; color: Style.muted; }
+                    }
+                }
+                if SettingsData.section == 4: SettingHeading { text: "Activity log"; }
+                if SettingsData.section == 4: SettingGroup {
+                    VerticalBox {
+                        padding: Style.pad;
+                        ChipStrip {
+                            Button { text: "Show the log file"; mini: true; clicked => { SettingsData.records-note = SettingsData.records("show-log", ""); } }
+                            Button { text: "Clear"; mini: true; enabled: SettingsData.log.length > 0; clicked => { SettingsData.records-note = SettingsData.records("clear-log", ""); } }
+                            CheckBox { text: "Errors only"; checked <=> SettingsData.log-errors-only; toggled => { SettingsData.records-note = SettingsData.records("refresh-log", ""); } }
+                        }
+                        if SettingsData.log.length == 0: Copy { text: "Nothing logged yet."; color: Style.muted; }
+                        for line in SettingsData.log: Copy { text: line.text; color: line.error ? Style.danger : Style.body-ink; font-size: Style.font-small; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component RailItem inherits Rectangle {
+    in property <string> label;
+    in property <string> category-id;
+    in property <image> icon;
+    in property <bool> active;
+    callback clicked();
+    height: Style.indicator-height + Style.font-small + Style.gap;
+    VerticalLayout {
+        alignment: center;
+        spacing: Style.space-xs;
+        // Centered in the rail in every style (a fixed-width child of a
+        // vertical layout would sit at one side).
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                height: Style.indicator-height; width: Style.indicator-width;
+                border-radius: Style.material ? self.height / 2 : Style.nav-radius;
+                background: root.active ? Style.nav-fill : nav.hovered ? Style.text.transparentize(0.92) : transparent;
+                border-width: nav.focused ? 2px : 0px;
+                border-color: Style.focus;
+                if root.active && Style.redmond: Rectangle {
+                    x: 0px; width: Style.gap / 3; height: Style.icon-small; border-radius: 1.5px; background: Style.accent;
+                }
+                Image {
+                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                    width: Style.icon; height: Style.icon;
+                    source: root.icon;
+                    colorize: Style.color-icons ? Style.category-color(root.category-id, Style.dark) : Style.muted;
+                }
+            }
+        }
+        Text {
+            text: root.label; horizontal-alignment: center;
+            color: root.active ? Style.text : Style.muted;
+            font-size: Style.font-small; font-weight: 600;
+        }
+    }
+    nav := Button {
+        width: parent.width; height: parent.height; fill: true; flat: true; custom-layer: true;
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ListCard inherits Rectangle {
+    min-height: Style.row * 2;
+    background: Style.form-fill;
+    border-radius: Style.radius-card;
+    border-width: Style.redmond ? 1px : 0px;
+    border-color: Style.line;
+    clip: true;
+    VerticalLayout {
+        spacing: 0px;
+        @children
+    }
+}
+
+component ColumnLabel inherits Text {
+    in property <string> label;
+    text: label;
+    font-size: Style.font-small;
+
+}
+
+component ListDivider inherits Rectangle {
+    height: 1px;
+    Rectangle {
+        x: 0px;
+        width: parent.width - self.x;
+        background: Style.line;
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Discoverium (Slint)";
+    min-width: 520px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    background: Style.glass ? transparent : Style.bg;
+    default-font-size: Style.font;
+
+    in property <string> font-family;
+    default-font-family: root.font-family;
+    private property <bool> dark: Style.dark;
+    changed dark => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    in property <[AppRow]> apps;
+    in property <[EntryRow]> results;
+    in property <[ProgramRow]> programs;
+    in property <Detail> detail;
+    in property <string> status;
+    in property <bool> busy;
+    in-out property <int> platform-index;
+    in-out property <string> query;
+    in-out property <string> add-url;
+    /// Override source for an added URL: 0 = from the URL.
+    in-out property <int> add-source;
+    in property <[string]> add-sources;
+    // The Source picker shows only for a URL no source claims by host.
+    pure callback needs-source(string) -> bool;
+    in-out property <bool> view-open;
+    in-out property <bool> bulk-more;
+    in-out property <string> installed-query;
+    in property <string> find-all-label: "Find repos for all";
+    in property <bool> finding;
+    in property <int> apps-selected;
+    in property <int> updates-selected;
+    in property <int> results-selected;
+    in property <int> programs-selected;
+    in property <[GroupChip]> groups;
+    in property <[FilterChip]> library-tags;
+    in property <[FilterChip]> search-tags;
+    in property <bool> library-has-tags;
+    in property <bool> group-active;
+    in-out property <bool> manual-open;
+    in-out property <string> manual-key;
+    in-out property <string> manual-name;
+    in-out property <string> manual-version;
+    in-out property <string> manual-publisher;
+    in-out property <string> manual-path;
+    private property <int> add-focus-request;
+    private property <bool> confirm-remove;
+    changed apps-selected => {
+        if root.apps-selected == 0 { root.confirm-remove = false; }
+    }
+    private property <string> candidates-for;
+    private property <string> other-repo-for;
+    private property <string> other-repo-url;
+    private property <length> program-width: Style.pad * 12;
+    private property <length> version-width: Style.pad * 5.5;
+    private property <length> actions-width: Style.pad * 13;
+    // Beside the details pane (or in a small window) the row's buttons fold into one ⋯ button.
+    private property <bool> list-tight: pages-scroll.visible-width < Style.pad * 50;
+    private property <length> app-actions-width: root.list-tight ? Style.control-height : root.narrow ? Style.pad * 9 : Style.pad * 15.5;
+
+    in-out property <int> page;
+    in-out property <bool> include-all;
+    in property <int> app-count;
+    in property <int> result-count;
+    in property <[FilterChip]> installed-tags;
+    in property <[FilterChip]> apps-show;
+    in property <[FilterChip]> installed-show;
+    in property <[FilterChip]> search-show;
+    in property <bool> apps-filtered;
+    in property <bool> search-filtered;
+    in property <bool> installed-filtered;
+    in property <string> apps-selection;
+    in property <string> search-selection;
+    in property <string> installed-selection;
+    callback pick-show(string, string);
+    callback clear-filters(string);
+    in property <length> narrow-width;
+    private property <bool> narrow;
+    changed width => { root.narrow = root.width < root.narrow-width; }
+    changed narrow-width => { root.narrow = root.width < root.narrow-width; }
+    private property <bool> detail-overrides;
+    property <bool> misc-adding;
+    property <string> misc-error;
+    property <int> misc-open: -1;
+    in-out property <bool> detail-options;
+    private property <string> rollback;
+    private property <string> release-notes;
+    private property <string> detail-id: DetailData.identity;
+    changed detail-id => { root.detail-overrides = false; root.detail-options = false; root.rollback = ""; root.release-notes = ""; }
+    function toggle-detail-overrides() { root.detail-overrides = !root.detail-overrides; }
+    callback versions(int);
+    callback go-health();
+    callback check-all();
+    callback check(int);
+    callback download(int);
+    callback remove(int);
+    callback select(int);
+    callback close-detail();
+    callback add-entry(int);
+    callback add-url-clicked();
+    callback search-changed();
+    callback backend-changed();
+    callback set-app-selected(int, bool);
+    callback select-apps(AppSelection);
+    callback act-on-apps(AppAction);
+    callback set-result-selected(int, bool);
+    callback select-results(bool);
+    callback add-selected();
+    callback set-program-selected(string, bool);
+    callback select-programs(ProgramSelection);
+    callback act-on-programs(ProgramAction);
+    callback installed-filter-changed();
+    callback rescan();
+    callback find-all();
+    callback find-repo(string);
+    callback link-repo(string, string) -> bool;
+    callback remove-repo(string);
+    callback filter-tags(string, FilterAction, string);
+    callback activate-group(string);
+    callback save-group(string) -> bool;
+    callback rename-group(string, string) -> bool;
+    callback delete-group(string);
+    callback tag-app(int, TagAction, string);
+    callback tag-program(string, TagAction, string);
+    callback tag-selected(bool, TagAction, string);
+    callback open-manual(string);
+    callback pick-manual-path(bool);
+    callback save-manual();
+    callback remove-manual(string);
+
+    function open-settings() {
+        if root.page != 3 { SettingsData.choose-section(0); }
+        root.page = 3;
+    }
+
+    function track-repo(key: string, url: string) {
+        if root.link-repo(key, url) {
+            root.other-repo-for = "";
+            root.other-repo-url = "";
+        }
+    }
+
+    VerticalLayout {
+      HorizontalLayout {
+      vertical-stretch: 1;
+      Rectangle {
+        width: Style.rail;
+        background: Style.chrome;
+        if Style.color-header: Rectangle {
+            y: 0px; height: Style.bar;
+            background: Style.accent.mix(Style.surface, 0.18);
+        }
+        VerticalLayout {
+            padding-top: Style.pad; padding-bottom: Style.pad; spacing: Style.pad;
+            for label[i] in ["Apps", "Search", "Installed"]: RailItem {
+                label: label; category-id: ["apps", "search", "installed"][i]; icon: Style.nav-icons[i]; active: root.page == i;
+                clicked => { root.page = i; }
+            }
+            RailItem {
+                label: "Misc"; category-id: "misc"; icon: Style.nav-icons[4]; active: root.page == 4;
+                clicked => { root.page = 4; }
+            }
+            Rectangle { vertical-stretch: 1; }
+            RailItem {
+                label: "Settings"; category-id: "settings"; icon: Style.nav-icons[3]; active: root.page == 3;
+                clicked => { root.open-settings(); }
+            }
+        }
+      }
+      VerticalLayout {
+        horizontal-stretch: 1;
+        Rectangle {
+            height: Style.bar;
+            background: Style.color-header ? Style.accent.mix(Style.bg, 0.18)
+                : Style.glass ? Style.bg.transparentize(0.15) : Style.bg;
+            Text {
+                x: Style.pad; width: parent.width - 2 * Style.pad; height: parent.height;
+                text: "Discoverium"; font-size: Style.font-page; font-weight: 600;
+                color: Style.text; vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: Style.glass && root.page != 3 ? Style.bg.transparentize(0.08) : transparent;
+            HorizontalLayout {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                padding-left: root.page == 3 ? 0px : Style.pad;
+                padding-right: self.padding-left;
+                padding-bottom: root.page == 3 ? 0px : Style.pad;
+                spacing: Style.gap;
+                Rectangle {
+                  horizontal-stretch: 1;
+                  pages-scroll := ScrollView {
+                    y: 0px;
+                    height: max(0px, parent.height - (root.page == 0 ? Style.row + Style.gap : 0px));
+                    horizontal-scrollbar-policy: root.page == 3 ? always-off : as-needed;
+                    vertical-scrollbar-policy: root.page == 3 ? always-off : as-needed;
+                    content-width: root.page == 3 ? self.visible-width
+                        : max(self.visible-width, pages.min-width);
+                    content-height: pages.height + (self.content-width > self.visible-width ? Style.icon-small : 0px);
+                    pages := VerticalLayout {
+                    width: pages-scroll.content-width;
+                    height: root.page == 3 ? pages-scroll.visible-height
+                        : max(pages.min-height, pages-scroll.visible-height -
+                            (pages-scroll.content-width > pages-scroll.visible-width ? Style.icon-small : 0px));
+                    if root.page == 0: VerticalLayout {
+                            VerticalBox {
+                                HorizontalBox {
+                                    Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Check all"; clicked => { root.check-all(); } }
+                                    LineEdit {
+                                        private property <int> focus-request: root.add-focus-request;
+                                        changed focus-request => { self.focus(); }
+                                        placeholder-text: "A project, download page or file URL";
+                                        text <=> root.add-url; accepted => { root.add-url-clicked(); }
+                                    }
+                                    if root.add-source != 0 || root.needs-source(root.add-url): SelectBox {
+                                        label: "Source"; model: root.add-sources; current-index <=> root.add-source;
+                                        horizontal-stretch: 0; width: Style.control-height * 6;
+                                    }
+                                    Button { text: "Add"; primary: Style.material; clicked => { root.add-url-clicked(); } }
+                                    Button { text: "View"; primary: root.view-open && Style.material; tip: "Order, direction and grouping of the list"; clicked => { root.view-open = !root.view-open; } }
+                                }
+                                if root.view-open: SettingGroup {
+                                    for c[i] in SettingsData.list-prefs: VerticalLayout {
+                                        if i > 0: SettingDivider {}
+                                        Preference { choice: c; changed-value(index) => { SettingsData.pref(c.key, index); } }
+                                    }
+                                }
+                                GroupsBar {
+                                    groups: root.groups;
+                                    has-tags: root.library-has-tags; active: root.group-active;
+                                    activate(name) => { root.activate-group(name); }
+                                    save(name) => { return root.save-group(name); }
+                                    rename(old, name) => { return root.rename-group(old, name); }
+                                    remove(name) => { root.delete-group(name); }
+                                }
+                                // Show first, then Tags (the same order as Tauri).
+                                ShowBar {
+                                    wrap: root.list-tight;
+                                    chips: root.apps-show; filtered: root.apps-filtered;
+                                    pick(key) => { root.pick-show("apps", key); }
+                                    clear => { root.clear-filters("apps"); }
+                                }
+                                TagFilterBar {
+                                    chips: root.library-tags;
+                                    action(action, tag) => { root.filter-tags("apps", action, tag); }
+                                }
+                                if root.confirm-remove: HorizontalBox {
+                                    Text { text: "Remove " + (root.apps-selected == 1 ? "1 app" : root.apps-selected + " apps") + " from the list? Their files and installs stay."; vertical-alignment: center; }
+                                    Button {
+                                        text: "Remove"; danger: true;
+                                        enabled: root.apps-selected > 0;
+                                        clicked => { root.confirm-remove = false; root.act-on-apps(AppAction.remove); }
+                                    }
+                                    Button { text: "Cancel"; clicked => { root.confirm-remove = false; } }
+                                }
+                                // Bulk actions: only while rows are selected.
+                                if !root.confirm-remove && root.apps-selected > 0: Panel {
+                                    ChipStrip {
+                                        alignment: stretch;
+                                        Text { text: "Select"; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
+                                        Button { text: "All"; mini: true; clicked => { root.select-apps(AppSelection.all); } }
+                                        Button { text: "None"; mini: true; clicked => { root.select-apps(AppSelection.none); } }
+                                        Button { text: "With updates"; mini: true; clicked => { root.select-apps(AppSelection.with-updates); } }
+                                        Text { text: root.apps-selection; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
+                                        Rectangle { preferred-width: 0px; horizontal-stretch: 1; }
+                                        Button {
+                                            text: "Check";
+                                            clicked => { root.act-on-apps(AppAction.check); }
+                                        }
+                                        Button {
+                                            text: "Update (" + root.updates-selected + ")"; primary: Style.material;
+                                            enabled: root.updates-selected > 0;
+                                            clicked => { root.act-on-apps(AppAction.update); }
+                                        }
+                                        Button {
+                                            text: "Download";
+                                            clicked => { root.act-on-apps(AppAction.download); }
+                                        }
+                                        Button {
+                                            text: root.bulk-more ? "Fewer" : "More"; tip: "Pin, mark, turn checks on or off, tags, remove";
+                                            clicked => { root.bulk-more = !root.bulk-more; }
+                                        }
+                                    }
+                                    if root.bulk-more: ChipStrip {
+                                        Text { text: "Mark"; color: Style.muted; vertical-alignment: center; }
+                                        Button { text: "Pin"; mini: true; tip: "Keep the selected apps at the top of the list"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.pin); } }
+                                        Button { text: "Unpin"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.unpin); } }
+                                        Button { text: "Mark as updated (" + root.updates-selected + ")"; mini: true; tip: "Count the latest version of each selected app as installed"; enabled: root.updates-selected > 0; clicked => { root.act-on-apps(AppAction.mark-updated); } }
+                                        Button { text: "Turn checks on"; mini: true; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.enable); } }
+                                        Button { text: "Turn checks off"; mini: true; danger: true; tip: "Skip the selected apps in update checks until you turn them back on"; enabled: root.apps-selected > 0; clicked => { root.act-on-apps(AppAction.disable); } }
+                                    }
+                                    if root.bulk-more: BulkTags {
+                                        selected: root.apps-selected > 0;
+                                        action(action, tag) => { root.tag-selected(false, action, tag); }
+                                    }
+                                    if root.bulk-more: ChipStrip {
+                                        Button {
+                                            text: "Remove from the list"; danger: true;
+                                            clicked => { root.confirm-remove = true; }
+                                        }
+                                    }
+                                }
+                                if apps.length == 0: Copy {
+                                    text: root.app-count > 0 ? "Nothing matches these filters." : "No apps tracked yet. Find some in Search, or add a project URL above.";
+                                    color: Style.muted;
+                                }
+                                if apps.length == 0 && root.app-count > 0: Button { text: "Clear filters"; clicked => { root.clear-filters("apps"); } }
+                                ListCard {
+                                if root.app-count > 0: HorizontalLayout {
+                                    padding-left: Style.pad; padding-right: Style.pad; padding-top: Style.space-m; padding-bottom: Style.space-m; spacing: Style.gap;
+                                    RowCheckBox {
+                                        accessible-label: "Select every app shown"; tip: "Select every app shown";
+                                        selected: apps.length > 0 && root.apps-selected >= apps.length; enabled: !root.confirm-remove;
+                                        toggled => { root.select-apps(self.checked ? AppSelection.all : AppSelection.none); }
+                                    }
+                                    ColumnLabel { label: "App"; color: Style.liquid ? Style.muted : Style.heading; horizontal-stretch: 1; min-width: Style.pad * 10.5; }
+                                    ColumnLabel { label: "Platform"; color: Style.liquid ? Style.muted : Style.heading; width: Style.pad * 4; }
+                                    ColumnLabel { label: "Installed"; color: Style.liquid ? Style.muted : Style.heading; width: Style.pad * 6.5; }
+                                    ColumnLabel { label: "Latest"; color: Style.liquid ? Style.muted : Style.heading; width: Style.pad * 9; }
+                                    Rectangle { width: root.app-actions-width; }
+                                }
+                                ListView {
+                                    for app in apps: Rectangle {
+                                        // A group heading (Group by tag) sits above the row's own area.
+                                        property <length> head-h: app.group != "" ? Style.row * 0.7 : 0px;
+                                        Rectangle {
+                                            y: head-h; height: parent.height - head-h;
+                                            background: Style.standard ? (app.focused || row-hit.has-hover ? Style.raised : transparent)
+                                                : app.selected || app.focused ? (Style.material ? Style.btn : Style.accent.transparentize(0.82)) : transparent;
+                                        }
+                                        Rectangle {
+                                            y: head-h; height: parent.height - head-h;
+                                            background: row-hit.pressed || row-hit.has-hover
+                                                ? (Style.material && (app.selected || app.focused) ? Style.on-secondary : Style.text)
+                                                    .transparentize(Style.material ? (row-hit.pressed ? 0.88 : 0.92) : 0.96)
+                                                : transparent;
+                                            border-width: row-keys.has-focus ? 2px : 0px; border-color: Style.focus;
+                                        }
+                                        row-keys := FocusScope {
+                                            focus-on-click: false;
+                                            key-pressed(event) => {
+                                                if event.text == Key.Return || event.text == " " { root.select(app.key); return accept; }
+                                                return reject;
+                                            }
+                                        }
+                                        row-hit := TouchArea {
+                                            y: head-h; height: parent.height - head-h;
+                                            clicked => {
+                                                row-keys.focus();
+                                                root.select(app.key);
+                                            }
+                                        }
+                                        VerticalLayout {
+                                        if app.group != "": HorizontalLayout { padding-left: Style.pad; Text {
+                                            height: head-h; text: app.group; accessible-role: text;
+                                            vertical-alignment: bottom;
+                                            color: Style.muted; font-weight: 600;
+                                        } }
+                                        HorizontalLayout {
+                                            min-height: Style.row;
+                                            padding-left: Style.pad; padding-right: Style.pad; padding-top: Style.space-m; padding-bottom: Style.space-m; spacing: Style.gap; cross-axis-alignment: center;
+                                            RowCheckBox {
+                                                accessible-label: "Select " + app.name;
+                                                selected: app.selected; enabled: !root.confirm-remove;
+                                                toggled => { root.set-app-selected(app.key, self.checked); }
+                                            }
+                                            HorizontalBox {
+                                                min-width: Style.pad * 10.5; horizontal-stretch: 1;
+                                                ProgramIcon { icon: app.icon; has-icon: app.has-icon; initial: app.initial; }
+                                                VerticalBox {
+                                                    Text { text: app.name; color: Style.material && (app.selected || app.focused) ? Style.on-secondary : Style.body-ink; font-size: Style.font-title; font-weight: Style.heading-weight; overflow: elide; }
+                                                    Text { text: app.author; color: Style.muted; font-size: Style.font-small; overflow: elide; }
+                                                    RowTags {
+                                                        tags: app.tags; identity: app.identity;
+                                                        reveal: row-hit.has-hover || app.selected || app.focused || row-keys.has-focus;
+                                                        action(action, tag) => { root.tag-app(app.key, action, tag); }
+                                                    }
+                                                }
+                                            }
+                                            Text { text: app.platform; color: Style.body-ink; width: Style.pad * 4; vertical-alignment: center; }
+                                            ChipStrip {
+                                                width: Style.pad * 6.5; spacing: Style.space-xs; cross-axis-self-alignment: center;
+                                                Text { text: app.installed == "" ? "—" : app.installed; color: Style.body-ink; overflow: elide; }
+                                                if app.held: Badge {
+                                                    text: "held"; warning: true;
+                                                    Tooltip { Hint { text: "Held at this version: updates are hidden until you release it"; } }
+                                                }
+                                            }
+                                            ChipStrip {
+                                                width: Style.pad * 9; spacing: Style.space-xs; cross-axis-self-alignment: center;
+                                                Text { text: app.latest == "" ? "…" : app.latest; color: app.update ? Style.accent-text : Style.text; overflow: elide; }
+                                                if app.update: Badge { text: "update"; }
+                                                if app.check-failure != "": Badge {
+                                                    text: "check failed"; warning: true;
+                                                    Tooltip { Hint { text: app.check-failure; } }
+                                                }
+                                                if app.current && !app.held && app.check-failure == "": Badge {
+                                                    text: "up to date"; success: true;
+                                                }
+                                                if app.health-tip != "": Button { text: "health"; pill: true; health-badge: true; tip: app.health-tip; clicked => { root.go-health(); } }
+                                            }
+                                            if !root.list-tight: ChipStrip {
+                                                width: root.app-actions-width; cross-axis-self-alignment: center; alignment: end;
+                                                Button { text: "Check"; clicked => { root.check(app.key); } }
+                                                Button { text: "Versions"; tip: "Pick a version to download, older ones included"; clicked => { root.versions(app.key); } }
+                                                if app.can-download: Button { text: "Download"; primary: Style.material; clicked => { root.download(app.key); } }
+                                            }
+                                            if root.list-tight: Rectangle {
+                                                width: root.app-actions-width; height: Style.control-height;
+                                                Button {
+                                                    width: parent.width; icon: @image-url("icons/more.svg"); icon-size: Style.icon-small; tip: "Check, Versions, Download";
+                                                    accessible-label: "Actions for " + app.name;
+                                                    clicked => { row-menu.show(); }
+                                                }
+                                                row-menu := PopupWindow {
+                                                    x: parent.width - Style.pad * 9; y: parent.height + Style.space-xs;
+                                                    width: Style.pad * 9;
+                                                    close-policy: close-on-click-outside;
+                                                    CardSurface {
+                                                        background: Style.material ? Style.input : Style.raised;
+                                                        border-width: Style.liquid || Style.material ? 0px : 1px;
+                                                        border-color: Style.line-strong;
+                                                        VerticalLayout {
+                                                            padding: Style.gap; spacing: Style.space-xs;
+                                                            Button { text: "Check"; fill: true; clicked => { row-menu.close(); root.check(app.key); } }
+                                                            Button { text: "Versions"; fill: true; clicked => { row-menu.close(); root.versions(app.key); } }
+                                                            if app.can-download: Button { text: "Download"; fill: true; clicked => { row-menu.close(); root.download(app.key); } }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        }
+                                        ListDivider { y: parent.height - 1px; }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        if root.page == 1: VerticalLayout {
+                            VerticalBox {
+                                HorizontalBox {
+                                    Text { text: "Platform"; vertical-alignment: center; }
+                                    SelectBox {
+                                        width: Style.control-height * 3;
+                                        label: "Platform";
+                                        model: ["Windows", "macOS", "Linux", "Android"];
+                                        current-index <=> root.platform-index;
+                                        selected => { root.search-changed(); }
+                                    }
+                                    LineEdit {
+                                        placeholder-text: "Search apps…"; search: true;
+                                        text <=> root.query;
+                                        edited => { root.search-changed(); }
+                                    }
+                                    Text { text: root.result-count + " apps"; vertical-alignment: center; }
+                                }
+                                TagFilterBar {
+                                    chips: root.search-tags;
+                                    action(action, tag) => { root.filter-tags("search", action, tag); }
+                                }
+                                ShowBar {
+                                    wrap: root.list-tight;
+                                    chips: root.search-show; filtered: root.search-filtered;
+                                    pick(key) => { root.pick-show("search", key); }
+                                    clear => { root.clear-filters("search"); }
+                                }
+                                Panel {
+                                    ChipStrip {
+                                        Text { text: "Select"; color: Style.muted; vertical-alignment: center; }
+                                        Button { text: "All"; mini: true; clicked => { root.select-results(true); } }
+                                        Button { text: "None"; mini: true; clicked => { root.select-results(false); } }
+                                        Text { text: root.search-selection; color: Style.muted; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Button {
+                                            text: "Add selected"; primary: true;
+                                            enabled: root.results-selected > 0;
+                                            clicked => { root.add-selected(); }
+                                        }
+                                    }
+                                }
+                                if results.length == 0 && root.result-count > 0 && root.search-filtered: HorizontalBox {
+                                    Text { text: "Nothing matches these filters."; color: Style.muted; vertical-alignment: center; }
+                                    Button { text: "Clear filters"; clicked => { root.clear-filters("search"); } }
+                                }
+                                ListCard {
+                                ListView {
+                                    for e in results: Panel {
+                                        highlighted: e.selected;
+                                        card: true;
+                                        border-radius: 0px;
+                                        border-width: 0px;
+                                        drop-shadow-blur: 0px;
+                                        divided: true;
+                                        HorizontalBox {
+                                            min-height: max(0px, Style.row - 2 * Style.pad);
+                                            cross-axis-alignment: center;
+                                            RowCheckBox {
+                                                accessible-label: "Select " + e.name;
+                                                selected: e.tracked || e.selected;
+                                                enabled: !e.tracked;
+                                                toggled => { root.set-result-selected(e.key, self.checked); }
+                                            }
+                                            ProgramIcon { size: Style.icon-large; icon: e.icon; has-icon: e.has-icon; initial: e.initial; }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                HorizontalBox {
+                                                    alignment: start;
+                                                    Text { text: e.name; color: Style.material && e.selected ? Style.on-secondary : Style.body-ink; font-size: Style.font; font-weight: Style.heading-weight; }
+                                                    if e.verified: Text { text: "✔ verified"; color: Style.accent-text; }
+                                                }
+                                                Text { text: e.author; color: Style.muted; font-size: Style.font-small; }
+                                                Text { text: e.description; wrap: word-wrap; color: Style.body-ink; }
+                                                Text { text: e.categories; color: Style.muted; font-size: Style.font-small; }
+                                            }
+                                            Button {
+                                                text: e.tracked ? "Added" : "Add"; flat: e.tracked; primary: Style.material && !e.tracked;
+                                                enabled: !e.tracked;
+                                                clicked => { root.add-entry(e.key); }
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        if root.page == 4: VerticalLayout {
+                            alignment: start;
+                            VerticalBox {
+                                HorizontalBox {
+                                    Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Check all"; enabled: MiscData.rows.length > 0; clicked => { MiscData.check(-1); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Button {
+                                        text: root.misc-adding ? "Cancel" : "Add a script, mod or file"; primary: !root.misc-adding;
+                                        clicked => { root.misc-adding = !root.misc-adding; root.misc-error = ""; }
+                                    }
+                                }
+                                Copy { text: MiscData.intro; color: Style.muted; }
+                                if root.misc-adding: Panel {
+                                    add-form := MiscFields { adding: true; }
+                                    if root.misc-error != "": Copy { text: root.misc-error; color: Style.danger; }
+                                    HorizontalBox {
+                                        alignment: start;
+                                        Button {
+                                            text: "Add"; primary: true; enabled: add-form.url != "";
+                                            clicked => {
+                                                root.misc-error = MiscData.add(add-form.url, add-form.what-index, add-form.branch, add-form.path, add-form.pre, add-form.on-index, add-form.folder, add-form.current);
+                                                if root.misc-error == "" { root.misc-adding = false; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if MiscData.rows.length == 0 && !root.misc-adding: Copy { text: "Nothing in Misc yet."; color: Style.muted; }
+                                for m[i] in MiscData.rows: Panel {
+                                    HorizontalBox {
+                                        VerticalBox {
+                                            horizontal-stretch: 1;
+                                            Text { text: m.name; color: Style.body-ink; font-size: Style.font-title; font-weight: Style.heading-weight; }
+                                            Text { text: m.url; color: Style.muted; font-size: Style.font-small; overflow: elide; }
+                                            Text { text: m.what-label; color: Style.body-ink; }
+                                            Copy { text: m.status; color: m.error ? Style.danger : m.has-update ? Style.accent-text : Style.muted; }
+                                        }
+                                        ChipStrip {
+                                            alignment: end; cross-axis-self-alignment: center;
+                                            if m.has-update && m.on-index != 0: Button { text: m.apply-label; primary: true; clicked => { MiscData.action(i, "apply", 0); } }
+                                            if m.has-update: Button { text: "Mark as seen"; tip: "Count this version as the one you have"; clicked => { MiscData.action(i, "mark_seen", 0); } }
+                                            Button { text: "Check"; clicked => { MiscData.check(i); } }
+                                            Button {
+                                                text: "Options"; accessible-expanded: root.misc-open == i;
+                                                clicked => { root.misc-open = root.misc-open == i ? -1 : i; }
+                                            }
+                                        }
+                                    }
+                                    if root.misc-open == i: VerticalBox {
+                                        edit-form := MiscFields {
+                                            what-index: m.what-index; branch: m.branch; path: m.path; pre: m.pre; on-index: m.on-index; folder: m.folder;
+                                        }
+                                        HorizontalBox {
+                                            Button { text: "Save"; primary: true; clicked => { MiscData.edit(i, edit-form.what-index, edit-form.branch, edit-form.path, edit-form.pre, edit-form.on-index, edit-form.folder); } }
+                                            Copy { text: "Changing what counts as an update starts again from the current version."; color: Style.muted; font-size: Style.font-small; }
+                                            Button { text: "Remove from Misc"; danger: true; clicked => { MiscData.action(i, "remove", 0); root.misc-open = -1; } }
+                                        }
+                                        if m.backups.length > 0: Heading { text: "Backups"; }
+                                        for bk[bi] in m.backups: HorizontalBox {
+                                            Copy { text: bk; horizontal-stretch: 1; }
+                                            Button { text: "Restore"; mini: true; tip: "Put these files back; what is in the folder now is backed up first"; clicked => { MiscData.action(i, "restore", bi); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == 2: VerticalLayout {
+                            VerticalBox {
+                                HorizontalBox {
+                                    Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Rescan"; clicked => { root.rescan(); } }
+                                    Button { text: root.find-all-label; tip: root.finding ? "" : "Looks up repos for programs without one: homepage links first, then GitHub search (10 a minute)"; clicked => { root.find-all(); } }
+                                    LineEdit {
+                                        placeholder-text: "Filter installed programs…"; search: true;
+                                        text <=> root.installed-query;
+                                        edited => { root.installed-filter-changed(); }
+                                    }
+                                    Text { text: programs.length + " programs"; vertical-alignment: center; }
+                                    Button { text: "+ Add program"; primary: Style.material; tip: "Add a program the scan missed (portable apps, programs without an uninstall entry)"; clicked => { root.open-manual(""); } }
+                                }
+                                if root.manual-open: FormBox {
+                                    title: root.manual-key == "" ? "Add a program the scan missed" : "Edit program";
+                                    VerticalLayout {
+                                        spacing: Style.space-xs;
+                                        HorizontalLayout {
+                                            spacing: Style.space-xs;
+                                            LineEdit { placeholder-text: "Path to the .exe or folder"; text <=> root.manual-path; }
+                                            Button { text: "Pick .exe…"; clicked => { root.pick-manual-path(true); } }
+                                            Button { text: "Pick folder…"; clicked => { root.pick-manual-path(false); } }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: Style.space-xs;
+                                            LineEdit { placeholder-text: "Name"; text <=> root.manual-name; }
+                                            LineEdit { placeholder-text: "Version (read from the .exe when it has one)"; text <=> root.manual-version; }
+                                            LineEdit { placeholder-text: "Publisher"; text <=> root.manual-publisher; }
+                                        }
+                                        HorizontalLayout {
+                                            alignment: start;
+                                            spacing: Style.space-xs;
+                                            Button {
+                                                text: root.manual-key == "" ? "Add" : "Save";
+                                                clicked => { root.save-manual(); }
+                                            }
+                                            Button { text: "Cancel"; clicked => { root.manual-open = false; } }
+                                        }
+                                    }
+                                }
+                                GroupsBar {
+                                    groups: root.groups;
+                                    has-tags: root.library-has-tags; active: root.group-active;
+                                    activate(name) => { root.activate-group(name); }
+                                    save(name) => { return root.save-group(name); }
+                                    rename(old, name) => { return root.rename-group(old, name); }
+                                    remove(name) => { root.delete-group(name); }
+                                }
+                                TagFilterBar {
+                                    chips: root.installed-tags;
+                                    action(action, tag) => { root.filter-tags("installed", action, tag); }
+                                }
+                                ShowBar {
+                                    wrap: root.list-tight;
+                                    chips: root.installed-show; filtered: root.installed-filtered;
+                                    pick(key) => { root.pick-show("installed", key); }
+                                    clear => { root.clear-filters("installed"); }
+                                }
+                                Panel {
+                                    ChipStrip {
+                                        alignment: stretch;
+                                        Text { text: "Select"; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
+                                        Button { text: "All"; mini: true; clicked => { root.select-programs(ProgramSelection.all); } }
+                                        Button { text: "None"; mini: true; clicked => { root.select-programs(ProgramSelection.none); } }
+                                        Button { text: "With a repo"; mini: true; clicked => { root.select-programs(ProgramSelection.with-repo); } }
+                                        Button { text: "Untracked"; mini: true; clicked => { root.select-programs(ProgramSelection.untracked); } }
+                                        Text { text: root.installed-selection; color: Style.muted; horizontal-stretch: 0; vertical-alignment: center; }
+                                        Rectangle { preferred-width: 0px; horizontal-stretch: 1; }
+                                        Button {
+                                            text: "Find repo for selected";
+                                            tip: "Homepage links first, then GitHub search (10 a minute). Stop it with the Stop button above.";
+                                            enabled: root.programs-selected > 0 && !root.finding;
+                                            clicked => { root.act-on-programs(ProgramAction.find); }
+                                        }
+                                        CheckBox { text: "Include all"; tip: "Also look up programs that already have a repo, and Windows, driver and runtime components (skipped by default)"; checked <=> root.include-all; }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        Button {
+                                            text: "Track official repo for selected";
+                                            tip: "Only installer links, catalog matches and repos marked likely official are tracked; the rest are skipped";
+                                            enabled: root.programs-selected > 0;
+                                            clicked => { root.act-on-programs(ProgramAction.track); }
+                                        }
+                                    }
+                                    BulkTags {
+                                        selected: root.programs-selected > 0;
+                                        action(action, tag) => { root.tag-selected(true, action, tag); }
+                                    }
+                                }
+                                if programs.length == 0: Text { text: root.installed-filtered ? "Nothing matches these filters." : "No installed programs found."; color: Style.muted; }
+                                ListCard {
+                                HorizontalLayout {
+                                    padding-left: Style.pad; padding-right: Style.pad; padding-top: Style.space-m; padding-bottom: Style.space-m;
+                                    spacing: Style.gap;
+                                    Rectangle { width: Style.icon-small; }
+                                    ColumnLabel { label: "Program"; color: Style.liquid ? Style.muted : Style.body-ink; width: root.program-width; font-weight: Style.standard ? 600 : Style.heading-weight; }
+                                    ColumnLabel { label: "Version"; color: Style.liquid ? Style.muted : Style.body-ink; width: root.version-width; font-weight: Style.standard ? 600 : Style.heading-weight; }
+                                    ColumnLabel { label: "Repos"; color: Style.liquid ? Style.muted : Style.body-ink; horizontal-stretch: 1; font-weight: Style.standard ? 600 : Style.heading-weight; }
+                                    Rectangle { width: root.actions-width; }
+                                }
+                                if programs.length == 0 && root.installed-filtered: Button { text: "Clear filters"; clicked => { root.clear-filters("installed"); } }
+                                ListView {
+                                    for p in programs: Rectangle {
+                                        background: Style.standard || !p.selected ? transparent
+                                            : Style.material ? Style.btn : Style.accent.transparentize(0.82);
+                                        program-pointer := TouchArea { enabled: !Style.standard; }
+                                        if !Style.standard && (program-pointer.has-hover || program-pointer.pressed): Rectangle {
+                                            background: (Style.material && p.selected ? Style.on-secondary : Style.text)
+                                                .transparentize(Style.material ? (program-pointer.pressed ? 0.88 : 0.92) : 0.96);
+                                        }
+                                        VerticalLayout {
+                                        HorizontalLayout {
+                                            min-height: Style.row;
+                                            padding-left: Style.pad; padding-right: Style.pad; padding-top: Style.space-m; padding-bottom: Style.space-m;
+                                            spacing: Style.gap;
+                                            RowCheckBox {
+                                                accessible-label: "Select " + p.name;
+                                                selected: p.selected;
+                                                cross-axis-self-alignment: center;
+                                                toggled => { root.set-program-selected(p.key, self.checked); }
+                                            }
+                                            HorizontalLayout {
+                                                width: root.program-width;
+                                                spacing: Style.gap;
+                                                cross-axis-alignment: center;
+                                                ProgramIcon {
+                                                    icon: p.icon;
+                                                    has-icon: p.has-icon;
+                                                    initial: p.initial;
+                                                }
+                                                VerticalLayout {
+                                                    alignment: start;
+                                                    Text { text: p.name; color: Style.material && p.selected ? Style.on-secondary : Style.body-ink; font-size: Style.font; font-weight: Style.heading-weight; wrap: word-wrap; }
+                                                    if p.manual: HorizontalLayout {
+                                                        alignment: start;
+                                                        Rectangle {
+                                                            background: Style.raised;
+                                                            border-radius: Style.standard ? 4px : Style.radius-chip;
+                                                            width: manual-badge.preferred-width + Style.gap;
+                                                            height: manual-badge.preferred-height + Style.space-xs;
+                                                            manual-badge := Text { text: "manual"; color: Style.accent-text; font-size: Style.font-small; }
+                                                        }
+                                                    }
+                                                    if p.publisher != "": Text { text: p.publisher; color: Style.muted; font-size: Style.font-small; wrap: word-wrap; }
+                                                    RowTags {
+                                                        tags: p.tags;
+                                                        identity: p.key;
+                                                        action(action, tag) => { root.tag-program(p.key, action, tag); }
+                                                    }
+                                                }
+                                            }
+                                            Text { text: p.version; color: Style.body-ink; width: root.version-width; wrap: char-wrap; }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: start;
+                                                spacing: Style.space-xs;
+
+                                                for t in p.tracked: HorizontalLayout {
+                                                    spacing: Style.space-xs;
+                                                    VerticalLayout {
+                                                        Text { text: t.picked ? "Linked" : "Matched by name"; color: Style.accent-text; font-size: Style.font-small; }
+                                                        Text { text: t.url; font-size: Style.font-small; wrap: char-wrap; }
+                                                    }
+                                                    Button { text: "Remove"; danger: true; tip: "Stop tracking this repo"; clicked => { root.remove-repo(t.url); } }
+                                                }
+                                                if p.tracked.length == 0: VerticalLayout {
+                                                    if p.best-url != "": Text { text: p.best-url; font-size: Style.font-small; wrap: char-wrap; }
+                                                    Text {
+                                                        text: p.best-url != "" ? p.best-origin : (p.searched ? "No repo found online" : "No repo found");
+                                                        color: Style.muted;
+                                                        font-size: Style.font-small;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                                if root.candidates-for == p.key: VerticalLayout {
+                                                    spacing: Style.space-xs;
+                                                    if p.candidates.length == 0: Text { text: p.searched ? "No candidates." : "No candidates yet: try Find repo."; color: Style.muted; font-size: Style.font-small; }
+                                                    for c in p.candidates: HorizontalLayout {
+                                                        spacing: Style.space-xs;
+                                                        VerticalLayout {
+                                                            spacing: Style.space-xs;
+                                                            Text { text: c.url; font-size: Style.font-small; wrap: char-wrap; }
+                                                            if c.likely-official: HorizontalLayout {
+                                                                alignment: start;
+                                                                Rectangle {
+                                                                    background: Style.raised;
+                                                                    border-radius: Style.standard ? 4px : Style.radius-chip;
+                                                                    width: official.preferred-width + Style.gap;
+                                                                    height: official.preferred-height + Style.space-xs;
+                                                                    official := Text { text: "likely official"; color: Style.accent-text; font-size: Style.font-small; }
+                                                                }
+                                                            }
+                                                            Text { text: c.metadata; color: Style.muted; font-size: Style.font-small; wrap: word-wrap; }
+                                                            if c.description != "": Text { text: c.description; color: Style.muted; font-size: Style.font-small; wrap: word-wrap; }
+                                                        }
+                                                        if !c.tracked: Button { text: "Track"; clicked => { root.track-repo(p.key, c.url); } }
+                                                    }
+                                                }
+                                                if root.other-repo-for == p.key: HorizontalLayout {
+                                                    spacing: Style.space-xs;
+                                                    LineEdit {
+                                                        min-width: Style.rail;
+                                                        placeholder-text: "https://github.com/owner/repo";
+                                                        text <=> root.other-repo-url;
+                                                        accepted => { root.track-repo(p.key, root.other-repo-url); }
+                                                    }
+                                                    Button {
+                                                        text: "Link";
+                                                        primary: true;
+                                                        enabled: root.other-repo-url != "";
+                                                        clicked => { root.track-repo(p.key, root.other-repo-url); }
+                                                    }
+                                                    Button { text: "Cancel"; clicked => { root.other-repo-for = ""; root.other-repo-url = ""; } }
+                                                }
+                                            }
+                                            ChipStrip {
+                                                width: root.actions-width;
+                                                cross-axis-self-alignment: center;
+                                                alignment: end;
+                                                if p.can-track-official: Button {
+                                                    text: "Track official repo";
+                                                    primary: true;
+                                                    clicked => { root.track-repo(p.key, p.best-url); }
+                                                }
+                                                Button {
+                                                    text: p.searched ? "Find again" : "Find repo";
+                                                    clicked => { root.candidates-for = p.key; root.find-repo(p.key); }
+                                                }
+                                                if p.candidates.length > 0 || root.candidates-for == p.key: Button {
+                                                    text: (root.candidates-for == p.key ? "Hide" : "Candidates") + " (" + p.candidates.length + ")";
+                                                    clicked => { root.candidates-for = root.candidates-for == p.key ? "" : p.key; }
+                                                }
+                                                Button {
+                                                    text: p.tracked.length > 0 ? "Add another repo" : "Use another repo";
+                                                    clicked => { root.other-repo-url = ""; root.other-repo-for = p.key; }
+                                                }
+                                                if p.manual: Button { text: "Edit"; clicked => { root.open-manual(p.key); } }
+                                                if p.manual: Button { text: "Remove program"; danger: true; clicked => { root.remove-manual(p.key); } }
+                                            }
+                                        }
+                                        Rectangle { height: 1px; ListDivider {} }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                        if root.page == 3: SettingsPane {
+                            narrow: root.narrow;
+                        }
+                    }
+                  }
+                  if Style.material && root.page == 0: Button {
+                      width: self.preferred-width; height: Style.row;
+                      x: max(0px, parent.width - self.width - Style.gap - Style.pad);
+                      y: max(0px, parent.height - self.height - Style.pad);
+                      text: "Add app"; icon: Style.add-icon; icon-size: Style.icon-large; floating: true;
+                      tip: "Add an app from its project URL";
+                      clicked => {
+                          pages-scroll.content-x = 0px;
+                          pages-scroll.content-y = 0px;
+                          root.add-focus-request += 1;
+                      }
+                  }
+                }
+                // Only beside the app list: another page never shares the window with an app's details.
+                if detail.visible && root.page == 0: Panel {
+                    width: min(Style.pane * 1.65, root.width * 0.52);
+                    detail-scroll := ScrollView {
+                        horizontal-scrollbar-policy: always-off;
+                        // Never sideways: a focused field or the keyboard must not shift the pane.
+                        content-width: self.visible-width;
+                        content-height: body.preferred-height;
+                        body := VerticalLayout {
+                            width: detail-scroll.visible-width;
+                            height: self.preferred-height;
+                            spacing: Style.gap;
+                            VerticalLayout {
+                                spacing: Style.space-xs;
+                                HorizontalBox {
+                                    cross-axis-alignment: center;
+                                    ProgramIcon { size: Style.icon-large; icon: detail.icon; has-icon: detail.has-icon; initial: detail.initial; }
+                                    Copy { text: detail.name; font-size: Style.font-page; font-weight: Style.heading-weight; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Button { flat: true; icon: @image-url("icons/close.svg"); icon-size: Style.icon-small; accessible-label: "Close details"; clicked => { root.close-detail(); } }
+                                }
+                                Copy { text: "by " + detail.author; color: Style.muted; }
+                                StyledText {
+                                    text: @markdown("[\{detail.url}](repository)");
+                                    link-color: Style.accent-text;
+                                    link-clicked(_) => { DetailData.action("url", ""); }
+                                }
+                            }
+                            GridLayout {
+                                spacing-horizontal: Style.gap; spacing-vertical: 4px;
+                                Text { row: 0; col: 0; text: "Platform"; color: Style.muted; }
+                                Copy { row: 0; col: 1; text: detail.platform; horizontal-stretch: 1; }
+                                Text { row: 1; col: 0; text: "Installed"; color: Style.muted; }
+                                Copy { row: 1; col: 1; text: detail.installed == "" ? "not installed" : detail.installed; horizontal-stretch: 1; }
+                                Text { row: 2; col: 0; text: "Latest"; color: Style.muted; }
+                                Copy { row: 2; col: 1; text: detail.latest; horizontal-stretch: 1; }
+                                Text { row: 3; col: 0; text: "Released"; color: Style.muted; }
+                                Copy { row: 3; col: 1; text: detail.released; horizontal-stretch: 1; }
+                                Text { row: 4; col: 0; text: "Download"; color: Style.muted; }
+                                Copy { row: 4; col: 1; text: detail.asset; wrap: char-wrap; horizontal-stretch: 1; }
+                            }
+                            ChipStrip {
+                                if detail.can-download: Button { text: "⬇ Download"; primary: true; clicked => { root.download(-1); } }
+                                Button { text: "Check"; clicked => { root.check(-1); } }
+                                Button { text: "Guess tags"; tip: "Guess again from the catalog and the repo's GitHub topics; tags you removed stay removed"; clicked => { root.tag-app(-1, TagAction.guess, ""); } }
+                                Button { text: "Versions"; primary: DetailData.show-versions; clicked => {
+                                    if DetailData.show-versions { DetailData.show-versions = false; }
+                                    else { root.versions(-1); }
+                                } }
+                                Button { text: "Remove"; danger: true; clicked => { root.remove(-1); } }
+                            }
+                            if DetailData.health != "": Panel {
+                                warning: true;
+                                ChipStrip {
+                                    Heading { text: "Update health"; }
+                                    Button { text: "Open in Settings"; clicked => { root.go-health(); } }
+                                }
+                                Copy { text: DetailData.health; color: Style.warn-text; }
+                                ChipStrip {
+                                    Button { text: "Ignore for this version"; clicked => { DetailData.action("version", ""); } }
+                                    Button { text: "Ignore permanently"; danger: true; clicked => { DetailData.action("always", ""); } }
+                                }
+                            }
+                            if DetailData.ignored != "": Panel {
+                                Copy { text: DetailData.ignored; color: Style.muted; }
+                                Button { text: "Restore"; clicked => { DetailData.action("restore", ""); } }
+                            }
+                            if DetailData.moved-to != "": Panel {
+                                warning: true;
+                                Copy { text: "The project seems to have moved to " + DetailData.moved-to + "."; color: Style.warn-text; }
+                                ChipStrip {
+                                    Button { text: "Follow it"; primary: true; clicked => { DetailData.app-action("accept_rename"); } }
+                                    Button { text: "Dismiss"; clicked => { DetailData.app-action("dismiss_rename"); } }
+                                }
+                            }
+                            if DetailData.disabled: Panel {
+                                warning: true;
+                                Copy { text: "Checks are off for this app: it is skipped by Check all and shows no update badge."; color: Style.warn-text; }
+                                Button { text: "Turn checks back on"; clicked => { DetailData.app-action("enable"); } }
+                            }
+                            if DetailData.skipped != "": Panel {
+                                Copy { text: "Version " + DetailData.skipped + " is skipped: it shows no update badge."; color: Style.muted; }
+                                Button { text: "Unskip"; clicked => { DetailData.app-action("unskip_version"); } }
+                            }
+                            ChipStrip {
+                                if DetailData.has-update: Button { text: "Skip this version"; tip: "Hide this version's update; a newer one shows again"; clicked => { DetailData.app-action("skip_version"); } }
+                                if DetailData.has-update: Button { text: "Mark as updated"; tip: "Count the latest version as installed"; clicked => { DetailData.app-action("mark_updated"); } }
+                                if DetailData.installed-known: Button { text: "Reset install status"; tip: "Forget the installed version"; clicked => { DetailData.app-action("reset_install_status"); } }
+                                Button {
+                                    text: DetailData.pinned ? "Unpin" : "Pin to top";
+                                    tip: DetailData.pinned ? "Stop keeping this app at the top of the list" : "Keep this app at the top of the list";
+                                    clicked => { DetailData.app-action(DetailData.pinned ? "unpin" : "pin"); }
+                                }
+                                if !DetailData.disabled: Button { text: "Turn off checks"; danger: true; tip: "Skip this app in update checks until you turn it back on"; clicked => { DetailData.app-action("disable"); } }
+                            }
+                            Button {
+                                text: DetailData.options-heading; flat: true; padding-x: 0px;
+                                icon: @image-url("icons/disclosure.svg"); icon-size: Style.icon-small;
+                                icon-angle: root.detail-options ? 90deg : 0deg;
+                                accessible-expanded: root.detail-options;
+                                clicked => { root.detail-options = !root.detail-options; }
+                            }
+                            if root.detail-options: VerticalBox {
+                                for o in DetailData.options: VerticalBox {
+                                    if o.first: Heading { text: o.section; }
+                                    RowLabel { text: o.label; help: o.help; }
+                                    if o.kind == "switch": HorizontalBox {
+                                        alignment: start;
+                                        SwitchToggle { accessible-label: o.label; checked: o.on; toggled => { DetailData.set-option(o.key, self.checked, ""); } }
+                                    }
+                                    if o.kind == "choice": SelectBox {
+                                        label: o.label; model: o.choices; current-index: o.index;
+                                        selected => { DetailData.set-option(o.key, false, self.current-index); }
+                                    }
+                                    if o.kind == "text": LineEdit {
+                                        placeholder-text: o.placeholder; text: o.text; accessible-label: o.label;
+                                        edited => { DetailData.set-option(o.key, false, self.text); }
+                                    }
+                                }
+                                Copy { text: "Saved as you change them, and used from the next check."; color: Style.muted; font-size: Style.font-small; }
+                            }
+                            Button {
+                                text: "Update health settings for this app"; flat: true; padding-x: 0px;
+                                icon: @image-url("icons/disclosure.svg"); icon-size: Style.icon-small;
+                                icon-angle: root.detail-overrides ? 90deg : 0deg;
+                                accessible-expanded: root.detail-overrides;
+                                clicked => { root.toggle-detail-overrides(); }
+                            }
+                            if root.detail-overrides: VerticalBox {
+                                for c in DetailData.overrides: VerticalBox {
+                                    Copy { text: c.label; color: Style.muted; }
+                                    if c.choices.length > 0: SelectBox { label: c.label; model: c.choices; current-index: c.index; selected => { DetailData.set-override(c.key, self.current-index); } }
+                                    if c.choices.length == 0: HorizontalBox {
+                                        cross-axis-alignment: center;
+                                        SwitchToggle {
+                                            accessible-label: c.label; checked: c.checked;
+                                            toggled => { DetailData.set-override(c.key, self.checked ? 2 : 1); }
+                                        }
+                                        if c.index == 0: Copy { text: "Using global setting"; color: Style.muted; }
+                                        if c.index != 0: Button {
+                                            text: "Use global"; mini: true;
+                                            accessible-label: "Use global setting: " + c.label;
+                                            clicked => { DetailData.set-override(c.key, 0); }
+                                        }
+                                    }
+                                }
+                            }
+                            if DetailData.hold != "": Panel {
+                                warning: true;
+                                Copy { text: DetailData.hold; color: Style.warn-text; }
+                                Button { text: "Release hold"; clicked => { DetailData.action("release", ""); } }
+                            }
+                            if DetailData.file != "": Panel {
+                                Copy { text: DetailData.file; font-weight: Style.standard ? 600 : Style.heading-weight; }
+                                Copy { text: DetailData.checksum; color: Style.muted; }
+                                ChipStrip {
+                                    Button {
+                                        text: DetailData.installer ? "Run installer" : "Show in folder";
+                                        primary: DetailData.installer; tip: DetailData.installer ? DetailData.installer-tip : "";
+                                        clicked => { DetailData.action("open", ""); }
+                                    }
+                                    if DetailData.can-hold: Button {
+                                        text: "Stay on this version"; tip: "Hide the update badge for this app until you release it";
+                                        clicked => { DetailData.action("hold", ""); }
+                                    }
+                                }
+                                if DetailData.archive: Copy { text: "Portable: unpack it where you like; nothing to install."; color: Style.muted; }
+                                if DetailData.error != "": Copy { text: DetailData.error; color: Style.danger; }
+                            }
+                            if !DetailData.show-versions: VerticalBox {
+                                Heading { text: "Changelog"; }
+                                Panel { Copy { text: detail.changelog; font-family: "monospace"; font-size: Style.font-small; } }
+                            }
+                            if DetailData.show-versions: VerticalBox {
+                                Heading { text: "Versions"; }
+                                if root.rollback != "": Panel {
+                                    warning: true;
+                                    Copy { text: "Going back from " + detail.installed + " to " + root.rollback + "."; font-weight: Style.heading-weight; }
+                                    Copy { text: DetailData.rollback-installer; }
+                                    Copy { text: DetailData.rollback-settings; }
+                                    ChipStrip {
+                                        Button { text: "Download " + root.rollback; primary: true; clicked => { DetailData.action("download", root.rollback); root.rollback = ""; } }
+                                        Button { text: "Cancel"; clicked => { root.rollback = ""; } }
+                                    }
+                                }
+                                if !DetailData.loading && DetailData.release-info != "": Copy { text: DetailData.release-info; color: Style.muted; }
+                                for v in DetailData.releases: VerticalBox {
+                                    Rectangle { height: 1px; background: Style.line; }
+                                    HorizontalBox {
+                                        cross-axis-alignment: center;
+                                        VerticalBox {
+                                            horizontal-stretch: 1;
+                                            ChipStrip {
+                                                Text { text: v.version; font-weight: Style.heading-weight; vertical-alignment: center; }
+                                                if v.installed: Badge { text: "installed"; }
+                                                if v.latest: Badge { text: "latest"; }
+                                                if v.pre: Badge { text: "pre-release"; warning: true; }
+                                            }
+                                            Copy { text: v.summary; color: Style.muted; font-size: Style.font-small; }
+                                            if v.no-file != "": Copy { text: v.no-file; color: Style.muted; font-size: Style.font-small; }
+                                        }
+                                        Button {
+                                            text: root.release-notes == v.version ? "Hide notes" : "Notes"; mini: true;
+                                            clicked => { root.release-notes = root.release-notes == v.version ? "" : v.version; }
+                                        }
+                                        Button {
+                                            text: "Download"; tip: v.tip; mini: true;
+                                            enabled: v.can-download;
+                                            clicked => {
+                                                if v.older { root.rollback = v.version; }
+                                                else { DetailData.action("download", v.version); }
+                                            }
+                                        }
+                                    }
+                                    if root.release-notes == v.version: Copy { text: v.notes; font-family: "monospace"; }
+                                }
+                                if DetailData.loading: HorizontalBox {
+                                    alignment: start;
+                                    Spinner { indeterminate: true; width: Style.icon; height: Style.icon; }
+                                    Copy { text: "Loading releases…"; color: Style.muted; vertical-alignment: center; }
+                                }
+                                if DetailData.load-more: Button { text: "Load more (one GitHub request)"; clicked => { DetailData.action("more", ""); } }
+                                if DetailData.hidden-pre: Copy { text: "Pre-releases are hidden; turn them on in Settings."; color: Style.muted; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+      }
+      }
+        Rectangle {
+            height: Style.control-small;
+            background: Style.material ? Style.surface : Style.bg;
+            if !Style.material: Rectangle { y: 0px; height: 1px; width: parent.width; background: Style.line-strong; }
+            HorizontalBox {
+                padding-left: Style.pad; padding-right: Style.pad;
+                cross-axis-alignment: center;
+                if root.busy: Spinner { indeterminate: true; width: Style.icon-small; height: Style.icon-small; }
+                Text {
+                    text: root.status; color: Style.muted; font-size: Style.font-small;
+                    horizontal-stretch: 1; vertical-alignment: center; overflow: elide;
+                }
+            }
+        }
+    }
+}

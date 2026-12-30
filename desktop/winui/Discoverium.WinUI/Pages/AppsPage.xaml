@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Discoverium.WinUI.Pages.AppsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:Discoverium.WinUI.Core"
+    xmlns:ctl="using:Discoverium.WinUI.Controls"
+    Background="Transparent">
+    <!--
+      Three layouts, picked by the page's width (AppsPage.xaml.cs, Layout):
+        wide   (860 px and up): a table, with column labels over the values;
+        medium (520-859 px):    two-line rows, versions on the right, actions in ⋯;
+        narrow (under 520 px):  one-column cards, as on a phone.
+      Below 320 x 480 the whole page scrolls instead of squeezing further.
+    -->
+    <Page.Resources>
+        <DataTemplate x:Key="WideRow" x:DataType="core:AppRow">
+            <Grid MinHeight="{StaticResource DscRowHeight}" Padding="{StaticResource DscRowPadding}" ColumnSpacing="{StaticResource DscPad}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{StaticResource DscColIcon}" />
+                    <ColumnDefinition Width="*" MinWidth="{StaticResource DscColAppMin}" />
+                    <ColumnDefinition Width="{StaticResource DscColPlatform}" />
+                    <ColumnDefinition Width="{StaticResource DscColInstalled}" />
+                    <ColumnDefinition Width="{StaticResource DscColLatest}" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Width="{StaticResource DscIconLarge}" Height="{StaticResource DscIconLarge}" VerticalAlignment="Center"
+                        CornerRadius="{StaticResource DscChipRadius}" Background="{StaticResource DscTonal}">
+                    <TextBlock Text="{x:Bind Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscOnTonal}" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="{StaticResource DscSpaceXs}">
+                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Author}" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscMuted}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Failure}" Visibility="{x:Bind FailureLine}" FontSize="{StaticResource DscFontSmall}"
+                               Foreground="{StaticResource DscDangerText}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="{x:Bind Platform}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{x:Bind Installed}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{StaticResource DscGap}">
+                    <TextBlock Text="{x:Bind Latest}" Foreground="{StaticResource DscAccentText}" TextTrimming="CharacterEllipsis" />
+                    <Border Visibility="{x:Bind UpdateBadge}" Padding="{StaticResource DscChipPadding}" CornerRadius="{StaticResource DscChipRadius}"
+                            Background="{StaticResource DscTonal}" VerticalAlignment="Center">
+                        <TextBlock Text="update" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscOnTonal}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{StaticResource DscGap}" SizeChanged="OnActionsSized">
+                    <Button Content="Check" Tag="{x:Bind}" Click="OnCheck" />
+                    <Button Content="Download" IsEnabled="{x:Bind CanDownload}" ToolTipService.ToolTip="Not in this prototype" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="MediumRow" x:DataType="core:AppRow">
+            <Grid MinHeight="{StaticResource DscRowHeight}" Padding="{StaticResource DscRowPadding}" ColumnSpacing="{StaticResource DscSpaceM}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{StaticResource DscColIcon}" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Width="{StaticResource DscIconLarge}" Height="{StaticResource DscIconLarge}" VerticalAlignment="Center"
+                        CornerRadius="{StaticResource DscChipRadius}" Background="{StaticResource DscTonal}">
+                    <TextBlock Text="{x:Bind Initial}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscOnTonal}" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="{StaticResource DscSpaceXs}">
+                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Author}" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscMuted}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind Failure}" Visibility="{x:Bind FailureLine}" FontSize="{StaticResource DscFontSmall}"
+                               Foreground="{StaticResource DscDangerText}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="{StaticResource DscSpaceXs}">
+                    <TextBlock Text="{x:Bind VersionLine}" HorizontalAlignment="Right" Foreground="{StaticResource DscAccentText}" />
+                    <Border Visibility="{x:Bind UpdateBadge}" HorizontalAlignment="Right" Padding="{StaticResource DscChipPadding}"
+                            CornerRadius="{StaticResource DscChipRadius}" Background="{StaticResource DscTonal}">
+                        <TextBlock Text="update" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscOnTonal}" />
+                    </Border>
+                </StackPanel>
+                <Button Grid.Column="3" Tag="{x:Bind}" Click="OnMore" VerticalAlignment="Center" ToolTipService.ToolTip="More">
+                    <FontIcon Glyph="&#xE712;" FontSize="{StaticResource DscFontBody}" />
+                </Button>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="NarrowRow" x:DataType="core:AppRow">
+            <Grid Padding="{StaticResource DscRowPadding}" ColumnSpacing="{StaticResource DscSpaceM}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="{StaticResource DscSpaceXs}">
+                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                    <TextBlock Text="{x:Bind Author}" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscMuted}" TextWrapping="Wrap" />
+                    <ctl:WrapPanel Spacing="{StaticResource DscGap}" LineSpacing="{StaticResource DscSpaceXs}">
+                        <TextBlock Text="{x:Bind VersionLine}" Foreground="{StaticResource DscAccentText}" TextWrapping="Wrap" />
+                        <Border Visibility="{x:Bind UpdateBadge}" Padding="{StaticResource DscChipPadding}" CornerRadius="{StaticResource DscChipRadius}"
+                                Background="{StaticResource DscTonal}" VerticalAlignment="Center">
+                            <TextBlock Text="update" FontSize="{StaticResource DscFontSmall}" Foreground="{StaticResource DscOnTonal}" />
+                        </Border>
+                    </ctl:WrapPanel>
+                    <TextBlock Text="{x:Bind Failure}" Visibility="{x:Bind FailureLine}" FontSize="{StaticResource DscFontSmall}"
+                               Foreground="{StaticResource DscDangerText}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button Grid.Column="1" Tag="{x:Bind}" Click="OnMore" VerticalAlignment="Top" ToolTipService.ToolTip="More">
+                    <FontIcon Glyph="&#xE712;" FontSize="{StaticResource DscFontBody}" />
+                </Button>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer x:Name="Scroller" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="OnScrollerSized">
+        <Grid x:Name="Body" Padding="{StaticResource DscPagePadding}" RowSpacing="{StaticResource DscGap}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid ColumnSpacing="{StaticResource DscGap}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button Click="OnCheckAll" Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource DscGap}">
+                        <FontIcon Glyph="&#xE72C;" FontSize="{StaticResource DscFontBody}" />
+                        <TextBlock Text="Check all" />
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="Status" Grid.Column="1" VerticalAlignment="Center"
+                           Foreground="{StaticResource DscMuted}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+
+            <!-- Show chips: one picked at a time; they wrap onto more lines when narrow. -->
+            <ctl:WrapPanel x:Name="Chips" Grid.Row="1" Spacing="{StaticResource DscGap}" LineSpacing="{StaticResource DscGap}" />
+
+            <Grid x:Name="Header" Grid.Row="2" Padding="{StaticResource DscRowPadding}" ColumnSpacing="{StaticResource DscPad}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{StaticResource DscColIcon}" />
+                    <ColumnDefinition Width="*" MinWidth="{StaticResource DscColAppMin}" />
+                    <ColumnDefinition Width="{StaticResource DscColPlatform}" />
+                    <ColumnDefinition Width="{StaticResource DscColInstalled}" />
+                    <ColumnDefinition Width="{StaticResource DscColLatest}" />
+                    <ColumnDefinition x:Name="HeaderActions" Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="1" Text="App" Style="{StaticResource DscColumnLabel}" />
+                <TextBlock Grid.Column="2" Text="Platform" Style="{StaticResource DscColumnLabel}" />
+                <TextBlock Grid.Column="3" Text="Installed" Style="{StaticResource DscColumnLabel}" />
+                <TextBlock Grid.Column="4" Text="Latest" Style="{StaticResource DscColumnLabel}" />
+            </Grid>
+
+            <!-- No row selection in the prototype: a row's first click goes straight to
+                 its button instead of selecting the row. -->
+            <ListView x:Name="List" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="False"
+                      Background="{StaticResource DscSurface}" CornerRadius="{StaticResource DscCardRadius}"
+                      ItemContainerStyle="{StaticResource DscListRow}" ItemTemplate="{StaticResource WideRow}" />
+        </Grid>
+    </ScrollViewer>
+</Page>
