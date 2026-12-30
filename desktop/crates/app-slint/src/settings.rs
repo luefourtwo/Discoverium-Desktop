@@ -671,13 +671,7 @@ pub(super) fn wire(
     data.on_pref(move |key, index| {
         let i = index.max(0) as usize;
         // Defaults are saved as no value, as in Tauri.
-        let value: service::UiValue = match key.as_str() {
-            records::CHECK_INTERVAL => records::INTERVALS.get(i).filter(|(m, _)| *m != 0).map_or(Default::default(), |(m, _)| (*m).into()),
-            view::MIN_AGE_HOURS_KEY => service::MIN_AGE_HOUR_OPTIONS.get(i).filter(|h| **h != 0).map_or(Default::default(), |h| (*h).into()),
-            order::SORT_KEY => order::SORTS.get(i).filter(|(k, _)| *k != "nameAuthor").map_or(Default::default(), |(k, _)| (*k).into()),
-            order::ORDER_KEY => if i == 1 { "descending".into() } else { Default::default() },
-            _ => if i != 0 { true.into() } else { Default::default() },
-        };
+        let value = service::pref_value(key.as_str(), i);
         // The scheduled task follows its switch and the schedule.
         let snap = b.snapshot();
         let task_on = snap.ui.get(records::SCHEDULED_TASK).and_then(|v| v.as_bool()).unwrap_or(false);

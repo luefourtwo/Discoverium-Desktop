@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/discoverium-core", "crates/discoverium-platform", "crates/discoverium-tray", "crates/app-slint", "crates/app-tauri"]
+members = ["crates/discoverium-core", "crates/discoverium-platform", "crates/discoverium-tray", "crates/app-slint", "crates/app-tauri", "crates/discoverium-ffi"]
 
 [workspace.package]
 version = "0.1.0"

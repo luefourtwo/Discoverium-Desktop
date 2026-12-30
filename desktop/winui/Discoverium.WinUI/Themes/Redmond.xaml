@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Redmond: flat and square, with a 1 px border on buttons and cards (radius 4
+     from the core). Only borders and fills change, never sizes. -->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Thickness x:Key="ButtonBorderThemeThickness">1</Thickness>
+    <!-- No elevation gradient on buttons: one solid border color. -->
+    <StaticResource x:Key="ButtonBorderBrush" ResourceKey="DscBorder" />
+    <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="DscBorder" />
+    <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="DscBorder" />
+    <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="DscBorder" />
+    <StaticResource x:Key="SettingsCardBorderBrush" ResourceKey="DscLine" />
+    <StaticResource x:Key="SettingsCardBackground" ResourceKey="DscRaised" />
+</ResourceDictionary>

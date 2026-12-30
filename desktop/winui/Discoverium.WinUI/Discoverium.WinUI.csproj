@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    WinUI 3 prototype: the Apps list and Settings › Updates only, drawn with
+    native Windows controls on top of the Rust core (discoverium_ffi.dll).
+    Unpackaged and self-contained, so it runs as a plain .exe like the others.
+    Needs the .NET 8 SDK; the Windows App SDK comes from NuGet on restore.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Discoverium.WinUI</RootNamespace>
+    <AssemblyName>discoverium-winui</AssemblyName>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The Rust workspace, two folders up. -->
+    <RustRoot>$(MSBuildThisFileDirectory)..\..\</RustRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pinned to exact versions at the first restore. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.*" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.1.*" />
+  </ItemGroup>
+
+  <!-- The core: built with cargo before the app, copied next to the .exe. -->
+  <Target Name="BuildRustCore" BeforeTargets="BeforeBuild">
+    <Exec Command="cargo build --offline --release -p discoverium-ffi" WorkingDirectory="$(RustRoot)" />
+  </Target>
+  <ItemGroup>
+    <None Include="$(RustRoot)target\release\discoverium_ffi.dll" Link="discoverium_ffi.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

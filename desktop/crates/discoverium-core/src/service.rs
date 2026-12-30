@@ -212,6 +212,19 @@ static GLOBAL_MIN_AGE_HOURS: std::sync::atomic::AtomicI64 = std::sync::atomic::A
 /// Hours offered for the global minimum update age (upstream).
 pub const MIN_AGE_HOUR_OPTIONS: [i64; 7] = [0, 4, 8, 12, 24, 48, 96];
 
+/// The value saved when a Settings drop-down (or a switch shown as one)
+/// picks choice `index`. Defaults are saved as no value (`null`), so every
+/// front end stores the same thing.
+pub fn pref_value(key: &str, index: usize) -> UiValue {
+    match key {
+        records::CHECK_INTERVAL => records::INTERVALS.get(index).filter(|(m, _)| *m != 0).map_or(UiValue::Null, |(m, _)| (*m).into()),
+        crate::view::MIN_AGE_HOURS_KEY => MIN_AGE_HOUR_OPTIONS.get(index).filter(|h| **h != 0).map_or(UiValue::Null, |h| (*h).into()),
+        order::SORT_KEY => order::SORTS.get(index).filter(|(k, _)| *k != "nameAuthor").map_or(UiValue::Null, |(k, _)| (*k).into()),
+        order::ORDER_KEY => if index == 1 { "descending".into() } else { UiValue::Null },
+        _ => if index != 0 { true.into() } else { UiValue::Null },
+    }
+}
+
 fn apply_globals(ui: &BTreeMap<String, serde_json::Value>) {
     let h = ui.get("minimumUpdateAgeHours").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0);
     GLOBAL_MIN_AGE_HOURS.store(h, std::sync::atomic::Ordering::Relaxed);

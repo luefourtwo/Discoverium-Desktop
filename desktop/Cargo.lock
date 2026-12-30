@@ -1466,6 +1466,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "discoverium-ffi"
+version = "0.1.0"
+dependencies = [
+ "discoverium-core",
+ "discoverium-platform",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "discoverium-platform"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Discoverium.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Discoverium (WinUI prototype)">
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <!-- Our own title bar: the app name, and the style switcher for comparing. -->
+        <Grid x:Name="TitleBar" Height="48" Padding="16,0,140,0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Discoverium" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock Grid.Column="1" Text="WinUI 3 prototype" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <ComboBox x:Name="StylePicker" Grid.Column="2" VerticalAlignment="Center" MinWidth="140"
+                      DisplayMemberPath="Name" SelectionChanged="OnStylePicked" ToolTipService.ToolTip="Style" />
+            <ComboBox x:Name="ThemePicker" Grid.Column="3" VerticalAlignment="Center" MinWidth="120"
+                      SelectionChanged="OnThemePicked" ToolTipService.ToolTip="Theme">
+                <x:String>dark</x:String>
+                <x:String>light</x:String>
+            </ComboBox>
+        </Grid>
+        <NavigationView x:Name="Nav" Grid.Row="1"
+                        PaneDisplayMode="LeftCompact" IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False" SelectionChanged="OnNavigate">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Apps" Tag="apps" Icon="AllApps" />
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem Content="Settings › Updates" Tag="updates" Icon="Setting" />
+            </NavigationView.FooterMenuItems>
+            <Frame x:Name="PageFrame" />
+        </NavigationView>
+    </Grid>
+</Window>

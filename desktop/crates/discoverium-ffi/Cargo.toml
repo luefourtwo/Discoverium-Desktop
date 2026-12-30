@@ -1,0 +1,17 @@
+[package]
+name = "discoverium-ffi"
+description = "Discoverium Desktop core as a C library, for native front ends (WinUI 3 first)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "discoverium_ffi"
+# cdylib: discoverium_ffi.dll for the WinUI app; rlib: for the tests here.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+discoverium-core = { path = "../discoverium-core" }
+discoverium-platform = { path = "../discoverium-platform" }
+serde.workspace = true
+serde_json.workspace = true
