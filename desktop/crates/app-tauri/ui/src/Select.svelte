@@ -78,7 +78,7 @@
     style="left:{pos.left}px; top:{pos.top}px; min-width:{pos.width}px">
     {#each options as o, i (o.value)}
       <li id="{id}-{i}" data-i={i} role="option" aria-selected={String(o.value) === String(value)} class:active={i === active}
-        onpointerenter={() => (active = i)} onpointerdown={(e) => e.preventDefault()} onclick={() => pick(i)}>
+        onpointerenter={() => (active = i)} onpointerdown={(e) => e.preventDefault()} onclick={(e) => { e.preventDefault(); pick(i); }}>
         <span class="selmark" aria-hidden="true"></span>{o.label}
       </li>
     {/each}

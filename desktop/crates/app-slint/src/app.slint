@@ -145,6 +145,7 @@ component LineEdit inherits Rectangle {
     horizontal-stretch: 1;
     vertical-stretch: 0;
     min-height: styled-height;
+    max-height: styled-height; // one line: never stretched by a tall page
     opacity: enabled ? 1 : 0.6;
     clip: true;
     if root.search: Image {
@@ -2102,7 +2103,7 @@ export component MainWindow inherits Window {
                                     action(action, tag) => { root.filter-tags("apps", action, tag); }
                                 }
                                 if root.confirm-remove: HorizontalBox {
-                                    Text { text: "Remove " + root.apps-selected + " apps from the list? Their files and installs stay."; vertical-alignment: center; }
+                                    Text { text: "Remove " + (root.apps-selected == 1 ? "1 app" : root.apps-selected + " apps") + " from the list? Their files and installs stay."; vertical-alignment: center; }
                                     Button {
                                         text: "Remove"; danger: true;
                                         enabled: root.apps-selected > 0;
@@ -2357,6 +2358,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         if root.page == 4: VerticalLayout {
+                            alignment: start;
                             VerticalBox {
                                 HorizontalBox {
                                     Button { icon: @image-url("icons/refresh.svg"); icon-size: Style.icon-small; text: "Check all"; enabled: MiscData.rows.length > 0; clicked => { MiscData.check(-1); } }
@@ -2685,10 +2687,13 @@ export component MainWindow inherits Window {
                       }
                   }
                 }
-                if detail.visible: Panel {
+                // Only beside the app list: another page never shares the window with an app's details.
+                if detail.visible && root.page == 0: Panel {
                     width: min(Style.pane * 1.65, root.width * 0.52);
                     detail-scroll := ScrollView {
                         horizontal-scrollbar-policy: always-off;
+                        // Never sideways: a focused field or the keyboard must not shift the pane.
+                        content-width: self.visible-width;
                         content-height: body.preferred-height;
                         body := VerticalLayout {
                             width: detail-scroll.visible-width;

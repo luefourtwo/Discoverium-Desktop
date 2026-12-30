@@ -720,7 +720,7 @@
           {#if selectedApps.length || confirmRemove}
           <div class="selbar">
             {#if confirmRemove}
-              <span>Remove {selectedApps.length} apps from the list? Their files and installs stay.</span>
+              <span>Remove {selectedApps.length === 1 ? "1 app" : `${selectedApps.length} apps`} from the list? Their files and installs stay.</span>
               <button class="danger" onclick={() => { bulk("remove_many", { apps: selectedIds }); selApps = {}; confirmRemove = false; }}>Remove</button>
               <button onclick={() => (confirmRemove = false)}>Cancel</button>
             {:else}
@@ -737,7 +737,7 @@
                 <div class="menuwrap">
                   <button aria-haspopup="true" aria-expanded={moreOpen} onclick={() => (moreOpen = !moreOpen)}>More ▾</button>
                   {#if moreOpen}
-                    <div class="menu" role="group" aria-label="More actions for the selected apps">
+                    <div class="menu" role="group" aria-label="More actions for the selected apps" onclick={(e) => { if (e.target.closest("button")) moreOpen = false; }}>
                       <button title="Keep the selected apps at the top of the list" onclick={() => bulk("app_action", { apps: selectedIds, action: "pin" })}>Pin to top</button>
                       <button onclick={() => bulk("app_action", { apps: selectedIds, action: "unpin" })}>Unpin</button>
                       <button disabled={!selectedUpdates} title="Count the latest version of each selected app as installed" onclick={() => bulk("app_action", { apps: selectedIds, action: "mark_updated" })}>Mark as updated ({selectedUpdates})</button>
@@ -1297,7 +1297,7 @@
       {/if}
     </section>
 
-    {#if detail}
+    {#if detail && tab === "apps"}
       <aside>
         <div class="row"><div class="who">{@render icon(detail.icon_url, detail.name, 64)}<h2>{detail.name}</h2></div><button class="x" onclick={() => (selected = null)}>✕</button></div>
         <div class="muted">by {detail.author}</div>
