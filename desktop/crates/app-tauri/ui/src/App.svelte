@@ -156,13 +156,17 @@
   let addSource = $state("");
   let viewOpen = $state(false);
   let moreOpen = $state(false);
+  // The row whose ⋯ menu is open (narrow list only), by app key.
+  let rowMenu = $state(null);
+  // Where that menu opens: fixed to the window, so the table's rounded clip can't cut it.
+  let rowMenuAt = $state({ top: 0, right: 0 });
   // The Source picker shows only for a URL no known host claims (a web
   // page, a file, a Jenkins job), where choosing one can matter.
   const KNOWN_HOSTS = ["github.com", "gitlab.com", "codeberg.org", "sourceforge.net", "git.sr.ht", "itch.io"]; // until VIEW loads
   const needsSource = (u) => {
     try { const p = new URL(u.trim()); if (!/^https?:$/.test(p.protocol)) return false; const h = p.hostname.replace(/^www\./, ""); return !(VIEW?.source_hosts ?? KNOWN_HOSTS).some((k) => h === k || h.endsWith("." + k)); } catch { return false; }
   };
-  const closeMenus = (e) => { if (!e.target.closest?.(".menuwrap, .selectpop, [role=listbox]")) { viewOpen = false; moreOpen = false; } };
+  const closeMenus = (e) => { if (!e.target.closest?.(".menuwrap, .selectpop, [role=listbox]")) { viewOpen = false; moreOpen = false; rowMenu = null; } };
   // The options that apply to the app's source.
   const optsFor = (app) => (VIEW?.app_options ?? []).filter((o) => !o.sources?.length || o.sources.includes(app.source_id));
   let results = $state([]);
@@ -663,7 +667,7 @@
   </div>
 {/snippet}
 
-<svelte:window bind:innerWidth={winWidth} onpointerover={tipShow} onfocusin={tipShow} onpointerdown={(e) => { tipHide(e); closeMenus(e); }} onscroll={tipHide} onkeydown={(e) => { if (e.key === "Escape") { tipHide(); viewOpen = false; moreOpen = false; } }} />
+<svelte:window bind:innerWidth={winWidth} onpointerover={tipShow} onfocusin={tipShow} onpointerdown={(e) => { tipHide(e); closeMenus(e); }} onscroll={tipHide} onkeydown={(e) => { if (e.key === "Escape") { tipHide(); viewOpen = false; moreOpen = false; rowMenu = null; } }} />
 
 <main>
   <header>
@@ -681,7 +685,7 @@
   </header>
 
   <div class="body">
-    <section class="main">
+    <section class="main" onscroll={() => (rowMenu = null)}>
       {#if tab === "apps"}
         <div class="toolbar">
           <button onclick={() => invoke("check", { url: null, os: null })}>⟳ Check all</button>
@@ -782,11 +786,20 @@
                     {#if (ui.showUpdateHealthIndicator ?? true) && hasHealthIssue(app)}<button class="badge warnbadge linkbadge" title={app.health_report.labels.join("\n") + "\n(click for Settings › Update health)"} onclick={(e) => { e.stopPropagation(); goSettings("health"); }}>health</button>{/if}
                   </td>
                   <td class="actions wrap">
-                    <button onclick={(e) => { e.stopPropagation(); invoke("check", { url: app.url, os: app.platform }); }}>Check</button>
-                    <button title="Pick a version to download, older ones included" onclick={(e) => { e.stopPropagation(); showVersions(app); }}>Versions</button>
-                    {#if app.latest_asset}
-                      <button onclick={(e) => { e.stopPropagation(); invoke("download", { url: app.url, os: app.platform }); }}>Download</button>
-                    {/if}
+                    {#snippet rowActs()}
+                      <button onclick={(e) => { e.stopPropagation(); rowMenu = null; invoke("check", { url: app.url, os: app.platform }); }}>Check</button>
+                      <button title="Pick a version to download, older ones included" onclick={(e) => { e.stopPropagation(); rowMenu = null; showVersions(app); }}>Versions</button>
+                      {#if app.latest_asset}
+                        <button onclick={(e) => { e.stopPropagation(); rowMenu = null; invoke("download", { url: app.url, os: app.platform }); }}>Download</button>
+                      {/if}
+                    {/snippet}
+                    <span class="rowacts">{@render rowActs()}</span>
+                    <!-- A narrow list (the details pane is open, or a small window) folds the row's buttons into ⋯. -->
+                    <span class="menuwrap rowmore">
+                      <button class="mini" aria-label="Actions for {app.name}" aria-haspopup="true" aria-expanded={rowMenu === appKey(app)}
+                        onclick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); rowMenuAt = { top: r.bottom + 4, right: innerWidth - r.right }; rowMenu = rowMenu === appKey(app) ? null : appKey(app); }}>⋯</button>
+                      {#if rowMenu === appKey(app)}<div class="menu rowmenu" role="group" aria-label="Actions for {app.name}" style="top: {rowMenuAt.top}px; right: {rowMenuAt.right}px">{@render rowActs()}</div>{/if}
+                    </span>
                   </td>
                 </tr>
               {/each}
@@ -1487,7 +1500,16 @@
   input, select { background: var(--input); color: inherit; border: 1px solid var(--border); border-radius: var(--r-input, 6px); padding: var(--pad-btn); font: inherit; }
   input { flex: 1; }
   .body { flex: 1; display: flex; min-height: 0; }
-  .main { flex: 1; padding: var(--pad-main); overflow: auto; }
+  /* min-width 0: the list shrinks beside the details pane instead of running under it. */
+  .main { flex: 1; min-width: 0; padding: var(--pad-main); overflow: auto; container: list / inline-size; }
+  .rowmore { display: none; }
+  .menu.rowmenu { position: fixed; min-width: 160px; }
+  .menu.rowmenu > button { margin: 0; }
+  @container list (max-width: 760px) {
+    .rowacts { display: none; }
+    .rowmore { display: inline-block; }
+    td.actions { width: 44px; }
+  }
   .toolbar { display: flex; gap: var(--gap); align-items: center; margin-bottom: 12px; }
   table { width: 100%; border-collapse: collapse; }
   table.progs { table-layout: fixed; } table.progs td { overflow-wrap: anywhere; vertical-align: top; }
@@ -1588,7 +1610,7 @@
   .who { display: flex; gap: 10px; align-items: center; }
   .ph { flex: none; display: grid; place-items: center; background: var(--accent-soft); font-weight: 700; color: var(--accent-text); }
   .card p { margin: 4px 0; font-size: 13px; } .grow { flex: 1; }
-  aside { width: 380px; border-left: 1px solid var(--line-strong); padding: 14px 16px; overflow: auto; }
+  aside { width: 380px; flex: none; border-left: 1px solid var(--line-strong); padding: 14px 16px; overflow: auto; overflow-x: hidden; overflow-wrap: anywhere; }
   aside .row { display: flex; justify-content: space-between; align-items: center; } aside h2 { margin: 0; }
   aside .toolbar { flex-wrap: wrap; }
   .x { background: none; border: none; }

@@ -163,8 +163,9 @@ fn detail_of(a: Option<&App>, icon: Option<Image>) -> Detail {
     let Some(a) = a else { return Detail::default() };
     Detail {
         visible: true,
-        name: a.name.clone().into(),
-        author: a.author.clone().into(),
+        // The same custom name and author as the list row.
+        name: a.setting_str("appName").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&a.name).into(),
+        author: a.setting_str("appAuthor").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&a.author).into(),
         url: a.url.clone().into(),
         platform: view::os_label(a.platform).into(),
         installed: a.installed_version.clone().unwrap_or_default().into(),

@@ -1278,6 +1278,7 @@ pub fn misc_status(m: &crate::service::misc::MiscItem) -> String {
         return format!("Check failed: {e}");
     }
     match (&m.current, &m.latest) {
+        (_, None) if m.note.is_some() => m.note.clone().unwrap_or_default(),
         (_, None) => "Not checked yet".into(),
         (Some(c), Some(l)) if c.id != l.id => {
             let note = if l.note.is_empty() { String::new() } else { format!(": {}", l.note) };
@@ -1711,7 +1712,7 @@ pub fn rate_limit_text(r: &crate::sources::config::RateLimit, typed: bool) -> St
 pub const ROLLBACK_INSTALLER: &str = "Some installers refuse to install an older version over a newer one, so you may need to uninstall first (Discoverium never uninstalls anything).";
 pub const ROLLBACK_SETTINGS: &str = "Settings saved by the newer version may not work in the older one.";
 pub const RUN_INSTALLER_TIP: &str = "Opens the installer. Discoverium doesn't install or uninstall anything by itself.";
-pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
+pub const ABOUT_TEXT: &str = "Discoverium for desktop: tracks apps' releases on GitHub, GitLab, Codeberg, SourceForge, SourceHut, itch.io, Jenkins and any web page, from Discoverium and Obtainium.";
 pub const ABOUT_CREDITS: &str = "Part of the built-in app list comes from Chris Titus Tech's WinUtil (MIT licence); see THIRD-PARTY-NOTICES.md.";
 pub const ABOUT_NOTE: &str = "Settings are saved with your apps and apply right away.";
 

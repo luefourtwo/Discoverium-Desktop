@@ -118,7 +118,7 @@ impl Source for Codeberg {
         match watch {
             Watch::Tag => {
                 let t: Vec<Tag> = get(format!("{base}/tags?limit=1")).await?.json("Tags")?;
-                t.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::anyhow!("no tags yet"))
+                t.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::Error::new(super::NoTagsYet))
             }
             Watch::Commit { branch } => {
                 let b = branch.as_deref().map(|b| format!("&sha={}", query_value(b))).unwrap_or_default();

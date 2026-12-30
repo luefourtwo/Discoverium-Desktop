@@ -179,6 +179,18 @@ impl Revision {
 }
 
 /// A repo path made safe for a URL, each segment encoded.
+/// A repo that has no tags yet: not a failed check, just nothing to watch so far.
+#[derive(Debug)]
+pub struct NoTagsYet;
+
+impl std::fmt::Display for NoTagsYet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no tags yet")
+    }
+}
+
+impl std::error::Error for NoTagsYet {}
+
 pub(crate) fn path_segments(path: &str) -> String {
     path.trim_matches('/')
         .split('/')

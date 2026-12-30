@@ -236,7 +236,7 @@ impl Source for SourceHut {
         match watch {
             super::Watch::Tag => {
                 let r = self.fetch(client, standard_url).await?;
-                r.first().map(|t| super::Revision::tag(&t.tag_name)).ok_or_else(|| anyhow!("no tags yet"))
+                r.first().map(|t| super::Revision::tag(&t.tag_name)).ok_or_else(|| anyhow::Error::new(super::NoTagsYet))
             }
             _ => bail!("SourceHut items can watch releases and tags"),
         }

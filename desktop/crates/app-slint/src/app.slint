@@ -1051,8 +1051,11 @@ component ShowBar inherits ChipStrip {
     callback pick(string);
     callback clear();
     in property <bool> preview;
+    // Narrow (the details pane is open, or a small window): the chips wrap as
+    // separate pills instead of one segmented row that widens the page.
+    in property <bool> wrap;
     Text { text: "Show"; vertical-alignment: center; color: Style.muted; }
-    Rectangle {
+    if !root.wrap: Rectangle {
         background: Style.liquid ? Style.text.transparentize(0.92) : transparent;
         border-radius: 9px;
         HorizontalLayout {
@@ -1065,6 +1068,11 @@ component ShowBar inherits ChipStrip {
                 clicked => { root.pick(chip.tag); }
             }
         }
+    }
+    for chip in root.wrap ? root.chips : []: Button {
+        text: chip.label; count: chip.count; pill: true; tip: chip.tip; primary: chip.selected;
+        preview: root.preview;
+        clicked => { root.pick(chip.tag); }
     }
     if root.filtered: Button { text: "Clear filters"; tip: "Show everything: clears Show, tag and text filters"; clicked => { root.clear(); } }
 }
@@ -1914,7 +1922,9 @@ export component MainWindow inherits Window {
     private property <length> program-width: Style.pad * 12;
     private property <length> version-width: Style.pad * 5.5;
     private property <length> actions-width: Style.pad * 13;
-    private property <length> app-actions-width: root.narrow ? Style.pad * 9 : Style.pad * 15.5;
+    // Beside the details pane (or in a small window) the row's buttons fold into one ⋯ button.
+    private property <bool> list-tight: pages-scroll.visible-width < Style.pad * 50;
+    private property <length> app-actions-width: root.list-tight ? Style.control-height : root.narrow ? Style.pad * 9 : Style.pad * 15.5;
 
     in-out property <int> page;
     in-out property <bool> include-all;
@@ -2094,6 +2104,7 @@ export component MainWindow inherits Window {
                                 }
                                 // Show first, then Tags (the same order as Tauri).
                                 ShowBar {
+                                    wrap: root.list-tight;
                                     chips: root.apps-show; filtered: root.apps-filtered;
                                     pick(key) => { root.pick-show("apps", key); }
                                     clear => { root.clear-filters("apps"); }
@@ -2257,11 +2268,35 @@ export component MainWindow inherits Window {
                                                 }
                                                 if app.health-tip != "": Button { text: "health"; pill: true; health-badge: true; tip: app.health-tip; clicked => { root.go-health(); } }
                                             }
-                                            ChipStrip {
+                                            if !root.list-tight: ChipStrip {
                                                 width: root.app-actions-width; cross-axis-self-alignment: center; alignment: end;
                                                 Button { text: "Check"; clicked => { root.check(app.key); } }
                                                 Button { text: "Versions"; tip: "Pick a version to download, older ones included"; clicked => { root.versions(app.key); } }
                                                 if app.can-download: Button { text: "Download"; primary: Style.material; clicked => { root.download(app.key); } }
+                                            }
+                                            if root.list-tight: Rectangle {
+                                                width: root.app-actions-width; height: Style.control-height;
+                                                Button {
+                                                    width: parent.width; icon: @image-url("icons/more.svg"); icon-size: Style.icon-small; tip: "Check, Versions, Download";
+                                                    accessible-label: "Actions for " + app.name;
+                                                    clicked => { row-menu.show(); }
+                                                }
+                                                row-menu := PopupWindow {
+                                                    x: parent.width - Style.pad * 9; y: parent.height + Style.gap / 2;
+                                                    width: Style.pad * 9;
+                                                    close-policy: close-on-click-outside;
+                                                    CardSurface {
+                                                        background: Style.material ? Style.input : Style.raised;
+                                                        border-width: Style.liquid || Style.material ? 0px : 1px;
+                                                        border-color: Style.line-strong;
+                                                        VerticalLayout {
+                                                            padding: Style.gap; spacing: Style.gap / 2;
+                                                            Button { text: "Check"; fill: true; clicked => { row-menu.close(); root.check(app.key); } }
+                                                            Button { text: "Versions"; fill: true; clicked => { row-menu.close(); root.versions(app.key); } }
+                                                            if app.can-download: Button { text: "Download"; fill: true; clicked => { row-menu.close(); root.download(app.key); } }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         }
@@ -2294,6 +2329,7 @@ export component MainWindow inherits Window {
                                     action(action, tag) => { root.filter-tags("search", action, tag); }
                                 }
                                 ShowBar {
+                                    wrap: root.list-tight;
                                     chips: root.search-show; filtered: root.search-filtered;
                                     pick(key) => { root.pick-show("search", key); }
                                     clear => { root.clear-filters("search"); }
@@ -2475,6 +2511,7 @@ export component MainWindow inherits Window {
                                     action(action, tag) => { root.filter-tags("installed", action, tag); }
                                 }
                                 ShowBar {
+                                    wrap: root.list-tight;
                                     chips: root.installed-show; filtered: root.installed-filtered;
                                     pick(key) => { root.pick-show("installed", key); }
                                     clear => { root.clear-filters("installed"); }

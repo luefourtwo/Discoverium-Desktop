@@ -242,7 +242,7 @@ impl Source for GitHub {
         match watch {
             Watch::Tag => {
                 let tags: Vec<Tag> = config::github_get(client, &format!("{base}/tags?per_page=1")).await?.json("Tags")?;
-                tags.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::anyhow!("no tags yet"))
+                tags.first().map(|t| Revision::tag(&t.name)).ok_or_else(|| anyhow::Error::new(super::NoTagsYet))
             }
             Watch::Commit { branch } => {
                 let b = branch.as_deref().map(|b| format!("&sha={}", query_value(b))).unwrap_or_default();

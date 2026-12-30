@@ -94,6 +94,10 @@ pub struct MiscItem {
     pub checked_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub error: Option<String>,
+    /// A neutral word from the last check, such as a repo with no tags yet:
+    /// not a failure, so it never counts for notifications or Update health.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     #[serde(default)]
     pub backups: Vec<Backup>,
 }
@@ -107,6 +111,7 @@ impl MiscItem {
     pub fn found(&mut self, rev: Revision) -> bool {
         self.checked_at = Some(Utc::now());
         self.error = None;
+        self.note = None;
         if self.current.is_none() {
             self.current = Some(rev.clone());
         }
@@ -273,7 +278,7 @@ impl Backend {
             What::Commit { .. } | What::File { .. } => Revision::sha(&c, ""),
             _ => Revision::tag(&c),
         });
-        let item = MiscItem { url: std_url.to_string(), name: names.name, what, on_update, folder, current, latest: None, checked_at: None, error: None, backups: Vec::new() };
+        let item = MiscItem { url: std_url.to_string(), name: names.name, what, on_update, folder, current, latest: None, checked_at: None, error: None, note: None, backups: Vec::new() };
         {
             let mut s = self.state.lock().unwrap();
             if s.misc.iter().any(|m| m.url == item.url && m.what == item.what) {
@@ -324,6 +329,14 @@ impl Backend {
                         }
                     }
                     Err(e) => {
+                        if no_tags_yet(&e) {
+                            m.checked_at = Some(Utc::now());
+                            m.error = None;
+                            m.note = Some("No tags yet; waiting for the first one".into());
+                            drop(s);
+                            me.notify();
+                            continue;
+                        }
                         failed.push(m.name.clone());
                         m.checked_at = Some(Utc::now());
                         m.error = Some(e.to_string());
@@ -440,6 +453,11 @@ impl Backend {
     }
 }
 
+/// Whether a check failed only because the repo has no tags yet.
+fn no_tags_yet(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<crate::sources::NoTagsYet>())
+}
+
 /// The newest version an item watches, and a release's files.
 async fn latest_revision(client: &reqwest::Client, item: &MiscItem) -> anyhow::Result<(Revision, Vec<Asset>)> {
     let url = Url::parse(&item.url)?;
@@ -465,7 +483,7 @@ mod tests {
     use super::*;
 
     fn item(what: What) -> MiscItem {
-        MiscItem { url: "https://github.com/o/r".into(), name: "r".into(), what, on_update: OnUpdate::Notify, folder: None, current: None, latest: None, checked_at: None, error: None, backups: vec![] }
+        MiscItem { url: "https://github.com/o/r".into(), name: "r".into(), what, on_update: OnUpdate::Notify, folder: None, current: None, latest: None, checked_at: None, error: None, note: None, backups: vec![] }
     }
 
     #[test]
@@ -479,6 +497,20 @@ mod tests {
         let mut typed = item(What::Tag);
         typed.current = Some(Revision::tag("v0.9"));
         assert!(typed.found(Revision::tag("v1")), "a typed-in version is compared at once");
+    }
+
+    #[test]
+    fn no_tags_yet_is_a_note_not_a_failure() {
+        assert!(no_tags_yet(&anyhow::Error::new(crate::sources::NoTagsYet)));
+        assert!(no_tags_yet(&anyhow::Error::new(crate::sources::NoTagsYet).context("Tags")));
+        assert!(!no_tags_yet(&anyhow!("HTTP 404")));
+        let mut m = item(What::Tag);
+        m.note = Some("No tags yet; waiting for the first one".into());
+        assert_eq!(crate::view::misc_status(&m), "No tags yet; waiting for the first one");
+        assert!(m.error.is_none());
+        m.found(Revision::tag("v1"));
+        assert!(m.note.is_none(), "the first tag clears the note");
+        assert_eq!(crate::view::misc_status(&m), "Up to date (v1)");
     }
 
     #[test]
