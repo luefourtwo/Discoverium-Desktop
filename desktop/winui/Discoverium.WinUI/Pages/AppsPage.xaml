@@ -42,7 +42,7 @@
                 <ColumnDefinition Width="{StaticResource DscColPlatform}" />
                 <ColumnDefinition Width="{StaticResource DscColInstalled}" />
                 <ColumnDefinition Width="{StaticResource DscColLatest}" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="HeaderActions" Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="1" Text="App" Style="{StaticResource DscColumnLabel}" />
             <TextBlock Grid.Column="2" Text="Platform" Style="{StaticResource DscColumnLabel}" />
@@ -85,7 +85,7 @@
                             </Border>
                         </StackPanel>
                         <!-- Sized to its buttons. -->
-                        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{StaticResource DscGap}">
+                        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{StaticResource DscGap}" SizeChanged="OnActionsSized">
                             <Button Content="Check" Tag="{x:Bind}" Click="OnCheck" />
                             <Button Content="Download" IsEnabled="{x:Bind CanDownload}" ToolTipService.ToolTip="Not in this prototype" />
                         </StackPanel>

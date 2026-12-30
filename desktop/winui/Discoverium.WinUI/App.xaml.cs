@@ -19,6 +19,15 @@ public partial class App : Application
         _window = new MainWindow();
         // Closing the window quits (no tray in the prototype).
         _window.Closed += (_, _) => Core.Dispose();
+        // --render-shots <dir>: draw every page in every style off-screen, save
+        // PNGs and quit (the window is never on a monitor and never takes focus).
+        var argv = Environment.GetCommandLineArgs();
+        var at = Array.IndexOf(argv, "--render-shots");
+        if (at >= 0 && at + 1 < argv.Length)
+        {
+            _ = _window.RenderShots(argv[at + 1]);
+            return;
+        }
         _window.Activate();
     }
 }

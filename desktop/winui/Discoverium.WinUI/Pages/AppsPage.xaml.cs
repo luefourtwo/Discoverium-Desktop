@@ -36,6 +36,16 @@ public sealed partial class AppsPage : Page
         List.ItemsSource = _show == "" ? _data.Apps : _data.Apps.Where(a => a.Show.Contains(_show)).ToList();
     }
 
+    /// <summary>
+    /// Keeps the header's last column as wide as a row's buttons, so the column
+    /// labels sit over the values. It follows the buttons (measured, not reserved).
+    /// </summary>
+    private void OnActionsSized(object sender, SizeChangedEventArgs e)
+    {
+        if (HeaderActions.Width.IsAuto || Math.Abs(HeaderActions.Width.Value - e.NewSize.Width) > 0.5)
+            HeaderActions.Width = new GridLength(e.NewSize.Width);
+    }
+
     private void BuildChips()
     {
         Chips.Children.Clear();

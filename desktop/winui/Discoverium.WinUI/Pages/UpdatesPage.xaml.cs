@@ -52,10 +52,11 @@ public sealed partial class UpdatesPage : Page
         var card = new SettingsCard
         {
             Header = row.Label,
-            Description = description.Length > 0 ? description : null,
             IsEnabled = row.Enabled,
             MinHeight = (double)Application.Current.Resources[description.Length > 0 ? "DscSettingRowDesc" : "DscSettingRow"],
         };
+        if (description.Length > 0)
+            card.Description = description;
         if (row.Kind == "toggle")
         {
             var sw = new ToggleSwitch { IsOn = row.On, OnContent = "", OffContent = "", MinWidth = 0 };
