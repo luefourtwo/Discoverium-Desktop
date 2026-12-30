@@ -186,6 +186,12 @@ pub(super) fn appearance(
     style.set_font_small(scale.font_small);
     style.set_font_title(scale.font_title);
     style.set_font_page(scale.font_page);
+    style.set_font_page_title(scale.font_page_title);
+    style.set_space_xs(scale.space_xs);
+    style.set_space_m(scale.space_m);
+    style.set_space_xl(scale.space_xl);
+    style.set_row_setting(scale.row_setting);
+    style.set_row_setting_desc(scale.row_setting_desc);
     style.set_icon_small(scale.icon_small);
     style.set_icon(scale.icon);
     style.set_icon_large(scale.icon_large);

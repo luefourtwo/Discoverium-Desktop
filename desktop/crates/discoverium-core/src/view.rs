@@ -219,7 +219,7 @@ pub struct Density {
 }
 
 pub const NORMAL: Density = Density { gap: 8.0, btn_pad_x: 12.0, btn_pad_y: 6.0, cell_pad: 8.0, main_pad_x: 16.0, main_pad_y: 12.0, font: 14.0, icon: 32.0 };
-pub const COMPACT: Density = Density { gap: 5.0, btn_pad_x: 8.0, btn_pad_y: 3.0, cell_pad: 5.0, main_pad_x: 10.0, main_pad_y: 8.0, font: 13.0, icon: 24.0 };
+pub const COMPACT: Density = Density { gap: 4.0, btn_pad_x: 8.0, btn_pad_y: 4.0, cell_pad: 4.0, main_pad_x: 12.0, main_pad_y: 8.0, font: 13.0, icon: 24.0 };
 
 pub fn look(ui: &BTreeMap<String, serde_json::Value>, windows_dark: bool) -> Look {
     look_env(ui, windows_dark, true)
@@ -442,8 +442,10 @@ pub struct Scale {
     pub font_body: f32,
     /// Row titles and section headings.
     pub font_title: f32,
-    /// Page titles.
+    /// The app bar title and an app's name in its details.
     pub font_page: f32,
+    /// A Settings page's title (WinUI: 28 semibold, 24 below it).
+    pub font_page_title: f32,
     pub icon_small: f32,
     pub icon: f32,
     pub icon_large: f32,
@@ -451,8 +453,16 @@ pub struct Scale {
     pub control: f32,
     /// Small buttons and chips.
     pub control_small: f32,
-    /// A list row (app, program, setting).
+    /// A list row (app, program).
     pub row: f32,
+    /// A settings row: one line, and with a description under it (WinUI: 48 / 64).
+    pub row_setting: f32,
+    pub row_setting_desc: f32,
+    /// The spacing scale is 4 / 8 / 12 / 16 / 24 / 32: `space_xs`, `gap`,
+    /// `space_m`, `pad`, `section_gap`, `space_xl`. Nothing else spaces things.
+    pub space_xs: f32,
+    pub space_m: f32,
+    pub space_xl: f32,
     pub gap: f32,
     /// Padding inside cards and sections.
     pub pad: f32,
@@ -476,19 +486,19 @@ pub struct Scale {
 }
 
 pub const SCALE: Scale = Scale {
-    font_small: 12.0, font_body: 14.0, font_title: 16.0, font_page: 20.0,
+    font_small: 12.0, font_body: 14.0, font_title: 16.0, font_page: 20.0, font_page_title: 28.0,
     icon_small: 16.0, icon: 20.0, icon_large: 24.0,
-    control: 36.0, control_small: 28.0, row: 56.0,
-    gap: 8.0, pad: 16.0, section_gap: 24.0,
+    control: 36.0, control_small: 28.0, row: 56.0, row_setting: 48.0, row_setting_desc: 64.0,
+    gap: 8.0, pad: 16.0, section_gap: 24.0, space_xs: 4.0, space_m: 12.0, space_xl: 32.0,
     rail: 80.0, rail_indicator_w: 56.0, rail_indicator_h: 32.0, bar: 56.0,
     pane: 240.0, pane_collapsed: 56.0, pane_item: 36.0,
     switch_w: 40.0, switch_h: 22.0, swatch: 28.0,
 };
 pub const SCALE_COMPACT: Scale = Scale {
-    font_small: 11.0, font_body: 13.0, font_title: 14.0, font_page: 17.0,
+    font_small: 11.0, font_body: 13.0, font_title: 14.0, font_page: 17.0, font_page_title: 24.0,
     icon_small: 14.0, icon: 18.0, icon_large: 20.0,
-    control: 30.0, control_small: 24.0, row: 44.0,
-    gap: 6.0, pad: 12.0, section_gap: 16.0,
+    control: 30.0, control_small: 24.0, row: 44.0, row_setting: 40.0, row_setting_desc: 56.0,
+    gap: 4.0, pad: 12.0, section_gap: 16.0, space_xs: 4.0, space_m: 8.0, space_xl: 24.0,
     rail: 68.0, rail_indicator_w: 48.0, rail_indicator_h: 28.0, bar: 46.0,
     pane: 210.0, pane_collapsed: 50.0, pane_item: 30.0,
     switch_w: 36.0, switch_h: 20.0, swatch: 24.0,

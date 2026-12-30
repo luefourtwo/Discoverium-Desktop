@@ -99,6 +99,10 @@ pub fn run(ui: &crate::MainWindow, dir: PathBuf, name: String, window: Rc<Minima
     ui.invoke_select(0);
     save(&window, &dir.join(format!("{name}-detail.bmp")));
     ui.invoke_close_detail();
+    ui.set_page(1);
+    save(&window, &dir.join(format!("{name}-search.bmp")));
+    ui.set_page(2);
+    save(&window, &dir.join(format!("{name}-installed.bmp")));
     ui.set_page(3);
     save(&window, &dir.join(format!("{name}-updates.bmp")));
     std::process::exit(0);
