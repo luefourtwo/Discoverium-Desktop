@@ -35,3 +35,19 @@ DLL next to `discoverium-winui.exe`. With `DISCOVERIUM_DATA` set to a copy of
 Search, Installed, Misc, the details pane, downloads and every other Settings
 page. The scheduled-task switch is shown but can't be turned on here (it creates
 a real Windows task).
+
+## Tests
+
+Both open the app where no monitor is (`--offscreen`), on a copy of the
+data, and use UI Automation, so they need no mouse and take no focus.
+
+```powershell
+tests\clicks.ps1 -Exe <path>\discoverium-winui.exe -Data <copy of apps.json>
+tests\fit.ps1    -Exe <path>\discoverium-winui.exe -Data <copy of apps.json>
+```
+
+- `clicks.ps1`: a chip, a switch and a drop-down each work on the first try.
+- `fit.ps1`: at 1280 × 400 each page scrolls and its last item can be
+  reached; at 360 × 640 nothing reaches past the right edge.
+
+`--render-shots <dir>` saves pictures of every page in every style, and at six window sizes.

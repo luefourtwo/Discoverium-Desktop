@@ -10,8 +10,9 @@ namespace Discoverium.WinUI.Pages;
 /// <summary>The Apps list: the core's rows, the Show chips and Check.</summary>
 public sealed partial class AppsPage : Page
 {
-    // Below these the page scrolls instead of squeezing further.
-    private const double MinContentWidth = 320, MinContentHeight = 360;
+    // Below these the whole page scrolls instead of squeezing further. 480 tall
+    // keeps room for several rows; the list also scrolls on its own.
+    private const double MinContentWidth = 320, MinContentHeight = 480;
     // Layout breakpoints (the page's width, without the navigation pane).
     private const double Wide = 860, Medium = 520;
 

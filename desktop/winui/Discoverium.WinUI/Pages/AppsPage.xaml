@@ -11,7 +11,7 @@
         wide   (860 px and up): a table, with column labels over the values;
         medium (520-859 px):    two-line rows, versions on the right, actions in ⋯;
         narrow (under 520 px):  one-column cards, as on a phone.
-      Below 320 x 360 the page scrolls instead of squeezing further.
+      Below 320 x 480 the whole page scrolls instead of squeezing further.
     -->
     <Page.Resources>
         <DataTemplate x:Key="WideRow" x:DataType="core:AppRow">
